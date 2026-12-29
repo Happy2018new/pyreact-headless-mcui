@@ -1,0 +1,366 @@
+{
+  "screen@atomic_common.atomic_screen_base": {
+    "$atomic_content": "atomic_16_tiled_modes.content"
+  }, 
+  "content": {
+    "anchor_from": "top_left", 
+    "type": "panel", 
+    "anchor_to": "top_left", 
+    "controls": [
+      {
+        "title@atomic_common.caption": {
+          "text": "16: tiled modes (true, x, y) + tiled_scale [2.0, 0.5] & [0.5, 2.0]", 
+          "layer": 5, 
+          "offset": [
+            2, 
+            0
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "l1@atomic_common.caption": {
+          "text": "tiled: true", 
+          "layer": 5, 
+          "offset": [
+            8, 
+            16
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "b1@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            8, 
+            28
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "t_xy": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "tiled": true, 
+                "offset": [
+                  2, 
+                  2
+                ], 
+                "anchor_to": "top_left", 
+                "type": "image", 
+                "texture": "textures/atomic/tile_pattern_16x16", 
+                "size": [
+                  88, 
+                  70
+                ]
+              }
+            }
+          ], 
+          "size": [
+            92, 
+            74
+          ]
+        }
+      }, 
+      {
+        "l2@atomic_common.caption": {
+          "text": "tiled: \"x\"", 
+          "layer": 5, 
+          "offset": [
+            110, 
+            16
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "b2@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            110, 
+            28
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "t_x": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "tiled": "x", 
+                "offset": [
+                  2, 
+                  2
+                ], 
+                "anchor_to": "top_left", 
+                "type": "image", 
+                "texture": "textures/atomic/tile_pattern_16x16", 
+                "size": [
+                  88, 
+                  70
+                ]
+              }
+            }
+          ], 
+          "size": [
+            92, 
+            74
+          ]
+        }
+      }, 
+      {
+        "l3@atomic_common.caption": {
+          "text": "tiled: \"y\"", 
+          "layer": 5, 
+          "offset": [
+            212, 
+            16
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "b3@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            212, 
+            28
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "t_y": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "tiled": "y", 
+                "offset": [
+                  2, 
+                  2
+                ], 
+                "anchor_to": "top_left", 
+                "type": "image", 
+                "texture": "textures/atomic/tile_pattern_16x16", 
+                "size": [
+                  88, 
+                  70
+                ]
+              }
+            }
+          ], 
+          "size": [
+            92, 
+            74
+          ]
+        }
+      }, 
+      {
+        "l4@atomic_common.caption": {
+          "text": "tiled: true, scale [2.0, 0.5]", 
+          "layer": 5, 
+          "offset": [
+            8, 
+            114
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "b4@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            8, 
+            126
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "t_scale_a": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "tiled": true, 
+                "offset": [
+                  2, 
+                  2
+                ], 
+                "tiled_scale": [
+                  2.0, 
+                  0.5
+                ], 
+                "anchor_to": "top_left", 
+                "type": "image", 
+                "texture": "textures/atomic/tile_pattern_16x16", 
+                "size": [
+                  176, 
+                  82
+                ]
+              }
+            }
+          ], 
+          "size": [
+            180, 
+            86
+          ]
+        }
+      }, 
+      {
+        "l5@atomic_common.caption": {
+          "text": "tiled: true, scale [0.5, 2.0]", 
+          "layer": 5, 
+          "offset": [
+            204, 
+            114
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "b5@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            204, 
+            126
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "t_scale_b": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "tiled": true, 
+                "offset": [
+                  2, 
+                  2
+                ], 
+                "tiled_scale": [
+                  0.5, 
+                  2.0
+                ], 
+                "anchor_to": "top_left", 
+                "type": "image", 
+                "texture": "textures/atomic/tile_pattern_16x16", 
+                "size": [
+                  176, 
+                  82
+                ]
+              }
+            }
+          ], 
+          "size": [
+            180, 
+            86
+          ]
+        }
+      }
+    ], 
+    "size": [
+      "100%", 
+      "100%"
+    ]
+  }, 
+  "namespace": "atomic_16_tiled_modes"
+}

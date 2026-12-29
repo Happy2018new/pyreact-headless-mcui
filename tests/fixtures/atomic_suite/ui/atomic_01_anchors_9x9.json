@@ -1,0 +1,1756 @@
+{
+  "screen@atomic_common.atomic_screen_base": {
+    "$atomic_content": "atomic_01_anchors_9x9.content"
+  }, 
+  "content": {
+    "anchor_from": "top_left", 
+    "type": "panel", 
+    "anchor_to": "top_left", 
+    "controls": [
+      {
+        "title@atomic_common.caption": {
+          "text": "01: Anchors 9x9 (anchor_from x anchor_to)", 
+          "layer": 5, 
+          "offset": [
+            2, 
+            0
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "from_top_left@atomic_common.box": {
+          "layer": 2, 
+          "offset": [
+            14, 
+            18
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "to_top_left@atomic_common.solid": {
+                "color": [
+                  0.95, 
+                  0.25, 
+                  0.25
+                ], 
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "anchor_to": "top_left", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_top_middle@atomic_common.solid": {
+                "color": [
+                  0.95, 
+                  0.6, 
+                  0.2
+                ], 
+                "anchor_from": "top_left", 
+                "layer": 4, 
+                "anchor_to": "top_middle", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_top_right@atomic_common.solid": {
+                "color": [
+                  0.95, 
+                  0.9, 
+                  0.25
+                ], 
+                "anchor_from": "top_left", 
+                "layer": 5, 
+                "anchor_to": "top_right", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_left_middle@atomic_common.solid": {
+                "color": [
+                  0.3, 
+                  0.88, 
+                  0.35
+                ], 
+                "anchor_from": "top_left", 
+                "layer": 6, 
+                "anchor_to": "left_middle", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_center@atomic_common.solid": {
+                "color": [
+                  0.25, 
+                  0.85, 
+                  0.9
+                ], 
+                "anchor_from": "top_left", 
+                "layer": 7, 
+                "anchor_to": "center", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_right_middle@atomic_common.solid": {
+                "color": [
+                  0.3, 
+                  0.55, 
+                  0.98
+                ], 
+                "anchor_from": "top_left", 
+                "layer": 8, 
+                "anchor_to": "right_middle", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_bottom_left@atomic_common.solid": {
+                "color": [
+                  0.65, 
+                  0.4, 
+                  0.98
+                ], 
+                "anchor_from": "top_left", 
+                "layer": 9, 
+                "anchor_to": "bottom_left", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_bottom_middle@atomic_common.solid": {
+                "color": [
+                  0.95, 
+                  0.35, 
+                  0.85
+                ], 
+                "anchor_from": "top_left", 
+                "layer": 10, 
+                "anchor_to": "bottom_middle", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_bottom_right@atomic_common.solid": {
+                "color": [
+                  0.92, 
+                  0.92, 
+                  0.96
+                ], 
+                "anchor_from": "top_left", 
+                "layer": 11, 
+                "anchor_to": "bottom_right", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "lbl@atomic_common.caption": {
+                "text": "top_left", 
+                "layer": 15, 
+                "offset": [
+                  3, 
+                  2
+                ], 
+                "localize": false
+              }
+            }
+          ], 
+          "size": [
+            108, 
+            48
+          ]
+        }
+      }, 
+      {
+        "from_top_middle@atomic_common.box": {
+          "layer": 2, 
+          "offset": [
+            148, 
+            18
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "to_top_left@atomic_common.solid": {
+                "color": [
+                  0.95, 
+                  0.25, 
+                  0.25
+                ], 
+                "anchor_from": "top_middle", 
+                "layer": 3, 
+                "anchor_to": "top_left", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_top_middle@atomic_common.solid": {
+                "color": [
+                  0.95, 
+                  0.6, 
+                  0.2
+                ], 
+                "anchor_from": "top_middle", 
+                "layer": 4, 
+                "anchor_to": "top_middle", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_top_right@atomic_common.solid": {
+                "color": [
+                  0.95, 
+                  0.9, 
+                  0.25
+                ], 
+                "anchor_from": "top_middle", 
+                "layer": 5, 
+                "anchor_to": "top_right", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_left_middle@atomic_common.solid": {
+                "color": [
+                  0.3, 
+                  0.88, 
+                  0.35
+                ], 
+                "anchor_from": "top_middle", 
+                "layer": 6, 
+                "anchor_to": "left_middle", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_center@atomic_common.solid": {
+                "color": [
+                  0.25, 
+                  0.85, 
+                  0.9
+                ], 
+                "anchor_from": "top_middle", 
+                "layer": 7, 
+                "anchor_to": "center", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_right_middle@atomic_common.solid": {
+                "color": [
+                  0.3, 
+                  0.55, 
+                  0.98
+                ], 
+                "anchor_from": "top_middle", 
+                "layer": 8, 
+                "anchor_to": "right_middle", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_bottom_left@atomic_common.solid": {
+                "color": [
+                  0.65, 
+                  0.4, 
+                  0.98
+                ], 
+                "anchor_from": "top_middle", 
+                "layer": 9, 
+                "anchor_to": "bottom_left", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_bottom_middle@atomic_common.solid": {
+                "color": [
+                  0.95, 
+                  0.35, 
+                  0.85
+                ], 
+                "anchor_from": "top_middle", 
+                "layer": 10, 
+                "anchor_to": "bottom_middle", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_bottom_right@atomic_common.solid": {
+                "color": [
+                  0.92, 
+                  0.92, 
+                  0.96
+                ], 
+                "anchor_from": "top_middle", 
+                "layer": 11, 
+                "anchor_to": "bottom_right", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "lbl@atomic_common.caption": {
+                "text": "top_middle", 
+                "layer": 15, 
+                "offset": [
+                  3, 
+                  2
+                ], 
+                "localize": false
+              }
+            }
+          ], 
+          "size": [
+            108, 
+            48
+          ]
+        }
+      }, 
+      {
+        "from_top_right@atomic_common.box": {
+          "layer": 2, 
+          "offset": [
+            282, 
+            18
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "to_top_left@atomic_common.solid": {
+                "color": [
+                  0.95, 
+                  0.25, 
+                  0.25
+                ], 
+                "anchor_from": "top_right", 
+                "layer": 3, 
+                "anchor_to": "top_left", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_top_middle@atomic_common.solid": {
+                "color": [
+                  0.95, 
+                  0.6, 
+                  0.2
+                ], 
+                "anchor_from": "top_right", 
+                "layer": 4, 
+                "anchor_to": "top_middle", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_top_right@atomic_common.solid": {
+                "color": [
+                  0.95, 
+                  0.9, 
+                  0.25
+                ], 
+                "anchor_from": "top_right", 
+                "layer": 5, 
+                "anchor_to": "top_right", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_left_middle@atomic_common.solid": {
+                "color": [
+                  0.3, 
+                  0.88, 
+                  0.35
+                ], 
+                "anchor_from": "top_right", 
+                "layer": 6, 
+                "anchor_to": "left_middle", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_center@atomic_common.solid": {
+                "color": [
+                  0.25, 
+                  0.85, 
+                  0.9
+                ], 
+                "anchor_from": "top_right", 
+                "layer": 7, 
+                "anchor_to": "center", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_right_middle@atomic_common.solid": {
+                "color": [
+                  0.3, 
+                  0.55, 
+                  0.98
+                ], 
+                "anchor_from": "top_right", 
+                "layer": 8, 
+                "anchor_to": "right_middle", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_bottom_left@atomic_common.solid": {
+                "color": [
+                  0.65, 
+                  0.4, 
+                  0.98
+                ], 
+                "anchor_from": "top_right", 
+                "layer": 9, 
+                "anchor_to": "bottom_left", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_bottom_middle@atomic_common.solid": {
+                "color": [
+                  0.95, 
+                  0.35, 
+                  0.85
+                ], 
+                "anchor_from": "top_right", 
+                "layer": 10, 
+                "anchor_to": "bottom_middle", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_bottom_right@atomic_common.solid": {
+                "color": [
+                  0.92, 
+                  0.92, 
+                  0.96
+                ], 
+                "anchor_from": "top_right", 
+                "layer": 11, 
+                "anchor_to": "bottom_right", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "lbl@atomic_common.caption": {
+                "text": "top_right", 
+                "layer": 15, 
+                "offset": [
+                  3, 
+                  2
+                ], 
+                "localize": false
+              }
+            }
+          ], 
+          "size": [
+            108, 
+            48
+          ]
+        }
+      }, 
+      {
+        "from_left_middle@atomic_common.box": {
+          "layer": 2, 
+          "offset": [
+            14, 
+            88
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "to_top_left@atomic_common.solid": {
+                "color": [
+                  0.95, 
+                  0.25, 
+                  0.25
+                ], 
+                "anchor_from": "left_middle", 
+                "layer": 3, 
+                "anchor_to": "top_left", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_top_middle@atomic_common.solid": {
+                "color": [
+                  0.95, 
+                  0.6, 
+                  0.2
+                ], 
+                "anchor_from": "left_middle", 
+                "layer": 4, 
+                "anchor_to": "top_middle", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_top_right@atomic_common.solid": {
+                "color": [
+                  0.95, 
+                  0.9, 
+                  0.25
+                ], 
+                "anchor_from": "left_middle", 
+                "layer": 5, 
+                "anchor_to": "top_right", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_left_middle@atomic_common.solid": {
+                "color": [
+                  0.3, 
+                  0.88, 
+                  0.35
+                ], 
+                "anchor_from": "left_middle", 
+                "layer": 6, 
+                "anchor_to": "left_middle", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_center@atomic_common.solid": {
+                "color": [
+                  0.25, 
+                  0.85, 
+                  0.9
+                ], 
+                "anchor_from": "left_middle", 
+                "layer": 7, 
+                "anchor_to": "center", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_right_middle@atomic_common.solid": {
+                "color": [
+                  0.3, 
+                  0.55, 
+                  0.98
+                ], 
+                "anchor_from": "left_middle", 
+                "layer": 8, 
+                "anchor_to": "right_middle", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_bottom_left@atomic_common.solid": {
+                "color": [
+                  0.65, 
+                  0.4, 
+                  0.98
+                ], 
+                "anchor_from": "left_middle", 
+                "layer": 9, 
+                "anchor_to": "bottom_left", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_bottom_middle@atomic_common.solid": {
+                "color": [
+                  0.95, 
+                  0.35, 
+                  0.85
+                ], 
+                "anchor_from": "left_middle", 
+                "layer": 10, 
+                "anchor_to": "bottom_middle", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_bottom_right@atomic_common.solid": {
+                "color": [
+                  0.92, 
+                  0.92, 
+                  0.96
+                ], 
+                "anchor_from": "left_middle", 
+                "layer": 11, 
+                "anchor_to": "bottom_right", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "lbl@atomic_common.caption": {
+                "text": "left_middle", 
+                "layer": 15, 
+                "offset": [
+                  3, 
+                  2
+                ], 
+                "localize": false
+              }
+            }
+          ], 
+          "size": [
+            108, 
+            48
+          ]
+        }
+      }, 
+      {
+        "from_center@atomic_common.box": {
+          "layer": 2, 
+          "offset": [
+            148, 
+            88
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "to_top_left@atomic_common.solid": {
+                "color": [
+                  0.95, 
+                  0.25, 
+                  0.25
+                ], 
+                "anchor_from": "center", 
+                "layer": 3, 
+                "anchor_to": "top_left", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_top_middle@atomic_common.solid": {
+                "color": [
+                  0.95, 
+                  0.6, 
+                  0.2
+                ], 
+                "anchor_from": "center", 
+                "layer": 4, 
+                "anchor_to": "top_middle", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_top_right@atomic_common.solid": {
+                "color": [
+                  0.95, 
+                  0.9, 
+                  0.25
+                ], 
+                "anchor_from": "center", 
+                "layer": 5, 
+                "anchor_to": "top_right", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_left_middle@atomic_common.solid": {
+                "color": [
+                  0.3, 
+                  0.88, 
+                  0.35
+                ], 
+                "anchor_from": "center", 
+                "layer": 6, 
+                "anchor_to": "left_middle", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_center@atomic_common.solid": {
+                "color": [
+                  0.25, 
+                  0.85, 
+                  0.9
+                ], 
+                "anchor_from": "center", 
+                "layer": 7, 
+                "anchor_to": "center", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_right_middle@atomic_common.solid": {
+                "color": [
+                  0.3, 
+                  0.55, 
+                  0.98
+                ], 
+                "anchor_from": "center", 
+                "layer": 8, 
+                "anchor_to": "right_middle", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_bottom_left@atomic_common.solid": {
+                "color": [
+                  0.65, 
+                  0.4, 
+                  0.98
+                ], 
+                "anchor_from": "center", 
+                "layer": 9, 
+                "anchor_to": "bottom_left", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_bottom_middle@atomic_common.solid": {
+                "color": [
+                  0.95, 
+                  0.35, 
+                  0.85
+                ], 
+                "anchor_from": "center", 
+                "layer": 10, 
+                "anchor_to": "bottom_middle", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_bottom_right@atomic_common.solid": {
+                "color": [
+                  0.92, 
+                  0.92, 
+                  0.96
+                ], 
+                "anchor_from": "center", 
+                "layer": 11, 
+                "anchor_to": "bottom_right", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "lbl@atomic_common.caption": {
+                "text": "center", 
+                "layer": 15, 
+                "offset": [
+                  3, 
+                  2
+                ], 
+                "localize": false
+              }
+            }
+          ], 
+          "size": [
+            108, 
+            48
+          ]
+        }
+      }, 
+      {
+        "from_right_middle@atomic_common.box": {
+          "layer": 2, 
+          "offset": [
+            282, 
+            88
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "to_top_left@atomic_common.solid": {
+                "color": [
+                  0.95, 
+                  0.25, 
+                  0.25
+                ], 
+                "anchor_from": "right_middle", 
+                "layer": 3, 
+                "anchor_to": "top_left", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_top_middle@atomic_common.solid": {
+                "color": [
+                  0.95, 
+                  0.6, 
+                  0.2
+                ], 
+                "anchor_from": "right_middle", 
+                "layer": 4, 
+                "anchor_to": "top_middle", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_top_right@atomic_common.solid": {
+                "color": [
+                  0.95, 
+                  0.9, 
+                  0.25
+                ], 
+                "anchor_from": "right_middle", 
+                "layer": 5, 
+                "anchor_to": "top_right", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_left_middle@atomic_common.solid": {
+                "color": [
+                  0.3, 
+                  0.88, 
+                  0.35
+                ], 
+                "anchor_from": "right_middle", 
+                "layer": 6, 
+                "anchor_to": "left_middle", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_center@atomic_common.solid": {
+                "color": [
+                  0.25, 
+                  0.85, 
+                  0.9
+                ], 
+                "anchor_from": "right_middle", 
+                "layer": 7, 
+                "anchor_to": "center", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_right_middle@atomic_common.solid": {
+                "color": [
+                  0.3, 
+                  0.55, 
+                  0.98
+                ], 
+                "anchor_from": "right_middle", 
+                "layer": 8, 
+                "anchor_to": "right_middle", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_bottom_left@atomic_common.solid": {
+                "color": [
+                  0.65, 
+                  0.4, 
+                  0.98
+                ], 
+                "anchor_from": "right_middle", 
+                "layer": 9, 
+                "anchor_to": "bottom_left", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_bottom_middle@atomic_common.solid": {
+                "color": [
+                  0.95, 
+                  0.35, 
+                  0.85
+                ], 
+                "anchor_from": "right_middle", 
+                "layer": 10, 
+                "anchor_to": "bottom_middle", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_bottom_right@atomic_common.solid": {
+                "color": [
+                  0.92, 
+                  0.92, 
+                  0.96
+                ], 
+                "anchor_from": "right_middle", 
+                "layer": 11, 
+                "anchor_to": "bottom_right", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "lbl@atomic_common.caption": {
+                "text": "right_middle", 
+                "layer": 15, 
+                "offset": [
+                  3, 
+                  2
+                ], 
+                "localize": false
+              }
+            }
+          ], 
+          "size": [
+            108, 
+            48
+          ]
+        }
+      }, 
+      {
+        "from_bottom_left@atomic_common.box": {
+          "layer": 2, 
+          "offset": [
+            14, 
+            158
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "to_top_left@atomic_common.solid": {
+                "color": [
+                  0.95, 
+                  0.25, 
+                  0.25
+                ], 
+                "anchor_from": "bottom_left", 
+                "layer": 3, 
+                "anchor_to": "top_left", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_top_middle@atomic_common.solid": {
+                "color": [
+                  0.95, 
+                  0.6, 
+                  0.2
+                ], 
+                "anchor_from": "bottom_left", 
+                "layer": 4, 
+                "anchor_to": "top_middle", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_top_right@atomic_common.solid": {
+                "color": [
+                  0.95, 
+                  0.9, 
+                  0.25
+                ], 
+                "anchor_from": "bottom_left", 
+                "layer": 5, 
+                "anchor_to": "top_right", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_left_middle@atomic_common.solid": {
+                "color": [
+                  0.3, 
+                  0.88, 
+                  0.35
+                ], 
+                "anchor_from": "bottom_left", 
+                "layer": 6, 
+                "anchor_to": "left_middle", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_center@atomic_common.solid": {
+                "color": [
+                  0.25, 
+                  0.85, 
+                  0.9
+                ], 
+                "anchor_from": "bottom_left", 
+                "layer": 7, 
+                "anchor_to": "center", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_right_middle@atomic_common.solid": {
+                "color": [
+                  0.3, 
+                  0.55, 
+                  0.98
+                ], 
+                "anchor_from": "bottom_left", 
+                "layer": 8, 
+                "anchor_to": "right_middle", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_bottom_left@atomic_common.solid": {
+                "color": [
+                  0.65, 
+                  0.4, 
+                  0.98
+                ], 
+                "anchor_from": "bottom_left", 
+                "layer": 9, 
+                "anchor_to": "bottom_left", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_bottom_middle@atomic_common.solid": {
+                "color": [
+                  0.95, 
+                  0.35, 
+                  0.85
+                ], 
+                "anchor_from": "bottom_left", 
+                "layer": 10, 
+                "anchor_to": "bottom_middle", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_bottom_right@atomic_common.solid": {
+                "color": [
+                  0.92, 
+                  0.92, 
+                  0.96
+                ], 
+                "anchor_from": "bottom_left", 
+                "layer": 11, 
+                "anchor_to": "bottom_right", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "lbl@atomic_common.caption": {
+                "text": "bottom_left", 
+                "layer": 15, 
+                "offset": [
+                  3, 
+                  2
+                ], 
+                "localize": false
+              }
+            }
+          ], 
+          "size": [
+            108, 
+            48
+          ]
+        }
+      }, 
+      {
+        "from_bottom_middle@atomic_common.box": {
+          "layer": 2, 
+          "offset": [
+            148, 
+            158
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "to_top_left@atomic_common.solid": {
+                "color": [
+                  0.95, 
+                  0.25, 
+                  0.25
+                ], 
+                "anchor_from": "bottom_middle", 
+                "layer": 3, 
+                "anchor_to": "top_left", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_top_middle@atomic_common.solid": {
+                "color": [
+                  0.95, 
+                  0.6, 
+                  0.2
+                ], 
+                "anchor_from": "bottom_middle", 
+                "layer": 4, 
+                "anchor_to": "top_middle", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_top_right@atomic_common.solid": {
+                "color": [
+                  0.95, 
+                  0.9, 
+                  0.25
+                ], 
+                "anchor_from": "bottom_middle", 
+                "layer": 5, 
+                "anchor_to": "top_right", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_left_middle@atomic_common.solid": {
+                "color": [
+                  0.3, 
+                  0.88, 
+                  0.35
+                ], 
+                "anchor_from": "bottom_middle", 
+                "layer": 6, 
+                "anchor_to": "left_middle", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_center@atomic_common.solid": {
+                "color": [
+                  0.25, 
+                  0.85, 
+                  0.9
+                ], 
+                "anchor_from": "bottom_middle", 
+                "layer": 7, 
+                "anchor_to": "center", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_right_middle@atomic_common.solid": {
+                "color": [
+                  0.3, 
+                  0.55, 
+                  0.98
+                ], 
+                "anchor_from": "bottom_middle", 
+                "layer": 8, 
+                "anchor_to": "right_middle", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_bottom_left@atomic_common.solid": {
+                "color": [
+                  0.65, 
+                  0.4, 
+                  0.98
+                ], 
+                "anchor_from": "bottom_middle", 
+                "layer": 9, 
+                "anchor_to": "bottom_left", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_bottom_middle@atomic_common.solid": {
+                "color": [
+                  0.95, 
+                  0.35, 
+                  0.85
+                ], 
+                "anchor_from": "bottom_middle", 
+                "layer": 10, 
+                "anchor_to": "bottom_middle", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_bottom_right@atomic_common.solid": {
+                "color": [
+                  0.92, 
+                  0.92, 
+                  0.96
+                ], 
+                "anchor_from": "bottom_middle", 
+                "layer": 11, 
+                "anchor_to": "bottom_right", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "lbl@atomic_common.caption": {
+                "text": "bottom_middle", 
+                "layer": 15, 
+                "offset": [
+                  3, 
+                  2
+                ], 
+                "localize": false
+              }
+            }
+          ], 
+          "size": [
+            108, 
+            48
+          ]
+        }
+      }, 
+      {
+        "from_bottom_right@atomic_common.box": {
+          "layer": 2, 
+          "offset": [
+            282, 
+            158
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "to_top_left@atomic_common.solid": {
+                "color": [
+                  0.95, 
+                  0.25, 
+                  0.25
+                ], 
+                "anchor_from": "bottom_right", 
+                "layer": 3, 
+                "anchor_to": "top_left", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_top_middle@atomic_common.solid": {
+                "color": [
+                  0.95, 
+                  0.6, 
+                  0.2
+                ], 
+                "anchor_from": "bottom_right", 
+                "layer": 4, 
+                "anchor_to": "top_middle", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_top_right@atomic_common.solid": {
+                "color": [
+                  0.95, 
+                  0.9, 
+                  0.25
+                ], 
+                "anchor_from": "bottom_right", 
+                "layer": 5, 
+                "anchor_to": "top_right", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_left_middle@atomic_common.solid": {
+                "color": [
+                  0.3, 
+                  0.88, 
+                  0.35
+                ], 
+                "anchor_from": "bottom_right", 
+                "layer": 6, 
+                "anchor_to": "left_middle", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_center@atomic_common.solid": {
+                "color": [
+                  0.25, 
+                  0.85, 
+                  0.9
+                ], 
+                "anchor_from": "bottom_right", 
+                "layer": 7, 
+                "anchor_to": "center", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_right_middle@atomic_common.solid": {
+                "color": [
+                  0.3, 
+                  0.55, 
+                  0.98
+                ], 
+                "anchor_from": "bottom_right", 
+                "layer": 8, 
+                "anchor_to": "right_middle", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_bottom_left@atomic_common.solid": {
+                "color": [
+                  0.65, 
+                  0.4, 
+                  0.98
+                ], 
+                "anchor_from": "bottom_right", 
+                "layer": 9, 
+                "anchor_to": "bottom_left", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_bottom_middle@atomic_common.solid": {
+                "color": [
+                  0.95, 
+                  0.35, 
+                  0.85
+                ], 
+                "anchor_from": "bottom_right", 
+                "layer": 10, 
+                "anchor_to": "bottom_middle", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "to_bottom_right@atomic_common.solid": {
+                "color": [
+                  0.92, 
+                  0.92, 
+                  0.96
+                ], 
+                "anchor_from": "bottom_right", 
+                "layer": 11, 
+                "anchor_to": "bottom_right", 
+                "size": [
+                  8, 
+                  6
+                ]
+              }
+            }, 
+            {
+              "lbl@atomic_common.caption": {
+                "text": "bottom_right", 
+                "layer": 15, 
+                "offset": [
+                  3, 
+                  2
+                ], 
+                "localize": false
+              }
+            }
+          ], 
+          "size": [
+            108, 
+            48
+          ]
+        }
+      }
+    ], 
+    "size": [
+      "100%", 
+      "100%"
+    ]
+  }, 
+  "namespace": "atomic_01_anchors_9x9"
+}

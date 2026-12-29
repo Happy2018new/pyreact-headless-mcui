@@ -1,0 +1,297 @@
+{
+  "screen@atomic_common.atomic_screen_base": {
+    "$atomic_content": "atomic_39_modal_layering_and_zorder.content"
+  }, 
+  "content": {
+    "anchor_from": "top_left", 
+    "type": "panel", 
+    "anchor_to": "top_left", 
+    "controls": [
+      {
+        "title@atomic_common.caption": {
+          "text": "39: Cumulative layer z-order, consume_event & modal:true blocker", 
+          "layer": 5, 
+          "offset": [
+            2, 
+            0
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "layer_base": {
+          "anchor_from": "top_left", 
+          "layer": 1, 
+          "anchor_to": "top_left", 
+          "controls": [
+            {
+              "z_low@atomic_common.solid": {
+                "color": [
+                  0.9, 
+                  0.3, 
+                  0.3
+                ], 
+                "layer": 1, 
+                "offset": [
+                  0, 
+                  0
+                ], 
+                "size": [
+                  90, 
+                  70
+                ]
+              }
+            }, 
+            {
+              "z_mid@atomic_common.solid": {
+                "color": [
+                  0.3, 
+                  0.85, 
+                  0.45
+                ], 
+                "layer": 5, 
+                "offset": [
+                  30, 
+                  22
+                ], 
+                "size": [
+                  90, 
+                  70
+                ]
+              }
+            }, 
+            {
+              "z_high@atomic_common.solid": {
+                "color": [
+                  0.3, 
+                  0.58, 
+                  0.96
+                ], 
+                "layer": 10, 
+                "offset": [
+                  60, 
+                  44
+                ], 
+                "size": [
+                  90, 
+                  70
+                ]
+              }
+            }
+          ], 
+          "offset": [
+            16, 
+            26
+          ], 
+          "type": "panel", 
+          "size": [
+            160, 
+            120
+          ]
+        }
+      }, 
+      {
+        "bg_btn": {
+          "anchor_from": "top_left", 
+          "layer": 2, 
+          "offset": [
+            16, 
+            166
+          ], 
+          "sound_name": "random.burp", 
+          "anchor_to": "top_left", 
+          "size": [
+            140, 
+            34
+          ], 
+          "pressed_control": "p", 
+          "button_mappings": [
+            {
+              "to_button_id": "#bg_click", 
+              "from_button_id": "button.menu_select", 
+              "mapping_type": "pressed", 
+              "consume_event": true
+            }
+          ], 
+          "controls": [
+            {
+              "d@atomic_common.solid": {
+                "color": [
+                  0.42, 
+                  0.25, 
+                  0.25
+                ], 
+                "layer": 1, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "h@atomic_common.solid": {
+                "color": [
+                  0.95, 
+                  0.2, 
+                  0.2
+                ], 
+                "layer": 1, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "p@atomic_common.solid": {
+                "color": [
+                  1.0, 
+                  0.0, 
+                  0.0
+                ], 
+                "layer": 1, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }
+          ], 
+          "hover_control": "h", 
+          "default_control": "d", 
+          "type": "button"
+        }
+      }, 
+      {
+        "modal_dialog": {
+          "anchor_from": "top_left", 
+          "layer": 20, 
+          "modal": true, 
+          "offset": [
+            206, 
+            36
+          ], 
+          "anchor_to": "top_left", 
+          "type": "input_panel", 
+          "controls": [
+            {
+              "dlg_bg@atomic_common.box": {
+                "layer": 1, 
+                "offset": [
+                  0, 
+                  0
+                ], 
+                "$box_border_color": [
+                  0.95, 
+                  0.8, 
+                  0.28
+                ], 
+                "$box_fill_color": [
+                  0.18, 
+                  0.2, 
+                  0.26
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "dlg_title@atomic_common.caption": {
+                "text": "MODAL (layer 20)", 
+                "layer": 4, 
+                "offset": [
+                  12, 
+                  12
+                ], 
+                "localize": false
+              }
+            }, 
+            {
+              "modal_ok_btn": {
+                "anchor_from": "top_left", 
+                "layer": 5, 
+                "offset": [
+                  24, 
+                  56
+                ], 
+                "sound_name": "random.click", 
+                "anchor_to": "top_left", 
+                "size": [
+                  140, 
+                  36
+                ], 
+                "pressed_control": "p", 
+                "button_mappings": [
+                  {
+                    "to_button_id": "#modal_ok", 
+                    "from_button_id": "button.menu_select", 
+                    "mapping_type": "pressed", 
+                    "consume_event": true
+                  }
+                ], 
+                "controls": [
+                  {
+                    "d@atomic_common.solid": {
+                      "color": [
+                        0.26, 
+                        0.68, 
+                        0.4
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "h@atomic_common.solid": {
+                      "color": [
+                        0.35, 
+                        0.88, 
+                        0.55
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "p@atomic_common.solid": {
+                      "color": [
+                        0.95, 
+                        0.78, 
+                        0.25
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }
+                ], 
+                "hover_control": "h", 
+                "default_control": "d", 
+                "type": "button"
+              }
+            }
+          ], 
+          "size": [
+            188, 
+            154
+          ]
+        }
+      }
+    ], 
+    "size": [
+      "100%", 
+      "100%"
+    ]
+  }, 
+  "namespace": "atomic_39_modal_layering_and_zorder"
+}

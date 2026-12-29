@@ -1,0 +1,159 @@
+{
+  "content": {
+    "anchor_from": "top_left", 
+    "type": "panel", 
+    "anchor_to": "top_left", 
+    "controls": [
+      {
+        "title@atomic_common.caption": {
+          "text": "38: flip_book UV stepping + next chain + destroy_at_end", 
+          "layer": 5, 
+          "offset": [
+            2, 
+            0
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "flip_sprite": {
+          "uv_size": [
+            16, 
+            16
+          ], 
+          "anchor_from": "top_left", 
+          "layer": 3, 
+          "offset": [
+            16, 
+            26
+          ], 
+          "anchor_to": "top_left", 
+          "uv": "@atomic_38_anim_flipbook_and_chain.anim_flip4", 
+          "type": "image", 
+          "texture": "textures/atomic/flipbook_4frames_64x16", 
+          "size": [
+            64, 
+            64
+          ]
+        }
+      }, 
+      {
+        "chained_mover@atomic_common.solid": {
+          "color": [
+            0.3, 
+            0.85, 
+            0.9
+          ], 
+          "layer": 3, 
+          "offset": "@atomic_38_anim_flipbook_and_chain.chain_step1", 
+          "size": [
+            56, 
+            32
+          ]
+        }
+      }, 
+      {
+        "ephemeral_toast": {
+          "anchor_from": "top_left", 
+          "layer": 3, 
+          "offset": [
+            16, 
+            164
+          ], 
+          "anchor_to": "top_left", 
+          "alpha": "@atomic_38_anim_flipbook_and_chain.anim_destroy_self", 
+          "type": "panel", 
+          "controls": [
+            {
+              "bg@atomic_common.solid": {
+                "color": [
+                  0.92, 
+                  0.32, 
+                  0.32
+                ], 
+                "layer": 1, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "txt@atomic_common.caption": {
+                "text": "Destroys at 0.20s", 
+                "layer": 3, 
+                "offset": [
+                  8, 
+                  10
+                ], 
+                "localize": false
+              }
+            }
+          ], 
+          "size": [
+            140, 
+            32
+          ]
+        }
+      }
+    ], 
+    "size": [
+      "100%", 
+      "100%"
+    ]
+  }, 
+  "anim_flip4": {
+    "anim_type": "flip_book", 
+    "frame_step": 16, 
+    "initial_uv": [
+      0, 
+      0
+    ], 
+    "looping": true, 
+    "fps": 4.0, 
+    "frame_count": 4
+  }, 
+  "namespace": "atomic_38_anim_flipbook_and_chain", 
+  "screen@atomic_common.atomic_screen_base": {
+    "$atomic_content": "atomic_38_anim_flipbook_and_chain.content"
+  }, 
+  "anim_destroy_self": {
+    "duration": 0.2, 
+    "to": 0.0, 
+    "destroy_at_end": "ephemeral_toast", 
+    "anim_type": "alpha", 
+    "from": 1.0
+  }, 
+  "chain_step3": {
+    "duration": 0.25, 
+    "easing": "out_quad", 
+    "anim_type": "offset", 
+    "from": [
+      140, 
+      110
+    ], 
+    "to": [
+      260, 
+      110
+    ]
+  }, 
+  "chain_step2": {
+    "duration": 0.15, 
+    "anim_type": "wait", 
+    "next": "@atomic_38_anim_flipbook_and_chain.chain_step3"
+  }, 
+  "chain_step1": {
+    "anim_type": "offset", 
+    "from": [
+      16, 
+      110
+    ], 
+    "next": "@atomic_38_anim_flipbook_and_chain.chain_step2", 
+    "to": [
+      140, 
+      110
+    ], 
+    "duration": 0.25, 
+    "easing": "linear"
+  }
+}

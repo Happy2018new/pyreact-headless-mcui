@@ -1,0 +1,355 @@
+{
+  "screen@atomic_common.atomic_screen_base": {
+    "$atomic_content": "atomic_26_text_ellipsis_and_autoscale.content"
+  }, 
+  "content": {
+    "anchor_from": "top_left", 
+    "type": "panel", 
+    "anchor_to": "top_left", 
+    "controls": [
+      {
+        "title@atomic_common.caption": {
+          "text": "26: Ellipsis truncation (...), hide_hyphen & auto_scale", 
+          "layer": 5, 
+          "offset": [
+            2, 
+            0
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "l1@atomic_common.caption": {
+          "text": "Single-line ellipsis (90x12)", 
+          "layer": 5, 
+          "offset": [
+            6, 
+            16
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "ell_1@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            6, 
+            28
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "lbl_ell_1": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "text": "This text is way too long for ninety pixels", 
+                "localize": false, 
+                "offset": [
+                  4, 
+                  3
+                ], 
+                "anchor_to": "top_left", 
+                "font_type": "default", 
+                "type": "label", 
+                "size": [
+                  90, 
+                  12
+                ]
+              }
+            }
+          ], 
+          "size": [
+            98, 
+            18
+          ]
+        }
+      }, 
+      {
+        "l2@atomic_common.caption": {
+          "text": "Multi-line ellipsis (110x24)", 
+          "layer": 5, 
+          "offset": [
+            120, 
+            16
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "ell_2@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            120, 
+            28
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "lbl_ell_2": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "text": "First line wraps cleanly onto second line then truncates with dots at the end.", 
+                "localize": false, 
+                "offset": [
+                  4, 
+                  3
+                ], 
+                "anchor_to": "top_left", 
+                "font_type": "default", 
+                "type": "label", 
+                "size": [
+                  110, 
+                  24
+                ]
+              }
+            }
+          ], 
+          "size": [
+            118, 
+            30
+          ]
+        }
+      }, 
+      {
+        "l3@atomic_common.caption": {
+          "text": "hide_hyphen: false vs true", 
+          "layer": 5, 
+          "offset": [
+            6, 
+            66
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "hyp_f@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            6, 
+            78
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "lbl_hyp_f": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "text": "ABCDEFGHIJKLMNOPQRSTUVWXYZ", 
+                "localize": false, 
+                "offset": [
+                  4, 
+                  4
+                ], 
+                "hide_hyphen": false, 
+                "anchor_to": "top_left", 
+                "font_type": "default", 
+                "type": "label", 
+                "size": [
+                  72, 
+                  40
+                ]
+              }
+            }
+          ], 
+          "size": [
+            80, 
+            48
+          ]
+        }
+      }, 
+      {
+        "hyp_t@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            96, 
+            78
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "lbl_hyp_t": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "text": "ABCDEFGHIJKLMNOPQRSTUVWXYZ", 
+                "localize": false, 
+                "offset": [
+                  4, 
+                  4
+                ], 
+                "hide_hyphen": true, 
+                "anchor_to": "top_left", 
+                "font_type": "default", 
+                "type": "label", 
+                "size": [
+                  72, 
+                  40
+                ]
+              }
+            }
+          ], 
+          "size": [
+            80, 
+            48
+          ]
+        }
+      }, 
+      {
+        "l4@atomic_common.caption": {
+          "text": "auto_scale: true (shrinks to fit 120x16)", 
+          "layer": 5, 
+          "offset": [
+            6, 
+            138
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "as_box@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            6, 
+            150
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "lbl_autoscale": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "auto_scale": true, 
+                "localize": false, 
+                "offset": [
+                  4, 
+                  4
+                ], 
+                "anchor_to": "top_left", 
+                "text": "AutoScaled Long Headline Fits Inside Box", 
+                "font_type": "default", 
+                "type": "label", 
+                "size": [
+                  120, 
+                  16
+                ]
+              }
+            }
+          ], 
+          "size": [
+            128, 
+            24
+          ]
+        }
+      }
+    ], 
+    "size": [
+      "100%", 
+      "100%"
+    ]
+  }, 
+  "namespace": "atomic_26_text_ellipsis_and_autoscale"
+}

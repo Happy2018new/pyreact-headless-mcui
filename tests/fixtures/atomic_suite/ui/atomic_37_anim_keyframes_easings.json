@@ -1,0 +1,204 @@
+{
+  "anim_alpha_bounce": {
+    "duration": 1.0, 
+    "easing": "out_bounce", 
+    "anim_type": "alpha", 
+    "from": 0.15, 
+    "to": 1.0
+  }, 
+  "content": {
+    "anchor_from": "top_left", 
+    "type": "panel", 
+    "anchor_to": "top_left", 
+    "controls": [
+      {
+        "title@atomic_common.caption": {
+          "text": "37: Animations (offset/size/alpha/color/uv) across 5 easings", 
+          "layer": 5, 
+          "offset": [
+            2, 
+            0
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "bar_linear@atomic_common.solid": {
+          "color": [
+            0.95, 
+            0.35, 
+            0.35
+          ], 
+          "layer": 3, 
+          "offset": "@atomic_37_anim_keyframes_easings.anim_offset_linear", 
+          "size": [
+            48, 
+            22
+          ]
+        }
+      }, 
+      {
+        "bar_spring@atomic_common.solid": {
+          "color": [
+            0.3, 
+            0.85, 
+            0.45
+          ], 
+          "layer": 3, 
+          "offset": "@atomic_37_anim_keyframes_easings.anim_offset_spring", 
+          "size": [
+            48, 
+            22
+          ]
+        }
+      }, 
+      {
+        "bar_cubic_size@atomic_common.solid": {
+          "color": [
+            0.35, 
+            0.6, 
+            0.96
+          ], 
+          "layer": 3, 
+          "offset": [
+            12, 
+            94
+          ], 
+          "size": "@atomic_37_anim_keyframes_easings.anim_size_cubic"
+        }
+      }, 
+      {
+        "bar_bounce_alpha@atomic_common.solid": {
+          "color": [
+            0.95, 
+            0.82, 
+            0.25
+          ], 
+          "alpha": "@atomic_37_anim_keyframes_easings.anim_alpha_bounce", 
+          "layer": 3, 
+          "offset": [
+            12, 
+            128
+          ], 
+          "size": [
+            140, 
+            22
+          ]
+        }
+      }, 
+      {
+        "bar_elastic_color@atomic_common.solid": {
+          "color": "@atomic_37_anim_keyframes_easings.anim_color_elastic", 
+          "layer": 3, 
+          "offset": [
+            12, 
+            162
+          ], 
+          "size": [
+            140, 
+            22
+          ]
+        }
+      }, 
+      {
+        "bar_uv_scroll": {
+          "uv_size": [
+            16, 
+            16
+          ], 
+          "anchor_from": "top_left", 
+          "layer": 3, 
+          "offset": [
+            220, 
+            128
+          ], 
+          "anchor_to": "top_left", 
+          "uv": "@atomic_37_anim_keyframes_easings.anim_uv_linear", 
+          "type": "image", 
+          "texture": "textures/atomic/flipbook_4frames_64x16", 
+          "size": [
+            56, 
+            56
+          ]
+        }
+      }
+    ], 
+    "size": [
+      "100%", 
+      "100%"
+    ]
+  }, 
+  "anim_offset_linear": {
+    "duration": 1.0, 
+    "easing": "linear", 
+    "anim_type": "offset", 
+    "from": [
+      12, 
+      26
+    ], 
+    "to": [
+      280, 
+      26
+    ]
+  }, 
+  "anim_color_elastic": {
+    "duration": 1.0, 
+    "easing": "out_elastic", 
+    "anim_type": "color", 
+    "from": [
+      0.95, 
+      0.25, 
+      0.25, 
+      1.0
+    ], 
+    "to": [
+      0.25, 
+      0.85, 
+      0.95, 
+      1.0
+    ]
+  }, 
+  "namespace": "atomic_37_anim_keyframes_easings", 
+  "anim_size_cubic": {
+    "duration": 1.0, 
+    "easing": "in_out_cubic", 
+    "anim_type": "size", 
+    "from": [
+      32, 
+      22
+    ], 
+    "to": [
+      180, 
+      22
+    ]
+  }, 
+  "screen@atomic_common.atomic_screen_base": {
+    "$atomic_content": "atomic_37_anim_keyframes_easings.content"
+  }, 
+  "anim_uv_linear": {
+    "duration": 1.0, 
+    "easing": "linear", 
+    "anim_type": "uv", 
+    "from": [
+      0, 
+      0
+    ], 
+    "to": [
+      16, 
+      0
+    ]
+  }, 
+  "anim_offset_spring": {
+    "duration": 1.0, 
+    "easing": "spring", 
+    "anim_type": "offset", 
+    "from": [
+      12, 
+      60
+    ], 
+    "to": [
+      280, 
+      60
+    ]
+  }
+}

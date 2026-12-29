@@ -1,0 +1,1387 @@
+{
+  "default_resolutions": [
+    {
+      "gui_scale": 3.0, 
+      "phys_height": 720, 
+      "phys_width": 1280
+    }, 
+    {
+      "gui_scale": 4.0, 
+      "phys_height": 1020, 
+      "phys_width": 1920
+    }
+  ], 
+  "schema_version": 1, 
+  "pack_dir": ".", 
+  "suite_name": "atomic_conformance_suite", 
+  "case_count": 40, 
+  "cases": [
+    {
+      "ui_file": "ui/atomic_01_anchors_9x9.json", 
+      "description": "All 9 anchor_from x 9 anchor_to combinations (81 pairs) in a 3x3 parent grid", 
+      "interactions": [
+        {
+          "frames": 2, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "min_glyph_cmds": 20, 
+        "min_sprite_cmds": 99
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_01_anchors_9x9", 
+      "category": "layout", 
+      "index": 1, 
+      "screen_def": "atomic_01_anchors_9x9.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_02_size_percent_px.json", 
+      "description": "Percentage, pixel, compound expressions (100%-12px, 50%+4px), and self-relative 100%x / 100%y", 
+      "interactions": [
+        {
+          "frames": 2, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "min_glyph_cmds": 10, 
+        "min_sprite_cmds": 15
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_02_size_percent_px", 
+      "category": "layout", 
+      "index": 2, 
+      "screen_def": "atomic_02_size_percent_px.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_03_size_c_cm_sm.json", 
+      "description": "Content sizing 100%c, 100%cm, 100%sm, and inherit_max_sibling_width/height", 
+      "interactions": [
+        {
+          "frames": 2, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "min_glyph_cmds": 12, 
+        "min_sprite_cmds": 15
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_03_size_c_cm_sm", 
+      "category": "layout", 
+      "index": 3, 
+      "screen_def": "atomic_03_size_c_cm_sm.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_04_min_max_contained.json", 
+      "description": "min_size, max_size clamping and contained overflow centering", 
+      "interactions": [
+        {
+          "frames": 2, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "min_glyph_cmds": 20, 
+        "min_sprite_cmds": 12
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_04_min_max_contained", 
+      "category": "layout", 
+      "index": 4, 
+      "screen_def": "atomic_04_min_max_contained.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_05_stack_panel_basic.json", 
+      "description": "Horizontal & vertical StackPanel, fill sharing remaining space, hidden children skipped", 
+      "interactions": [
+        {
+          "frames": 2, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "min_glyph_cmds": 10, 
+        "min_sprite_cmds": 14
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_05_stack_panel_basic", 
+      "category": "layout", 
+      "index": 5, 
+      "screen_def": "atomic_05_stack_panel_basic.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_06_stack_panel_anchors_priority.json", 
+      "description": "StackPanel use_child_anchors cross-axis alignment and use_priority overflow hiding", 
+      "interactions": [
+        {
+          "frames": 2, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "min_glyph_cmds": 15, 
+        "min_sprite_cmds": 10
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_06_stack_panel_anchors_priority", 
+      "category": "layout", 
+      "index": 6, 
+      "screen_def": "atomic_06_stack_panel_anchors_priority.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_07_grid_basic_rescale.json", 
+      "description": "GridComponent fixed 3x2, horizontal rescaling, and vertical rescaling", 
+      "interactions": [
+        {
+          "frames": 2, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "min_glyph_cmds": 12, 
+        "min_sprite_cmds": 12
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_07_grid_basic_rescale", 
+      "category": "layout", 
+      "index": 7, 
+      "screen_def": "atomic_07_grid_basic_rescale.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_08_factory_and_nested_clip.json", 
+      "description": "clips_children, clip_offset, allow_clipping:false escape, nested scissor intersection, and factory declaration", 
+      "interactions": [
+        {
+          "frames": 2, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "min_glyph_cmds": 12, 
+        "min_sprite_cmds": 10
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_08_factory_and_nested_clip", 
+      "category": "layout", 
+      "index": 8, 
+      "screen_def": "atomic_08_factory_and_nested_clip.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_09_sprite_nearest_vs_bilinear.json", 
+      "description": "Upscaled nearest vs bilinear filtering, RGB color tints, alpha blending, and propagate_alpha", 
+      "interactions": [
+        {
+          "frames": 2, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "min_glyph_cmds": 15, 
+        "min_sprite_cmds": 11
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_09_sprite_nearest_vs_bilinear", 
+      "category": "sprites", 
+      "index": 9, 
+      "screen_def": "atomic_09_sprite_nearest_vs_bilinear.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_10_sprite_grayscale.json", 
+      "description": "Grayscale shader nearest and bilinear verifying luminance [0.3, 0.59, 0.11] and tint", 
+      "interactions": [
+        {
+          "frames": 2, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "min_glyph_cmds": 15, 
+        "min_sprite_cmds": 5
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_10_sprite_grayscale", 
+      "category": "sprites", 
+      "index": 10, 
+      "screen_def": "atomic_10_sprite_grayscale.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_11_nineslice_bedrock_scalar_and_4side.json", 
+      "description": "Native Bedrock nineslice_size scalar, asymmetric [L,T,R,B], base_size UV ratio, and degenerate small boxes", 
+      "interactions": [
+        {
+          "frames": 2, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "min_glyph_cmds": 15, 
+        "min_sprite_cmds": 6
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_11_nineslice_bedrock_scalar_and_4side", 
+      "category": "sprites", 
+      "index": 11, 
+      "screen_def": "atomic_11_nineslice_bedrock_scalar_and_4side.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_12_nineslice_netease_old.json", 
+      "description": "NetEase is_new_nine_slice with nine_slice_buttom typo, bottom override, 0.5*tex clamp, and clip fallback", 
+      "interactions": [
+        {
+          "frames": 2, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "min_glyph_cmds": 15, 
+        "min_sprite_cmds": 5
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_12_nineslice_netease_old", 
+      "category": "sprites", 
+      "index": 12, 
+      "screen_def": "atomic_12_nineslice_netease_old.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_13_nineslice_sidecar_json.json", 
+      "description": "Vanilla sidecar .json 9-slice resolution for button_borderless_light and background_indent_no_top", 
+      "interactions": [
+        {
+          "frames": 2, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "min_glyph_cmds": 15, 
+        "min_sprite_cmds": 6
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_13_nineslice_sidecar_json", 
+      "category": "sprites", 
+      "index": 13, 
+      "screen_def": "atomic_13_nineslice_sidecar_json.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_14_clip_all_directions.json", 
+      "description": "All 5 active clip_directions at ratios 0.35 and 0.70 with clip_pixelperfect true/false", 
+      "interactions": [
+        {
+          "frames": 2, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "min_glyph_cmds": 15, 
+        "min_sprite_cmds": 30
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_14_clip_all_directions", 
+      "category": "sprites", 
+      "index": 14, 
+      "screen_def": "atomic_14_clip_all_directions.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_15_fill_and_keep_ratio.json", 
+      "description": "fill aspect-crop vs keep_ratio aspect-fit for wide and tall textures, plus fill-over-keep priority", 
+      "interactions": [
+        {
+          "frames": 2, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "min_glyph_cmds": 15, 
+        "min_sprite_cmds": 18
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_15_fill_and_keep_ratio", 
+      "category": "sprites", 
+      "index": 15, 
+      "screen_def": "atomic_15_fill_and_keep_ratio.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_16_tiled_modes.json", 
+      "description": "tiled true, x, y modes and tiled_scale [2.0, 0.5] / [0.5, 2.0]", 
+      "interactions": [
+        {
+          "frames": 2, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "min_glyph_cmds": 15, 
+        "min_sprite_cmds": 15
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_16_tiled_modes", 
+      "category": "sprites", 
+      "index": 16, 
+      "screen_def": "atomic_16_tiled_modes.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_17_rotate_angles_pivots.json", 
+      "description": "CCW screen-space rotation across 0, 30, 90, 180, -45 degrees around center [0.5,0.5] and corner [0,0] pivots", 
+      "interactions": [
+        {
+          "frames": 2, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "min_glyph_cmds": 15, 
+        "min_sprite_cmds": 20
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_17_rotate_angles_pivots", 
+      "category": "sprites", 
+      "index": 17, 
+      "screen_def": "atomic_17_rotate_angles_pivots.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_18_subpixel_snap_stress.json", 
+      "description": "Fractional positions (10.1/10.4/10.7/10.9) and sizes (20.1/20.4/20.6/20.9) stressing truncf/ceilf snapping", 
+      "interactions": [
+        {
+          "frames": 2, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "min_glyph_cmds": 10, 
+        "min_sprite_cmds": 32
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_18_subpixel_snap_stress", 
+      "category": "sprites", 
+      "index": 18, 
+      "screen_def": "atomic_18_subpixel_snap_stress.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_19_text_bitmap_ascii_cjk.json", 
+      "description": "BitmapFont default and unicode rendering ASCII, CJK, and PUA U+E000 glyphs", 
+      "interactions": [
+        {
+          "frames": 2, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "min_glyph_cmds": 60
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_19_text_bitmap_ascii_cjk", 
+      "category": "fonts", 
+      "index": 19, 
+      "screen_def": "atomic_19_text_bitmap_ascii_cjk.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_20_text_smooth_msdf.json", 
+      "description": "MSDF smooth font rendering ASCII, CJK, mixed text, large size, and fractional scale", 
+      "interactions": [
+        {
+          "frames": 2, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "min_glyph_cmds": 60
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_20_text_smooth_msdf", 
+      "category": "fonts", 
+      "index": 20, 
+      "screen_def": "atomic_20_text_smooth_msdf.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_21_text_ttf_and_scales.json", 
+      "description": "TrueType MinecraftSeven & MinecraftTen with small/normal/large/extra_large and font_scale_factor", 
+      "interactions": [
+        {
+          "frames": 2, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "min_glyph_cmds": 50
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_21_text_ttf_and_scales", 
+      "category": "fonts", 
+      "index": 21, 
+      "screen_def": "atomic_21_text_ttf_and_scales.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_22_text_section_colors_28.json", 
+      "description": "All 28 section color codes including NetEase 3.11 overrides (§7, §g, §v) and §r reset", 
+      "interactions": [
+        {
+          "frames": 2, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "min_glyph_cmds": 120
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_22_text_section_colors_28", 
+      "category": "fonts", 
+      "index": 22, 
+      "screen_def": "atomic_22_text_section_colors_28.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_23_text_bold_italic_shadow.json", 
+      "description": "Bold ASCII/CJK shift, italic shear, ASCII vs Unicode shadow offset, and Bedrock color-keeps-style semantics", 
+      "interactions": [
+        {
+          "frames": 2, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "min_glyph_cmds": 80
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_23_text_bold_italic_shadow", 
+      "category": "fonts", 
+      "index": 23, 
+      "screen_def": "atomic_23_text_bold_italic_shadow.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_24_text_alignment_and_locked.json", 
+      "description": "Left/center/right multiline alignment and disabled locked_color + locked_alpha (direct and inherited)", 
+      "interactions": [
+        {
+          "frames": 2, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "min_glyph_cmds": 80
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_24_text_alignment_and_locked", 
+      "category": "fonts", 
+      "index": 24, 
+      "screen_def": "atomic_24_text_alignment_and_locked.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_25_text_wordwrap_cjk_western.json", 
+      "description": "English word wrapping, long unbroken token splitting, CJK char-by-char wrap, explicit newlines, and line_padding", 
+      "interactions": [
+        {
+          "frames": 2, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "min_glyph_cmds": 90
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_25_text_wordwrap_cjk_western", 
+      "category": "fonts", 
+      "index": 25, 
+      "screen_def": "atomic_25_text_wordwrap_cjk_western.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_26_text_ellipsis_and_autoscale.json", 
+      "description": "Ellipsis truncation in fixed bboxes, hide_hyphen false/true, and auto_scale binary search", 
+      "interactions": [
+        {
+          "frames": 2, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "min_glyph_cmds": 60
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_26_text_ellipsis_and_autoscale", 
+      "category": "fonts", 
+      "index": 26, 
+      "screen_def": "atomic_26_text_ellipsis_and_autoscale.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_27_text_default_autosize.json", 
+      "description": "Text-driven layout sizing [default, default] and [120px, default] enclosed in 100%c bordered boxes", 
+      "interactions": [
+        {
+          "frames": 2, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "min_glyph_cmds": 60, 
+        "min_sprite_cmds": 5
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_27_text_default_autosize", 
+      "category": "fonts", 
+      "index": 27, 
+      "screen_def": "atomic_27_text_default_autosize.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_28_text_thai_and_edge_cases.json", 
+      "description": "Thai combining marks U+0E31..0E4E zero-width overlay, empty string, spaces, trailing spaces, color-codes-only", 
+      "interactions": [
+        {
+          "frames": 2, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "min_glyph_cmds": 15
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_28_text_thai_and_edge_cases", 
+      "category": "fonts", 
+      "index": 28, 
+      "screen_def": "atomic_28_text_thai_and_edge_cases.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_29_button_4states_and_sound.json", 
+      "description": "ButtonComponent default/hover/pressed/locked visual states and SoundComponent click playback", 
+      "interactions": [
+        {
+          "logical_y": 48, 
+          "logical_x": 90, 
+          "op": "move_mouse"
+        }, 
+        {
+          "frames": 1, 
+          "op": "settle"
+        }, 
+        {
+          "logical_y": 48, 
+          "logical_x": 90, 
+          "op": "click"
+        }, 
+        {
+          "logical_y": 48, 
+          "logical_x": 90, 
+          "op": "move_mouse"
+        }, 
+        {
+          "frames": 1, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "expect_sounds": [
+          "random.click"
+        ], 
+        "min_sprite_cmds": 3
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_29_button_4states_and_sound", 
+      "category": "interactive", 
+      "index": 29, 
+      "screen_def": "atomic_29_button_4states_and_sound.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_30_toggle_8states_and_radio.json", 
+      "description": "ToggleComponent 8 visual states, locked states, and mutually exclusive radio_toggle_group", 
+      "interactions": [
+        {
+          "logical_y": 44, 
+          "logical_x": 64, 
+          "op": "click"
+        }, 
+        {
+          "logical_y": 110, 
+          "logical_x": 160, 
+          "op": "click"
+        }, 
+        {
+          "frames": 2, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "min_sprite_cmds": 6
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_30_toggle_8states_and_radio", 
+      "category": "interactive", 
+      "index": 30, 
+      "screen_def": "atomic_30_toggle_8states_and_radio.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_31_dropdown_open_close.json", 
+      "description": "DropdownComponent with sibling ToggleComponent opening dropdown_content and clamping inside dropdown_area", 
+      "interactions": [
+        {
+          "logical_y": 54, 
+          "logical_x": 104, 
+          "op": "click"
+        }, 
+        {
+          "frames": 2, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "min_sprite_cmds": 5
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_31_dropdown_open_close", 
+      "category": "interactive", 
+      "index": 31, 
+      "screen_def": "atomic_31_dropdown_open_close.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_32_slider_horiz_vert_stepped.json", 
+      "description": "Horizontal continuous, stepped (5 steps), inverted, and vertical SliderComponent", 
+      "interactions": [
+        {
+          "path": "/stage/sl_cont", 
+          "value": 0.75, 
+          "op": "set_slider"
+        }, 
+        {
+          "path": "/stage/sl_step", 
+          "value": 3.0, 
+          "op": "set_slider"
+        }, 
+        {
+          "frames": 2, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "min_sprite_cmds": 12
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_32_slider_horiz_vert_stepped", 
+      "category": "interactive", 
+      "index": 32, 
+      "screen_def": "atomic_32_slider_horiz_vert_stepped.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_33_text_edit_states.json", 
+      "description": "TextEditComponent placeholder visibility, #text_edit_selected binding, max_length, and NumberChars", 
+      "interactions": [
+        {
+          "logical_y": 49, 
+          "logical_x": 74, 
+          "op": "click"
+        }, 
+        {
+          "text": "Hello123", 
+          "op": "key_text"
+        }, 
+        {
+          "path": "/stage/edit_max8", 
+          "text": "12345678", 
+          "op": "set_edit_text"
+        }, 
+        {
+          "path": "/stage/edit_nums", 
+          "text": "42901", 
+          "op": "set_edit_text"
+        }, 
+        {
+          "frames": 2, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "min_glyph_cmds": 20
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_33_text_edit_states", 
+      "category": "interactive", 
+      "index": 33, 
+      "screen_def": "atomic_33_text_edit_states.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_34_scroll_view_mouse_touch.json", 
+      "description": "ScrollViewComponent with 12-row vertical stack, scrollbar thumb sizing, wheel scroll, and 1/8px quantization", 
+      "interactions": [
+        {
+          "delta_y": -3.0, 
+          "logical_y": 110, 
+          "logical_x": 110, 
+          "op": "wheel"
+        }, 
+        {
+          "path": "/stage/main_scroll", 
+          "pos": 43.375, 
+          "op": "set_scroll"
+        }, 
+        {
+          "frames": 3, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "min_glyph_cmds": 20, 
+        "min_sprite_cmds": 12
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_34_scroll_view_mouse_touch", 
+      "category": "interactive", 
+      "index": 34, 
+      "screen_def": "atomic_34_scroll_view_mouse_touch.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_35_databinding_view_expr.json", 
+      "description": "DataBinding view expressions with resolve_sibling_scope, boolean not/and, equality, and arithmetic >", 
+      "interactions": [
+        {
+          "frames": 2, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "min_glyph_cmds": 20, 
+        "min_sprite_cmds": 8
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_35_databinding_view_expr", 
+      "category": "interactive", 
+      "index": 35, 
+      "screen_def": "atomic_35_databinding_view_expr.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_36_databinding_global_collection.json", 
+      "description": "Global #bindings (#atomic_title, #atomic_show_badge, #atomic_tint) and collection bindings", 
+      "interactions": [
+        {
+          "frames": 2, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "min_glyph_cmds": 15, 
+        "min_sprite_cmds": 6
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_36_databinding_global_collection", 
+      "category": "interactive", 
+      "index": 36, 
+      "screen_def": "atomic_36_databinding_global_collection.screen", 
+      "global_bindings": {
+        "#atomic_title": "Global Bound Title OK", 
+        "#atomic_tint": [
+          0.25, 
+          0.9, 
+          0.55, 
+          1.0
+        ], 
+        "#atomic_show_badge": true
+      }, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_37_anim_keyframes_easings.json", 
+      "description": "UIAnimation offset/size/alpha/color/uv across linear, spring, in_out_cubic, out_bounce, out_elastic", 
+      "interactions": [
+        {
+          "frames": 30, 
+          "dt": 0.016666666666666666, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "min_sprite_cmds": 7
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_37_anim_keyframes_easings", 
+      "category": "animations", 
+      "index": 37, 
+      "screen_def": "atomic_37_anim_keyframes_easings.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_38_anim_flipbook_and_chain.json", 
+      "description": "flip_book 4-frame UV animation, multi-hop next chain (offset->wait->offset), and destroy_at_end", 
+      "interactions": [
+        {
+          "frames": 36, 
+          "dt": 0.016666666666666666, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "min_sprite_cmds": 3
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_38_anim_flipbook_and_chain", 
+      "category": "animations", 
+      "index": 38, 
+      "screen_def": "atomic_38_anim_flipbook_and_chain.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_39_modal_layering_and_zorder.json", 
+      "description": "Cumulative layer z-order, consume_event, and modal:true blocking lower-layer clicks", 
+      "interactions": [
+        {
+          "logical_y": 187, 
+          "logical_x": 86, 
+          "op": "click"
+        }, 
+        {
+          "logical_y": 114, 
+          "logical_x": 304, 
+          "op": "click"
+        }, 
+        {
+          "frames": 2, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "forbid_sounds": [
+          "random.burp"
+        ], 
+        "expect_sounds": [
+          "random.click"
+        ], 
+        "min_sprite_cmds": 7
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_39_modal_layering_and_zorder", 
+      "category": "interactive", 
+      "index": 39, 
+      "screen_def": "atomic_39_modal_layering_and_zorder.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }, 
+    {
+      "ui_file": "ui/atomic_40_excluded_custom_masks.json", 
+      "description": "inventory_item_renderer and netease_paper_doll_renderer layout participation and excluded_masks emission", 
+      "interactions": [
+        {
+          "frames": 2, 
+          "op": "settle"
+        }
+      ], 
+      "assertions": {
+        "expect_excluded_masks": 2, 
+        "min_sprite_cmds": 10
+      }, 
+      "resolutions": [
+        {
+          "gui_scale": 3.0, 
+          "phys_height": 720, 
+          "phys_width": 1280
+        }, 
+        {
+          "gui_scale": 4.0, 
+          "phys_height": 1020, 
+          "phys_width": 1920
+        }
+      ], 
+      "id": "atomic_40_excluded_custom_masks", 
+      "category": "custom_masks", 
+      "index": 40, 
+      "screen_def": "atomic_40_excluded_custom_masks.screen", 
+      "global_bindings": {}, 
+      "touch_mode": false
+    }
+  ]
+}

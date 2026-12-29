@@ -1,0 +1,282 @@
+{
+  "screen@atomic_common.atomic_screen_base": {
+    "$atomic_content": "atomic_09_sprite_nearest_vs_bilinear.content"
+  }, 
+  "content": {
+    "anchor_from": "top_left", 
+    "type": "panel", 
+    "anchor_to": "top_left", 
+    "controls": [
+      {
+        "title@atomic_common.caption": {
+          "text": "09: Sprite nearest vs bilinear + RGB tint + alpha", 
+          "layer": 5, 
+          "offset": [
+            2, 
+            0
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "l1@atomic_common.caption": {
+          "text": "Nearest (bilinear:false)", 
+          "layer": 5, 
+          "offset": [
+            10, 
+            14
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "img_nearest": {
+          "bilinear": false, 
+          "anchor_from": "top_left", 
+          "layer": 3, 
+          "keep_ratio": false, 
+          "offset": [
+            10, 
+            26
+          ], 
+          "anchor_to": "top_left", 
+          "type": "image", 
+          "texture": "textures/atomic/pixel_grid_8x8", 
+          "size": [
+            88, 
+            88
+          ]
+        }
+      }, 
+      {
+        "l2@atomic_common.caption": {
+          "text": "Bilinear (bilinear:true)", 
+          "layer": 5, 
+          "offset": [
+            112, 
+            14
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "img_bilinear": {
+          "bilinear": true, 
+          "anchor_from": "top_left", 
+          "layer": 3, 
+          "keep_ratio": false, 
+          "offset": [
+            112, 
+            26
+          ], 
+          "anchor_to": "top_left", 
+          "type": "image", 
+          "texture": "textures/atomic/pixel_grid_8x8", 
+          "size": [
+            88, 
+            88
+          ]
+        }
+      }, 
+      {
+        "l3@atomic_common.caption": {
+          "text": "Color Tints", 
+          "layer": 5, 
+          "offset": [
+            220, 
+            14
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "tint_r": {
+          "anchor_from": "top_left", 
+          "layer": 3, 
+          "offset": [
+            220, 
+            26
+          ], 
+          "color": [
+            1.0, 
+            0.3, 
+            0.3
+          ], 
+          "anchor_to": "top_left", 
+          "type": "image", 
+          "texture": "textures/atomic/pixel_grid_8x8", 
+          "size": [
+            52, 
+            52
+          ]
+        }
+      }, 
+      {
+        "tint_g": {
+          "anchor_from": "top_left", 
+          "layer": 3, 
+          "offset": [
+            280, 
+            26
+          ], 
+          "color": [
+            0.3, 
+            1.0, 
+            0.4
+          ], 
+          "anchor_to": "top_left", 
+          "type": "image", 
+          "texture": "textures/atomic/pixel_grid_8x8", 
+          "size": [
+            52, 
+            52
+          ]
+        }
+      }, 
+      {
+        "tint_b": {
+          "anchor_from": "top_left", 
+          "layer": 3, 
+          "offset": [
+            340, 
+            26
+          ], 
+          "color": [
+            0.35, 
+            0.55, 
+            1.0
+          ], 
+          "anchor_to": "top_left", 
+          "type": "image", 
+          "texture": "textures/atomic/pixel_grid_8x8", 
+          "size": [
+            52, 
+            52
+          ]
+        }
+      }, 
+      {
+        "l4@atomic_common.caption": {
+          "text": "Alpha 1.0 / 0.65 / 0.30 & propagate_alpha", 
+          "layer": 5, 
+          "offset": [
+            10, 
+            126
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "alpha_bg@atomic_common.solid": {
+          "color": [
+            0.22, 
+            0.25, 
+            0.3
+          ], 
+          "layer": 2, 
+          "offset": [
+            10, 
+            140
+          ], 
+          "size": [
+            380, 
+            64
+          ]
+        }
+      }, 
+      {
+        "alpha_100": {
+          "anchor_from": "top_left", 
+          "alpha": 1.0, 
+          "offset": [
+            18, 
+            146
+          ], 
+          "anchor_to": "top_left", 
+          "type": "image", 
+          "layer": 3, 
+          "texture": "textures/atomic/color_bars_16x16", 
+          "size": [
+            52, 
+            52
+          ]
+        }
+      }, 
+      {
+        "alpha_065": {
+          "anchor_from": "top_left", 
+          "alpha": 0.65, 
+          "offset": [
+            82, 
+            146
+          ], 
+          "anchor_to": "top_left", 
+          "type": "image", 
+          "layer": 3, 
+          "texture": "textures/atomic/color_bars_16x16", 
+          "size": [
+            52, 
+            52
+          ]
+        }
+      }, 
+      {
+        "alpha_030": {
+          "anchor_from": "top_left", 
+          "alpha": 0.3, 
+          "offset": [
+            146, 
+            146
+          ], 
+          "anchor_to": "top_left", 
+          "type": "image", 
+          "layer": 3, 
+          "texture": "textures/atomic/color_bars_16x16", 
+          "size": [
+            52, 
+            52
+          ]
+        }
+      }, 
+      {
+        "prop_alpha_parent": {
+          "anchor_from": "top_left", 
+          "alpha": 0.45, 
+          "offset": [
+            224, 
+            146
+          ], 
+          "anchor_to": "top_left", 
+          "propagate_alpha": true, 
+          "type": "panel", 
+          "layer": 3, 
+          "controls": [
+            {
+              "prop_child": {
+                "anchor_from": "top_left", 
+                "layer": 4, 
+                "anchor_to": "top_left", 
+                "texture": "textures/atomic/color_bars_16x16", 
+                "alpha": 0.8, 
+                "type": "image", 
+                "size": [
+                  52, 
+                  52
+                ]
+              }
+            }
+          ], 
+          "size": [
+            152, 
+            52
+          ]
+        }
+      }
+    ], 
+    "size": [
+      "100%", 
+      "100%"
+    ]
+  }, 
+  "namespace": "atomic_09_sprite_nearest_vs_bilinear"
+}

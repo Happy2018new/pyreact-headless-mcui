@@ -1,0 +1,168 @@
+{
+  "screen@atomic_common.atomic_screen_base": {
+    "$atomic_content": "atomic_27_text_default_autosize.content"
+  }, 
+  "content": {
+    "anchor_from": "top_left", 
+    "type": "panel", 
+    "anchor_to": "top_left", 
+    "controls": [
+      {
+        "title@atomic_common.caption": {
+          "text": "27: Text default autosize ([default, default] & [120px, default]) inside 100%c boxes", 
+          "layer": 5, 
+          "offset": [
+            2, 
+            0
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "auto_1@atomic_common.solid": {
+          "color": [
+            0.95, 
+            0.45, 
+            0.35
+          ], 
+          "layer": 1, 
+          "offset": [
+            8, 
+            20
+          ], 
+          "controls": [
+            {
+              "t1": {
+                "anchor_from": "center", 
+                "layer": 3, 
+                "localize": false, 
+                "text": "Exact Auto Width & Height", 
+                "anchor_to": "center", 
+                "font_type": "default", 
+                "type": "label", 
+                "size": [
+                  "default", 
+                  "default"
+                ]
+              }
+            }
+          ], 
+          "size": [
+            "100%c + 8px", 
+            "100%c + 8px"
+          ]
+        }
+      }, 
+      {
+        "auto_2@atomic_common.solid": {
+          "color": [
+            0.35, 
+            0.85, 
+            0.45
+          ], 
+          "layer": 1, 
+          "offset": [
+            8, 
+            52
+          ], 
+          "controls": [
+            {
+              "t2": {
+                "anchor_from": "center", 
+                "layer": 3, 
+                "localize": false, 
+                "text": "Smooth 自适应宽高 123", 
+                "anchor_to": "center", 
+                "font_type": "smooth", 
+                "type": "label", 
+                "size": [
+                  "default", 
+                  "default"
+                ]
+              }
+            }
+          ], 
+          "size": [
+            "100%c + 8px", 
+            "100%c + 8px"
+          ]
+        }
+      }, 
+      {
+        "auto_wrap_h@atomic_common.solid": {
+          "color": [
+            0.35, 
+            0.6, 
+            0.96
+          ], 
+          "layer": 1, 
+          "offset": [
+            8, 
+            92
+          ], 
+          "controls": [
+            {
+              "t3": {
+                "anchor_from": "center", 
+                "layer": 3, 
+                "localize": false, 
+                "text": "Fixed 120px width with default height grows vertically across multiple wrapped lines!", 
+                "anchor_to": "center", 
+                "font_type": "default", 
+                "type": "label", 
+                "size": [
+                  120, 
+                  "default"
+                ]
+              }
+            }
+          ], 
+          "size": [
+            "100%c + 8px", 
+            "100%c + 8px"
+          ]
+        }
+      }, 
+      {
+        "auto_wrap_cjk@atomic_common.solid": {
+          "color": [
+            0.95, 
+            0.8, 
+            0.28
+          ], 
+          "layer": 1, 
+          "offset": [
+            152, 
+            92
+          ], 
+          "controls": [
+            {
+              "t4": {
+                "anchor_from": "center", 
+                "layer": 3, 
+                "localize": false, 
+                "text": "固定 120px 宽度的中文自动撑开外层 100%c 边框高度测试。", 
+                "anchor_to": "center", 
+                "font_type": "smooth", 
+                "type": "label", 
+                "size": [
+                  120, 
+                  "default"
+                ]
+              }
+            }
+          ], 
+          "size": [
+            "100%c + 8px", 
+            "100%c + 8px"
+          ]
+        }
+      }
+    ], 
+    "size": [
+      "100%", 
+      "100%"
+    ]
+  }, 
+  "namespace": "atomic_27_text_default_autosize"
+}

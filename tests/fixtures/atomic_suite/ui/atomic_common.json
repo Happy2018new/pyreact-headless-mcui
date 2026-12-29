@@ -1,0 +1,114 @@
+{
+  "box": {
+    "anchor_from": "top_left", 
+    "anchor_to": "top_left", 
+    "$box_fill_color|default": [
+      0.15, 
+      0.17, 
+      0.21
+    ], 
+    "controls": [
+      {
+        "border@atomic_common.solid": {
+          "color": "$box_border_color", 
+          "layer": 0, 
+          "size": [
+            "100%", 
+            "100%"
+          ]
+        }
+      }, 
+      {
+        "fill@atomic_common.solid": {
+          "color": "$box_fill_color", 
+          "anchor_from": "center", 
+          "layer": 1, 
+          "anchor_to": "center", 
+          "size": [
+            "100% - 2px", 
+            "100% - 2px"
+          ]
+        }
+      }
+    ], 
+    "$box_border_color|default": [
+      0.42, 
+      0.48, 
+      0.58
+    ], 
+    "type": "panel"
+  }, 
+  "solid": {
+    "anchor_from": "top_left", 
+    "color": [
+      1.0, 
+      1.0, 
+      1.0
+    ], 
+    "anchor_to": "top_left", 
+    "texture": "textures/atomic/solid_white", 
+    "keep_ratio": false, 
+    "type": "image"
+  }, 
+  "namespace": "atomic_common", 
+  "empty_content": {
+    "type": "panel", 
+    "size": [
+      "100%", 
+      "100%"
+    ]
+  }, 
+  "caption": {
+    "anchor_from": "top_left", 
+    "font_size": "normal", 
+    "localize": false, 
+    "color": [
+      0.88, 
+      0.9, 
+      0.95
+    ], 
+    "anchor_to": "top_left", 
+    "shadow": false, 
+    "font_type": "default", 
+    "type": "label", 
+    "font_scale_factor": 0.75
+  }, 
+  "atomic_screen_base": {
+    "is_showing_menu": true, 
+    "controls": [
+      {
+        "backdrop@atomic_common.solid": {
+          "color": [
+            0.094, 
+            0.102, 
+            0.118
+          ], 
+          "layer": 0, 
+          "size": [
+            "100%", 
+            "100%"
+          ]
+        }
+      }, 
+      {
+        "stage@$atomic_content": {
+          "anchor_from": "top_left", 
+          "layer": 2, 
+          "size": [
+            416, 
+            232
+          ], 
+          "anchor_to": "top_left", 
+          "offset": [
+            4, 
+            4
+          ]
+        }
+      }
+    ], 
+    "force_render_below": false, 
+    "$atomic_content|default": "atomic_common.empty_content", 
+    "render_only_when_topmost": true, 
+    "type": "screen"
+  }
+}

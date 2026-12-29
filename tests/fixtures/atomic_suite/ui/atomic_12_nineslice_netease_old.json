@@ -1,0 +1,163 @@
+{
+  "screen@atomic_common.atomic_screen_base": {
+    "$atomic_content": "atomic_12_nineslice_netease_old.content"
+  }, 
+  "content": {
+    "anchor_from": "top_left", 
+    "type": "panel", 
+    "anchor_to": "top_left", 
+    "controls": [
+      {
+        "title@atomic_common.caption": {
+          "text": "12: NetEase is_new_nine_slice + nine_slice_buttom typo & clamping", 
+          "layer": 5, 
+          "offset": [
+            2, 
+            0
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "l1@atomic_common.caption": {
+          "text": "Typo nine_slice_buttom: 5 (L=4,T=3,R=8,B=5)", 
+          "layer": 5, 
+          "offset": [
+            8, 
+            16
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "ne_typo": {
+          "anchor_from": "top_left", 
+          "layer": 3, 
+          "offset": [
+            8, 
+            28
+          ], 
+          "nine_slice_left": 4, 
+          "anchor_to": "top_left", 
+          "size": [
+            124, 
+            62
+          ], 
+          "nine_slice_right": 8, 
+          "type": "image", 
+          "nine_slice_buttom": 5, 
+          "texture": "textures/atomic/nineslice_asymmetric_32x24", 
+          "nine_slice_top": 3, 
+          "is_new_nine_slice": true
+        }
+      }, 
+      {
+        "l2@atomic_common.caption": {
+          "text": "nine_slice_bottom overrides buttom", 
+          "layer": 5, 
+          "offset": [
+            156, 
+            16
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "ne_override": {
+          "anchor_from": "top_left", 
+          "layer": 3, 
+          "offset": [
+            156, 
+            28
+          ], 
+          "nine_slice_left": 6, 
+          "anchor_to": "top_left", 
+          "size": [
+            124, 
+            62
+          ], 
+          "nine_slice_right": 6, 
+          "type": "image", 
+          "nine_slice_bottom": 6, 
+          "nine_slice_buttom": 2, 
+          "texture": "textures/atomic/nineslice_frame_24x24", 
+          "nine_slice_top": 6, 
+          "is_new_nine_slice": true
+        }
+      }, 
+      {
+        "l3@atomic_common.caption": {
+          "text": "Clamped > 0.5*tex (20 on 24x24)", 
+          "layer": 5, 
+          "offset": [
+            8, 
+            104
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "ne_clamped": {
+          "anchor_from": "top_left", 
+          "layer": 3, 
+          "offset": [
+            8, 
+            118
+          ], 
+          "nine_slice_left": 20, 
+          "anchor_to": "top_left", 
+          "size": [
+            124, 
+            62
+          ], 
+          "nine_slice_right": 20, 
+          "type": "image", 
+          "nine_slice_buttom": 20, 
+          "texture": "textures/atomic/nineslice_frame_24x24", 
+          "nine_slice_top": 20, 
+          "is_new_nine_slice": true
+        }
+      }, 
+      {
+        "l4@atomic_common.caption": {
+          "text": "With clip_ratio:0.35 (fallback to native!)", 
+          "layer": 5, 
+          "offset": [
+            156, 
+            104
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "ne_clipped_fallback": {
+          "anchor_from": "top_left", 
+          "layer": 3, 
+          "clip_ratio": 0.35, 
+          "offset": [
+            156, 
+            118
+          ], 
+          "nine_slice_left": 6, 
+          "anchor_to": "top_left", 
+          "size": [
+            124, 
+            62
+          ], 
+          "nine_slice_right": 6, 
+          "type": "image", 
+          "nine_slice_buttom": 6, 
+          "texture": "textures/atomic/nineslice_frame_24x24", 
+          "clip_direction": "left", 
+          "nine_slice_top": 6, 
+          "is_new_nine_slice": true
+        }
+      }
+    ], 
+    "size": [
+      "100%", 
+      "100%"
+    ]
+  }, 
+  "namespace": "atomic_12_nineslice_netease_old"
+}

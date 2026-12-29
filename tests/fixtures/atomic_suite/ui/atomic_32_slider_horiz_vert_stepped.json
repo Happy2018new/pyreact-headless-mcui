@@ -1,0 +1,480 @@
+{
+  "screen@atomic_common.atomic_screen_base": {
+    "$atomic_content": "atomic_32_slider_horiz_vert_stepped.content"
+  }, 
+  "content": {
+    "anchor_from": "top_left", 
+    "type": "panel", 
+    "anchor_to": "top_left", 
+    "controls": [
+      {
+        "title@atomic_common.caption": {
+          "text": "32: Slider continuous, stepped (5), vertical & inverted", 
+          "layer": 5, 
+          "offset": [
+            2, 
+            0
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "l1@atomic_common.caption": {
+          "text": "Continuous horizontal (0.65)", 
+          "layer": 5, 
+          "offset": [
+            12, 
+            20
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "sl_cont": {
+          "anchor_from": "top_left", 
+          "layer": 3, 
+          "slider_steps": 1, 
+          "slider_name": "sl_cont", 
+          "slider_track_button": "button.menu_select", 
+          "anchor_to": "top_left", 
+          "slider_direction": "horizontal", 
+          "slider_inverted": false, 
+          "progress_control": "track_fill", 
+          "controls": [
+            {
+              "track_bg@atomic_common.solid": {
+                "color": [
+                  0.26, 
+                  0.28, 
+                  0.34
+                ], 
+                "layer": 1, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "track_fill@atomic_common.solid": {
+                "color": [
+                  0.25, 
+                  0.78, 
+                  0.45
+                ], 
+                "clip_ratio": 0.5, 
+                "layer": 2, 
+                "clip_direction": "left", 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "thumb": {
+                "layer": 4, 
+                "controls": [
+                  {
+                    "d@atomic_common.solid": {
+                      "color": [
+                        0.92, 
+                        0.94, 
+                        0.98
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "h@atomic_common.solid": {
+                      "color": [
+                        0.98, 
+                        0.85, 
+                        0.3
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }
+                ], 
+                "hover_control": "h", 
+                "default_control": "d", 
+                "type": "slider_box", 
+                "size": [
+                  12, 
+                  20
+                ]
+              }
+            }
+          ], 
+          "offset": [
+            12, 
+            34
+          ], 
+          "property_bag": {
+            "#slider_steps": 1, 
+            "#slider_value": 0.65
+          }, 
+          "slider_box_control": "thumb", 
+          "type": "slider", 
+          "background_control": "track_bg", 
+          "size": [
+            210, 
+            12
+          ]
+        }
+      }, 
+      {
+        "l2@atomic_common.caption": {
+          "text": "Stepped horizontal (steps=5, val=3)", 
+          "layer": 5, 
+          "offset": [
+            12, 
+            70
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "sl_step": {
+          "anchor_from": "top_left", 
+          "layer": 3, 
+          "slider_steps": 5, 
+          "slider_name": "sl_step", 
+          "slider_track_button": "button.menu_select", 
+          "anchor_to": "top_left", 
+          "slider_direction": "horizontal", 
+          "slider_inverted": false, 
+          "progress_control": "track_fill", 
+          "controls": [
+            {
+              "track_bg@atomic_common.solid": {
+                "color": [
+                  0.26, 
+                  0.28, 
+                  0.34
+                ], 
+                "layer": 1, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "track_fill@atomic_common.solid": {
+                "color": [
+                  0.25, 
+                  0.78, 
+                  0.45
+                ], 
+                "clip_ratio": 0.5, 
+                "layer": 2, 
+                "clip_direction": "left", 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "thumb": {
+                "layer": 4, 
+                "controls": [
+                  {
+                    "d@atomic_common.solid": {
+                      "color": [
+                        0.92, 
+                        0.94, 
+                        0.98
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "h@atomic_common.solid": {
+                      "color": [
+                        0.98, 
+                        0.85, 
+                        0.3
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }
+                ], 
+                "hover_control": "h", 
+                "default_control": "d", 
+                "type": "slider_box", 
+                "size": [
+                  12, 
+                  20
+                ]
+              }
+            }
+          ], 
+          "offset": [
+            12, 
+            84
+          ], 
+          "property_bag": {
+            "#slider_steps": 5, 
+            "#slider_value": 3.0
+          }, 
+          "slider_box_control": "thumb", 
+          "type": "slider", 
+          "background_control": "track_bg", 
+          "size": [
+            210, 
+            12
+          ]
+        }
+      }, 
+      {
+        "l3@atomic_common.caption": {
+          "text": "Inverted continuous horizontal (0.3)", 
+          "layer": 5, 
+          "offset": [
+            12, 
+            120
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "sl_inv": {
+          "anchor_from": "top_left", 
+          "layer": 3, 
+          "slider_steps": 1, 
+          "slider_name": "sl_inv", 
+          "slider_track_button": "button.menu_select", 
+          "anchor_to": "top_left", 
+          "slider_direction": "horizontal", 
+          "slider_inverted": true, 
+          "progress_control": "track_fill", 
+          "controls": [
+            {
+              "track_bg@atomic_common.solid": {
+                "color": [
+                  0.26, 
+                  0.28, 
+                  0.34
+                ], 
+                "layer": 1, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "track_fill@atomic_common.solid": {
+                "color": [
+                  0.25, 
+                  0.78, 
+                  0.45
+                ], 
+                "clip_ratio": 0.5, 
+                "layer": 2, 
+                "clip_direction": "left", 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "thumb": {
+                "layer": 4, 
+                "controls": [
+                  {
+                    "d@atomic_common.solid": {
+                      "color": [
+                        0.92, 
+                        0.94, 
+                        0.98
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "h@atomic_common.solid": {
+                      "color": [
+                        0.98, 
+                        0.85, 
+                        0.3
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }
+                ], 
+                "hover_control": "h", 
+                "default_control": "d", 
+                "type": "slider_box", 
+                "size": [
+                  12, 
+                  20
+                ]
+              }
+            }
+          ], 
+          "offset": [
+            12, 
+            134
+          ], 
+          "property_bag": {
+            "#slider_steps": 1, 
+            "#slider_value": 0.3
+          }, 
+          "slider_box_control": "thumb", 
+          "type": "slider", 
+          "background_control": "track_bg", 
+          "size": [
+            210, 
+            12
+          ]
+        }
+      }, 
+      {
+        "l4@atomic_common.caption": {
+          "text": "Vertical (0.4)", 
+          "layer": 5, 
+          "offset": [
+            280, 
+            20
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "sl_vert": {
+          "anchor_from": "top_left", 
+          "layer": 3, 
+          "slider_steps": 1, 
+          "slider_name": "sl_vert", 
+          "slider_track_button": "button.menu_select", 
+          "anchor_to": "top_left", 
+          "slider_direction": "vertical", 
+          "slider_inverted": false, 
+          "progress_control": "track_fill", 
+          "controls": [
+            {
+              "track_bg@atomic_common.solid": {
+                "color": [
+                  0.26, 
+                  0.28, 
+                  0.34
+                ], 
+                "layer": 1, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "track_fill@atomic_common.solid": {
+                "color": [
+                  0.25, 
+                  0.78, 
+                  0.45
+                ], 
+                "clip_ratio": 0.5, 
+                "layer": 2, 
+                "clip_direction": "down", 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "thumb": {
+                "layer": 4, 
+                "controls": [
+                  {
+                    "d@atomic_common.solid": {
+                      "color": [
+                        0.92, 
+                        0.94, 
+                        0.98
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "h@atomic_common.solid": {
+                      "color": [
+                        0.98, 
+                        0.85, 
+                        0.3
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }
+                ], 
+                "hover_control": "h", 
+                "default_control": "d", 
+                "type": "slider_box", 
+                "size": [
+                  20, 
+                  12
+                ]
+              }
+            }
+          ], 
+          "offset": [
+            296, 
+            36
+          ], 
+          "property_bag": {
+            "#slider_steps": 1, 
+            "#slider_value": 0.4
+          }, 
+          "slider_box_control": "thumb", 
+          "type": "slider", 
+          "background_control": "track_bg", 
+          "size": [
+            12, 
+            150
+          ]
+        }
+      }
+    ], 
+    "size": [
+      "100%", 
+      "100%"
+    ]
+  }, 
+  "namespace": "atomic_32_slider_horiz_vert_stepped"
+}

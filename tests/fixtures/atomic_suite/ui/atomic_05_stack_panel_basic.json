@@ -1,0 +1,359 @@
+{
+  "screen@atomic_common.atomic_screen_base": {
+    "$atomic_content": "atomic_05_stack_panel_basic.content"
+  }, 
+  "content": {
+    "anchor_from": "top_left", 
+    "type": "panel", 
+    "anchor_to": "top_left", 
+    "controls": [
+      {
+        "title@atomic_common.caption": {
+          "text": "05: StackPanel horiz/vert, fill sharing & hidden skipped", 
+          "layer": 5, 
+          "offset": [
+            2, 
+            0
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "horiz_host@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            6, 
+            16
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "h_stack": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "orientation": "horizontal", 
+                "offset": [
+                  4, 
+                  6
+                ], 
+                "anchor_to": "top_left", 
+                "type": "stack_panel", 
+                "controls": [
+                  {
+                    "h_fixed1@atomic_common.solid": {
+                      "color": [
+                        0.92, 
+                        0.32, 
+                        0.32
+                      ], 
+                      "layer": 3, 
+                      "size": [
+                        50, 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "h_fill1@atomic_common.solid": {
+                      "color": [
+                        0.3, 
+                        0.82, 
+                        0.42
+                      ], 
+                      "layer": 3, 
+                      "size": [
+                        "fill", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "h_hidden@atomic_common.solid": {
+                      "color": [
+                        1.0, 
+                        0.0, 
+                        1.0
+                      ], 
+                      "visible": false, 
+                      "layer": 3, 
+                      "size": [
+                        90, 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "h_fixed2@atomic_common.solid": {
+                      "color": [
+                        0.95, 
+                        0.78, 
+                        0.25
+                      ], 
+                      "layer": 3, 
+                      "size": [
+                        40, 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "h_fill2@atomic_common.solid": {
+                      "color": [
+                        0.3, 
+                        0.58, 
+                        0.96
+                      ], 
+                      "layer": 3, 
+                      "size": [
+                        "fill", 
+                        "100%"
+                      ]
+                    }
+                  }
+                ], 
+                "size": [
+                  388, 
+                  50
+                ]
+              }
+            }
+          ], 
+          "size": [
+            396, 
+            62
+          ]
+        }
+      }, 
+      {
+        "vert_host@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            6, 
+            88
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "v_stack": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "orientation": "vertical", 
+                "offset": [
+                  4, 
+                  4
+                ], 
+                "anchor_to": "top_left", 
+                "type": "stack_panel", 
+                "controls": [
+                  {
+                    "v_top@atomic_common.solid": {
+                      "color": [
+                        0.9, 
+                        0.45, 
+                        0.25
+                      ], 
+                      "layer": 3, 
+                      "size": [
+                        "100%", 
+                        22
+                      ]
+                    }
+                  }, 
+                  {
+                    "v_fill_a@atomic_common.solid": {
+                      "color": [
+                        0.28, 
+                        0.82, 
+                        0.86
+                      ], 
+                      "layer": 3, 
+                      "size": [
+                        "100%", 
+                        "fill"
+                      ]
+                    }
+                  }, 
+                  {
+                    "v_hidden@atomic_common.solid": {
+                      "color": [
+                        1.0, 
+                        0.0, 
+                        1.0
+                      ], 
+                      "visible": false, 
+                      "layer": 3, 
+                      "size": [
+                        "100%", 
+                        60
+                      ]
+                    }
+                  }, 
+                  {
+                    "v_fill_b@atomic_common.solid": {
+                      "color": [
+                        0.7, 
+                        0.42, 
+                        0.95
+                      ], 
+                      "layer": 3, 
+                      "size": [
+                        "100%", 
+                        "fill"
+                      ]
+                    }
+                  }, 
+                  {
+                    "v_bot@atomic_common.solid": {
+                      "color": [
+                        0.95, 
+                        0.38, 
+                        0.72
+                      ], 
+                      "layer": 3, 
+                      "size": [
+                        "100%", 
+                        18
+                      ]
+                    }
+                  }
+                ], 
+                "size": [
+                  172, 
+                  126
+                ]
+              }
+            }
+          ], 
+          "size": [
+            180, 
+            134
+          ]
+        }
+      }, 
+      {
+        "auto_c_host@atomic_common.solid": {
+          "color": [
+            0.22, 
+            0.25, 
+            0.31
+          ], 
+          "layer": 1, 
+          "offset": [
+            206, 
+            88
+          ], 
+          "controls": [
+            {
+              "auto_stack": {
+                "anchor_from": "center", 
+                "layer": 3, 
+                "orientation": "vertical", 
+                "type": "stack_panel", 
+                "controls": [
+                  {
+                    "a1@atomic_common.solid": {
+                      "color": [
+                        0.4, 
+                        0.75, 
+                        0.95
+                      ], 
+                      "layer": 3, 
+                      "size": [
+                        "100%", 
+                        20
+                      ]
+                    }
+                  }, 
+                  {
+                    "a2@atomic_common.solid": {
+                      "color": [
+                        0.45, 
+                        0.88, 
+                        0.5
+                      ], 
+                      "layer": 3, 
+                      "size": [
+                        "100%", 
+                        26
+                      ]
+                    }
+                  }, 
+                  {
+                    "a3@atomic_common.solid": {
+                      "color": [
+                        0.95, 
+                        0.72, 
+                        0.3
+                      ], 
+                      "layer": 3, 
+                      "size": [
+                        "100%", 
+                        16
+                      ]
+                    }
+                  }
+                ], 
+                "anchor_to": "center", 
+                "size": [
+                  160, 
+                  "default"
+                ]
+              }
+            }
+          ], 
+          "size": [
+            "100%c + 8px", 
+            "100%c + 8px"
+          ]
+        }
+      }
+    ], 
+    "size": [
+      "100%", 
+      "100%"
+    ]
+  }, 
+  "namespace": "atomic_05_stack_panel_basic"
+}

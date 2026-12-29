@@ -1,0 +1,953 @@
+{
+  "screen@atomic_common.atomic_screen_base": {
+    "$atomic_content": "atomic_14_clip_all_directions.content"
+  }, 
+  "content": {
+    "anchor_from": "top_left", 
+    "type": "panel", 
+    "anchor_to": "top_left", 
+    "controls": [
+      {
+        "title@atomic_common.caption": {
+          "text": "14: clip_direction (left/right/up/down/center) @ 0.35 & 0.70 + pixelperfect", 
+          "layer": 5, 
+          "offset": [
+            2, 
+            0
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "hdr_left@atomic_common.caption": {
+          "text": "left", 
+          "layer": 5, 
+          "offset": [
+            20, 
+            14
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "bg_r1_left@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            8, 
+            26
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "clip_035_pp_left": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "offset": [
+                  2, 
+                  2
+                ], 
+                "keep_ratio": false, 
+                "anchor_to": "top_left", 
+                "size": [
+                  60, 
+                  48
+                ], 
+                "clip_ratio": 0.35, 
+                "texture": "textures/atomic/clip_ruler_32x32", 
+                "clip_direction": "left", 
+                "type": "image", 
+                "clip_pixelperfect": true
+              }
+            }
+          ], 
+          "size": [
+            64, 
+            52
+          ]
+        }
+      }, 
+      {
+        "bg_r2_left@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            8, 
+            86
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "clip_035_nopp_left": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "offset": [
+                  2, 
+                  2
+                ], 
+                "keep_ratio": false, 
+                "anchor_to": "top_left", 
+                "size": [
+                  60, 
+                  48
+                ], 
+                "clip_ratio": 0.35, 
+                "texture": "textures/atomic/clip_ruler_32x32", 
+                "clip_direction": "left", 
+                "type": "image", 
+                "clip_pixelperfect": false
+              }
+            }
+          ], 
+          "size": [
+            64, 
+            52
+          ]
+        }
+      }, 
+      {
+        "bg_r3_left@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            8, 
+            146
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "clip_070_pp_left": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "offset": [
+                  2, 
+                  2
+                ], 
+                "keep_ratio": false, 
+                "anchor_to": "top_left", 
+                "size": [
+                  60, 
+                  48
+                ], 
+                "clip_ratio": 0.7, 
+                "texture": "textures/atomic/clip_ruler_32x32", 
+                "clip_direction": "left", 
+                "type": "image", 
+                "clip_pixelperfect": true
+              }
+            }
+          ], 
+          "size": [
+            64, 
+            52
+          ]
+        }
+      }, 
+      {
+        "hdr_right@atomic_common.caption": {
+          "text": "right", 
+          "layer": 5, 
+          "offset": [
+            100, 
+            14
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "bg_r1_right@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            88, 
+            26
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "clip_035_pp_right": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "offset": [
+                  2, 
+                  2
+                ], 
+                "keep_ratio": false, 
+                "anchor_to": "top_left", 
+                "size": [
+                  60, 
+                  48
+                ], 
+                "clip_ratio": 0.35, 
+                "texture": "textures/atomic/clip_ruler_32x32", 
+                "clip_direction": "right", 
+                "type": "image", 
+                "clip_pixelperfect": true
+              }
+            }
+          ], 
+          "size": [
+            64, 
+            52
+          ]
+        }
+      }, 
+      {
+        "bg_r2_right@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            88, 
+            86
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "clip_035_nopp_right": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "offset": [
+                  2, 
+                  2
+                ], 
+                "keep_ratio": false, 
+                "anchor_to": "top_left", 
+                "size": [
+                  60, 
+                  48
+                ], 
+                "clip_ratio": 0.35, 
+                "texture": "textures/atomic/clip_ruler_32x32", 
+                "clip_direction": "right", 
+                "type": "image", 
+                "clip_pixelperfect": false
+              }
+            }
+          ], 
+          "size": [
+            64, 
+            52
+          ]
+        }
+      }, 
+      {
+        "bg_r3_right@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            88, 
+            146
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "clip_070_pp_right": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "offset": [
+                  2, 
+                  2
+                ], 
+                "keep_ratio": false, 
+                "anchor_to": "top_left", 
+                "size": [
+                  60, 
+                  48
+                ], 
+                "clip_ratio": 0.7, 
+                "texture": "textures/atomic/clip_ruler_32x32", 
+                "clip_direction": "right", 
+                "type": "image", 
+                "clip_pixelperfect": true
+              }
+            }
+          ], 
+          "size": [
+            64, 
+            52
+          ]
+        }
+      }, 
+      {
+        "hdr_up@atomic_common.caption": {
+          "text": "up", 
+          "layer": 5, 
+          "offset": [
+            180, 
+            14
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "bg_r1_up@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            168, 
+            26
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "clip_035_pp_up": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "offset": [
+                  2, 
+                  2
+                ], 
+                "keep_ratio": false, 
+                "anchor_to": "top_left", 
+                "size": [
+                  60, 
+                  48
+                ], 
+                "clip_ratio": 0.35, 
+                "texture": "textures/atomic/clip_ruler_32x32", 
+                "clip_direction": "up", 
+                "type": "image", 
+                "clip_pixelperfect": true
+              }
+            }
+          ], 
+          "size": [
+            64, 
+            52
+          ]
+        }
+      }, 
+      {
+        "bg_r2_up@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            168, 
+            86
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "clip_035_nopp_up": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "offset": [
+                  2, 
+                  2
+                ], 
+                "keep_ratio": false, 
+                "anchor_to": "top_left", 
+                "size": [
+                  60, 
+                  48
+                ], 
+                "clip_ratio": 0.35, 
+                "texture": "textures/atomic/clip_ruler_32x32", 
+                "clip_direction": "up", 
+                "type": "image", 
+                "clip_pixelperfect": false
+              }
+            }
+          ], 
+          "size": [
+            64, 
+            52
+          ]
+        }
+      }, 
+      {
+        "bg_r3_up@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            168, 
+            146
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "clip_070_pp_up": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "offset": [
+                  2, 
+                  2
+                ], 
+                "keep_ratio": false, 
+                "anchor_to": "top_left", 
+                "size": [
+                  60, 
+                  48
+                ], 
+                "clip_ratio": 0.7, 
+                "texture": "textures/atomic/clip_ruler_32x32", 
+                "clip_direction": "up", 
+                "type": "image", 
+                "clip_pixelperfect": true
+              }
+            }
+          ], 
+          "size": [
+            64, 
+            52
+          ]
+        }
+      }, 
+      {
+        "hdr_down@atomic_common.caption": {
+          "text": "down", 
+          "layer": 5, 
+          "offset": [
+            260, 
+            14
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "bg_r1_down@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            248, 
+            26
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "clip_035_pp_down": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "offset": [
+                  2, 
+                  2
+                ], 
+                "keep_ratio": false, 
+                "anchor_to": "top_left", 
+                "size": [
+                  60, 
+                  48
+                ], 
+                "clip_ratio": 0.35, 
+                "texture": "textures/atomic/clip_ruler_32x32", 
+                "clip_direction": "down", 
+                "type": "image", 
+                "clip_pixelperfect": true
+              }
+            }
+          ], 
+          "size": [
+            64, 
+            52
+          ]
+        }
+      }, 
+      {
+        "bg_r2_down@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            248, 
+            86
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "clip_035_nopp_down": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "offset": [
+                  2, 
+                  2
+                ], 
+                "keep_ratio": false, 
+                "anchor_to": "top_left", 
+                "size": [
+                  60, 
+                  48
+                ], 
+                "clip_ratio": 0.35, 
+                "texture": "textures/atomic/clip_ruler_32x32", 
+                "clip_direction": "down", 
+                "type": "image", 
+                "clip_pixelperfect": false
+              }
+            }
+          ], 
+          "size": [
+            64, 
+            52
+          ]
+        }
+      }, 
+      {
+        "bg_r3_down@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            248, 
+            146
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "clip_070_pp_down": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "offset": [
+                  2, 
+                  2
+                ], 
+                "keep_ratio": false, 
+                "anchor_to": "top_left", 
+                "size": [
+                  60, 
+                  48
+                ], 
+                "clip_ratio": 0.7, 
+                "texture": "textures/atomic/clip_ruler_32x32", 
+                "clip_direction": "down", 
+                "type": "image", 
+                "clip_pixelperfect": true
+              }
+            }
+          ], 
+          "size": [
+            64, 
+            52
+          ]
+        }
+      }, 
+      {
+        "hdr_center@atomic_common.caption": {
+          "text": "center", 
+          "layer": 5, 
+          "offset": [
+            340, 
+            14
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "bg_r1_center@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            328, 
+            26
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "clip_035_pp_center": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "offset": [
+                  2, 
+                  2
+                ], 
+                "keep_ratio": false, 
+                "anchor_to": "top_left", 
+                "size": [
+                  60, 
+                  48
+                ], 
+                "clip_ratio": 0.35, 
+                "texture": "textures/atomic/clip_ruler_32x32", 
+                "clip_direction": "center", 
+                "type": "image", 
+                "clip_pixelperfect": true
+              }
+            }
+          ], 
+          "size": [
+            64, 
+            52
+          ]
+        }
+      }, 
+      {
+        "bg_r2_center@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            328, 
+            86
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "clip_035_nopp_center": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "offset": [
+                  2, 
+                  2
+                ], 
+                "keep_ratio": false, 
+                "anchor_to": "top_left", 
+                "size": [
+                  60, 
+                  48
+                ], 
+                "clip_ratio": 0.35, 
+                "texture": "textures/atomic/clip_ruler_32x32", 
+                "clip_direction": "center", 
+                "type": "image", 
+                "clip_pixelperfect": false
+              }
+            }
+          ], 
+          "size": [
+            64, 
+            52
+          ]
+        }
+      }, 
+      {
+        "bg_r3_center@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            328, 
+            146
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "clip_070_pp_center": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "offset": [
+                  2, 
+                  2
+                ], 
+                "keep_ratio": false, 
+                "anchor_to": "top_left", 
+                "size": [
+                  60, 
+                  48
+                ], 
+                "clip_ratio": 0.7, 
+                "texture": "textures/atomic/clip_ruler_32x32", 
+                "clip_direction": "center", 
+                "type": "image", 
+                "clip_pixelperfect": true
+              }
+            }
+          ], 
+          "size": [
+            64, 
+            52
+          ]
+        }
+      }
+    ], 
+    "size": [
+      "100%", 
+      "100%"
+    ]
+  }, 
+  "namespace": "atomic_14_clip_all_directions"
+}

@@ -1,0 +1,316 @@
+{
+  "screen@atomic_common.atomic_screen_base": {
+    "$atomic_content": "atomic_40_excluded_custom_masks.content"
+  }, 
+  "content": {
+    "anchor_from": "top_left", 
+    "type": "panel", 
+    "anchor_to": "top_left", 
+    "controls": [
+      {
+        "title@atomic_common.caption": {
+          "text": "40: Custom renderers (inventory_item & netease_paper_doll) + excluded_masks", 
+          "layer": 5, 
+          "offset": [
+            2, 
+            0
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "row_host@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            6, 
+            20
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "mixed_stack": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "orientation": "horizontal", 
+                "offset": [
+                  10, 
+                  14
+                ], 
+                "anchor_to": "top_left", 
+                "type": "stack_panel", 
+                "controls": [
+                  {
+                    "left_2d@atomic_common.box": {
+                      "layer": 3, 
+                      "controls": [
+                        {
+                          "border@atomic_common.solid": {
+                            "color": "$box_border_color", 
+                            "layer": 0, 
+                            "size": [
+                              "100%", 
+                              "100%"
+                            ]
+                          }
+                        }, 
+                        {
+                          "fill@atomic_common.solid": {
+                            "color": "$box_fill_color", 
+                            "anchor_from": "center", 
+                            "layer": 1, 
+                            "anchor_to": "center", 
+                            "size": [
+                              "100% - 2px", 
+                              "100% - 2px"
+                            ]
+                          }
+                        }, 
+                        {
+                          "l1@atomic_common.caption": {
+                            "text": "2D Left", 
+                            "layer": 4, 
+                            "offset": [
+                              10, 
+                              10
+                            ], 
+                            "localize": false
+                          }
+                        }, 
+                        {
+                          "swatch@atomic_common.solid": {
+                            "color": [
+                              0.35, 
+                              0.85, 
+                              0.45
+                            ], 
+                            "layer": 3, 
+                            "offset": [
+                              14, 
+                              32
+                            ], 
+                            "size": [
+                              64, 
+                              64
+                            ]
+                          }
+                        }
+                      ], 
+                      "size": [
+                        92, 
+                        120
+                      ]
+                    }
+                  }, 
+                  {
+                    "item_frame@atomic_common.box": {
+                      "layer": 3, 
+                      "$box_border_color": [
+                        0.95, 
+                        0.78, 
+                        0.25
+                      ], 
+                      "controls": [
+                        {
+                          "border@atomic_common.solid": {
+                            "color": "$box_border_color", 
+                            "layer": 0, 
+                            "size": [
+                              "100%", 
+                              "100%"
+                            ]
+                          }
+                        }, 
+                        {
+                          "fill@atomic_common.solid": {
+                            "color": "$box_fill_color", 
+                            "anchor_from": "center", 
+                            "layer": 1, 
+                            "anchor_to": "center", 
+                            "size": [
+                              "100% - 2px", 
+                              "100% - 2px"
+                            ]
+                          }
+                        }, 
+                        {
+                          "custom_item": {
+                            "anchor_from": "center", 
+                            "layer": 4, 
+                            "type": "custom", 
+                            "renderer": "inventory_item_renderer", 
+                            "property_bag": {
+                              "#item_id_aux": 17694720
+                            }, 
+                            "anchor_to": "center", 
+                            "size": [
+                              56, 
+                              56
+                            ]
+                          }
+                        }
+                      ], 
+                      "size": [
+                        72, 
+                        72
+                      ]
+                    }
+                  }, 
+                  {
+                    "doll_frame@atomic_common.box": {
+                      "layer": 3, 
+                      "$box_border_color": [
+                        0.92, 
+                        0.35, 
+                        0.85
+                      ], 
+                      "controls": [
+                        {
+                          "border@atomic_common.solid": {
+                            "color": "$box_border_color", 
+                            "layer": 0, 
+                            "size": [
+                              "100%", 
+                              "100%"
+                            ]
+                          }
+                        }, 
+                        {
+                          "fill@atomic_common.solid": {
+                            "color": "$box_fill_color", 
+                            "anchor_from": "center", 
+                            "layer": 1, 
+                            "anchor_to": "center", 
+                            "size": [
+                              "100% - 2px", 
+                              "100% - 2px"
+                            ]
+                          }
+                        }, 
+                        {
+                          "custom_doll": {
+                            "anchor_from": "center", 
+                            "layer": 4, 
+                            "renderer": "netease_paper_doll_renderer", 
+                            "anchor_to": "center", 
+                            "init_rot_y": 25.0, 
+                            "screen_scale": 1.0, 
+                            "type": "custom", 
+                            "rotation": "none", 
+                            "size": [
+                              96, 
+                              124
+                            ]
+                          }
+                        }
+                      ], 
+                      "size": [
+                        112, 
+                        140
+                      ]
+                    }
+                  }, 
+                  {
+                    "right_2d@atomic_common.box": {
+                      "layer": 3, 
+                      "controls": [
+                        {
+                          "border@atomic_common.solid": {
+                            "color": "$box_border_color", 
+                            "layer": 0, 
+                            "size": [
+                              "100%", 
+                              "100%"
+                            ]
+                          }
+                        }, 
+                        {
+                          "fill@atomic_common.solid": {
+                            "color": "$box_fill_color", 
+                            "anchor_from": "center", 
+                            "layer": 1, 
+                            "anchor_to": "center", 
+                            "size": [
+                              "100% - 2px", 
+                              "100% - 2px"
+                            ]
+                          }
+                        }, 
+                        {
+                          "l2@atomic_common.caption": {
+                            "text": "2D Fill Right", 
+                            "layer": 4, 
+                            "offset": [
+                              8, 
+                              10
+                            ], 
+                            "localize": false
+                          }
+                        }, 
+                        {
+                          "swatch2@atomic_common.solid": {
+                            "color": [
+                              0.35, 
+                              0.58, 
+                              0.96
+                            ], 
+                            "layer": 3, 
+                            "offset": [
+                              8, 
+                              32
+                            ], 
+                            "size": [
+                              "100% - 16px", 
+                              64
+                            ]
+                          }
+                        }
+                      ], 
+                      "size": [
+                        "fill", 
+                        120
+                      ]
+                    }
+                  }
+                ], 
+                "size": [
+                  376, 
+                  156
+                ]
+              }
+            }
+          ], 
+          "size": [
+            396, 
+            188
+          ]
+        }
+      }
+    ], 
+    "size": [
+      "100%", 
+      "100%"
+    ]
+  }, 
+  "namespace": "atomic_40_excluded_custom_masks"
+}

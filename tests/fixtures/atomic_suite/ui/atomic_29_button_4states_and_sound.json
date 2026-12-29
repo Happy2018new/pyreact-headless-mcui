@@ -1,0 +1,372 @@
+{
+  "screen@atomic_common.atomic_screen_base": {
+    "$atomic_content": "atomic_29_button_4states_and_sound.content"
+  }, 
+  "content": {
+    "anchor_from": "top_left", 
+    "type": "panel", 
+    "anchor_to": "top_left", 
+    "controls": [
+      {
+        "title@atomic_common.caption": {
+          "text": "29: Button 4 states (default/hover/pressed/locked) + sound_name/volume", 
+          "layer": 5, 
+          "offset": [
+            2, 
+            0
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "interactive_btn": {
+          "anchor_from": "top_left", 
+          "layer": 3, 
+          "anchor_to": "top_left", 
+          "sound_volume": 0.85, 
+          "pressed_control": "pressed", 
+          "enabled": true, 
+          "sound_pitch": 1.1, 
+          "controls": [
+            {
+              "default": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.28, 
+                        0.45, 
+                        0.72
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "txt@atomic_common.caption": {
+                      "text": "DEFAULT", 
+                      "layer": 3, 
+                      "offset": [
+                        8, 
+                        12
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "hover": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.35, 
+                        0.72, 
+                        0.45
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "txt@atomic_common.caption": {
+                      "text": "HOVER", 
+                      "layer": 3, 
+                      "offset": [
+                        8, 
+                        12
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "pressed": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.88, 
+                        0.42, 
+                        0.25
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "txt@atomic_common.caption": {
+                      "text": "PRESSED", 
+                      "layer": 3, 
+                      "offset": [
+                        8, 
+                        12
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "locked": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.35, 
+                        0.35, 
+                        0.38
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "txt@atomic_common.caption": {
+                      "text": "LOCKED", 
+                      "layer": 3, 
+                      "offset": [
+                        8, 
+                        12
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }
+          ], 
+          "button_mappings": [
+            {
+              "to_button_id": "#atomic_btn_press", 
+              "from_button_id": "button.menu_select", 
+              "mapping_type": "pressed"
+            }
+          ], 
+          "hover_control": "hover", 
+          "default_control": "default", 
+          "offset": [
+            16, 
+            26
+          ], 
+          "locked_control": "locked", 
+          "sound_name": "random.click", 
+          "type": "button", 
+          "size": [
+            140, 
+            36
+          ]
+        }
+      }, 
+      {
+        "locked_btn": {
+          "anchor_from": "top_left", 
+          "layer": 3, 
+          "offset": [
+            180, 
+            26
+          ], 
+          "anchor_to": "top_left", 
+          "size": [
+            140, 
+            36
+          ], 
+          "pressed_control": "pressed", 
+          "enabled": false, 
+          "controls": [
+            {
+              "default": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.28, 
+                        0.45, 
+                        0.72
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "txt@atomic_common.caption": {
+                      "text": "DEFAULT", 
+                      "layer": 3, 
+                      "offset": [
+                        8, 
+                        12
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "hover": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.35, 
+                        0.72, 
+                        0.45
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "txt@atomic_common.caption": {
+                      "text": "HOVER", 
+                      "layer": 3, 
+                      "offset": [
+                        8, 
+                        12
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "pressed": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.88, 
+                        0.42, 
+                        0.25
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "txt@atomic_common.caption": {
+                      "text": "PRESSED", 
+                      "layer": 3, 
+                      "offset": [
+                        8, 
+                        12
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "locked": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.38, 
+                        0.32, 
+                        0.42
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "txt@atomic_common.caption": {
+                      "text": "LOCKED (enabled:false)", 
+                      "layer": 3, 
+                      "offset": [
+                        8, 
+                        12
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }
+          ], 
+          "hover_control": "hover", 
+          "default_control": "default", 
+          "locked_control": "locked", 
+          "type": "button"
+        }
+      }
+    ], 
+    "size": [
+      "100%", 
+      "100%"
+    ]
+  }, 
+  "namespace": "atomic_29_button_4states_and_sound"
+}

@@ -1,0 +1,147 @@
+{
+  "screen@atomic_common.atomic_screen_base": {
+    "$atomic_content": "atomic_23_text_bold_italic_shadow.content"
+  }, 
+  "content": {
+    "anchor_from": "top_left", 
+    "type": "panel", 
+    "anchor_to": "top_left", 
+    "controls": [
+      {
+        "title@atomic_common.caption": {
+          "text": "23: Bold (ASCII vs CJK), Italic, Shadow (1.0 vs 0.7692308) & Reset", 
+          "layer": 5, 
+          "offset": [
+            2, 
+            0
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "card@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            6, 
+            18
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "row1": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "text": "Normal | §lBold ASCII +1.0§r | §oItalic Shear§r", 
+                "localize": false, 
+                "offset": [
+                  10, 
+                  10
+                ], 
+                "anchor_to": "top_left", 
+                "shadow": false, 
+                "font_type": "default", 
+                "type": "label"
+              }
+            }, 
+            {
+              "row2": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "text": "普通 | §l粗体中文 +0.5§r | §o斜体中文§r", 
+                "localize": false, 
+                "offset": [
+                  10, 
+                  34
+                ], 
+                "anchor_to": "top_left", 
+                "shadow": false, 
+                "font_type": "default", 
+                "type": "label"
+              }
+            }, 
+            {
+              "row3": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "large", 
+                "text": "§eShadow ASCII (1.0x)", 
+                "offset": [
+                  10, 
+                  62
+                ], 
+                "localize": false, 
+                "anchor_to": "top_left", 
+                "shadow": true, 
+                "font_type": "default", 
+                "type": "label"
+              }
+            }, 
+            {
+              "row4": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "large", 
+                "text": "§b阴影中文 (0.769x)", 
+                "offset": [
+                  10, 
+                  96
+                ], 
+                "localize": false, 
+                "anchor_to": "top_left", 
+                "shadow": true, 
+                "font_type": "default", 
+                "type": "label"
+              }
+            }, 
+            {
+              "row5": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "text": "§c§l§oBold+Italic+Red+Shadow §aColorKeepsStyle§r Clean", 
+                "localize": false, 
+                "offset": [
+                  10, 
+                  134
+                ], 
+                "anchor_to": "top_left", 
+                "shadow": true, 
+                "font_type": "default", 
+                "type": "label"
+              }
+            }
+          ], 
+          "size": [
+            396, 
+            200
+          ]
+        }
+      }
+    ], 
+    "size": [
+      "100%", 
+      "100%"
+    ]
+  }, 
+  "namespace": "atomic_23_text_bold_italic_shadow"
+}

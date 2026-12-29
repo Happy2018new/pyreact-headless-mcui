@@ -1,0 +1,135 @@
+{
+  "screen@atomic_common.atomic_screen_base": {
+    "$atomic_content": "atomic_13_nineslice_sidecar_json.content"
+  }, 
+  "content": {
+    "anchor_from": "top_left", 
+    "type": "panel", 
+    "anchor_to": "top_left", 
+    "controls": [
+      {
+        "title@atomic_common.caption": {
+          "text": "13: Vanilla sidecar JSON (button_borderless_light & background_indent_no_top)", 
+          "layer": 5, 
+          "offset": [
+            2, 
+            0
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "l1@atomic_common.caption": {
+          "text": "textures/ui/button_borderless_light (sidecar nineslice:1, base:[4,4])", 
+          "layer": 5, 
+          "offset": [
+            8, 
+            16
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "btn_sm": {
+          "anchor_from": "top_left", 
+          "layer": 3, 
+          "anchor_to": "top_left", 
+          "texture": "textures/ui/button_borderless_light", 
+          "offset": [
+            8, 
+            30
+          ], 
+          "type": "image", 
+          "size": [
+            48, 
+            22
+          ]
+        }
+      }, 
+      {
+        "btn_md": {
+          "anchor_from": "top_left", 
+          "layer": 3, 
+          "anchor_to": "top_left", 
+          "texture": "textures/ui/button_borderless_light", 
+          "offset": [
+            68, 
+            30
+          ], 
+          "type": "image", 
+          "size": [
+            120, 
+            30
+          ]
+        }
+      }, 
+      {
+        "btn_lg": {
+          "anchor_from": "top_left", 
+          "layer": 3, 
+          "anchor_to": "top_left", 
+          "texture": "textures/ui/button_borderless_light", 
+          "offset": [
+            200, 
+            30
+          ], 
+          "type": "image", 
+          "size": [
+            180, 
+            58
+          ]
+        }
+      }, 
+      {
+        "l2@atomic_common.caption": {
+          "text": "textures/ui/background_indent_no_top (sidecar [1,0,1,1], base:[3,2])", 
+          "layer": 5, 
+          "offset": [
+            8, 
+            102
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "indent_sm": {
+          "anchor_from": "top_left", 
+          "layer": 3, 
+          "anchor_to": "top_left", 
+          "texture": "textures/ui/background_indent_no_top", 
+          "offset": [
+            8, 
+            118
+          ], 
+          "type": "image", 
+          "size": [
+            80, 
+            44
+          ]
+        }
+      }, 
+      {
+        "indent_lg": {
+          "anchor_from": "top_left", 
+          "layer": 3, 
+          "anchor_to": "top_left", 
+          "texture": "textures/ui/background_indent_no_top", 
+          "offset": [
+            104, 
+            118
+          ], 
+          "type": "image", 
+          "size": [
+            180, 
+            84
+          ]
+        }
+      }
+    ], 
+    "size": [
+      "100%", 
+      "100%"
+    ]
+  }, 
+  "namespace": "atomic_13_nineslice_sidecar_json"
+}

@@ -1,0 +1,280 @@
+{
+  "screen@atomic_common.atomic_screen_base": {
+    "$atomic_content": "atomic_36_databinding_global_collection.content"
+  }, 
+  "content": {
+    "anchor_from": "top_left", 
+    "type": "panel", 
+    "anchor_to": "top_left", 
+    "controls": [
+      {
+        "title@atomic_common.caption": {
+          "text": "36: DataBinding global #bindings + collection_panel items", 
+          "layer": 5, 
+          "offset": [
+            2, 
+            0
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "global_card@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            10, 
+            18
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "bound_title": {
+                "anchor_from": "top_left", 
+                "layer": 4, 
+                "text": "#atomic_title", 
+                "localize": false, 
+                "offset": [
+                  8, 
+                  8
+                ], 
+                "anchor_to": "top_left", 
+                "bindings": [
+                  {
+                    "binding_type": "global", 
+                    "binding_name": "#atomic_title"
+                  }
+                ], 
+                "font_type": "default", 
+                "type": "label"
+              }
+            }, 
+            {
+              "bound_badge@atomic_common.solid": {
+                "color": [
+                  1.0, 
+                  1.0, 
+                  1.0
+                ], 
+                "layer": 4, 
+                "offset": [
+                  280, 
+                  16
+                ], 
+                "bindings": [
+                  {
+                    "binding_type": "global", 
+                    "binding_name_override": "#visible", 
+                    "binding_name": "#atomic_show_badge"
+                  }, 
+                  {
+                    "binding_type": "global", 
+                    "binding_name_override": "#color", 
+                    "binding_name": "#atomic_tint"
+                  }
+                ], 
+                "size": [
+                  86, 
+                  20
+                ]
+              }
+            }
+          ], 
+          "size": [
+            380, 
+            52
+          ]
+        }
+      }, 
+      {
+        "coll_card@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            10, 
+            82
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "clbl@atomic_common.caption": {
+                "text": "Collection panel (atomic_items):", 
+                "layer": 4, 
+                "offset": [
+                  8, 
+                  6
+                ], 
+                "localize": false
+              }
+            }, 
+            {
+              "coll_stack": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "anchor_to": "top_left", 
+                "orientation": "vertical", 
+                "offset": [
+                  8, 
+                  22
+                ], 
+                "collection_name": "atomic_items", 
+                "type": "stack_panel", 
+                "controls": [
+                  {
+                    "item_0": {
+                      "type": "panel", 
+                      "collection_index": 0, 
+                      "controls": [
+                        {
+                          "bg@atomic_common.solid": {
+                            "color": [
+                              0.24, 
+                              0.32, 
+                              0.46
+                            ], 
+                            "layer": 1, 
+                            "size": [
+                              "100%", 
+                              22
+                            ]
+                          }
+                        }, 
+                        {
+                          "lbl": {
+                            "anchor_from": "left_middle", 
+                            "layer": 3, 
+                            "text": "#item_label", 
+                            "localize": false, 
+                            "offset": [
+                              8, 
+                              0
+                            ], 
+                            "anchor_to": "left_middle", 
+                            "bindings": [
+                              {
+                                "binding_type": "collection", 
+                                "binding_collection_name": "atomic_items", 
+                                "binding_name": "#item_label"
+                              }
+                            ], 
+                            "font_type": "default", 
+                            "type": "label"
+                          }
+                        }
+                      ], 
+                      "size": [
+                        "100%", 
+                        26
+                      ]
+                    }
+                  }, 
+                  {
+                    "item_1": {
+                      "type": "panel", 
+                      "collection_index": 1, 
+                      "controls": [
+                        {
+                          "bg@atomic_common.solid": {
+                            "color": [
+                              0.28, 
+                              0.42, 
+                              0.34
+                            ], 
+                            "layer": 1, 
+                            "size": [
+                              "100%", 
+                              22
+                            ]
+                          }
+                        }, 
+                        {
+                          "lbl": {
+                            "anchor_from": "left_middle", 
+                            "layer": 3, 
+                            "text": "#item_label", 
+                            "localize": false, 
+                            "offset": [
+                              8, 
+                              0
+                            ], 
+                            "anchor_to": "left_middle", 
+                            "bindings": [
+                              {
+                                "binding_type": "collection", 
+                                "binding_collection_name": "atomic_items", 
+                                "binding_name": "#item_label"
+                              }
+                            ], 
+                            "font_type": "default", 
+                            "type": "label"
+                          }
+                        }
+                      ], 
+                      "size": [
+                        "100%", 
+                        26
+                      ]
+                    }
+                  }
+                ], 
+                "size": [
+                  364, 
+                  96
+                ]
+              }
+            }
+          ], 
+          "size": [
+            380, 
+            128
+          ]
+        }
+      }
+    ], 
+    "size": [
+      "100%", 
+      "100%"
+    ]
+  }, 
+  "namespace": "atomic_36_databinding_global_collection"
+}

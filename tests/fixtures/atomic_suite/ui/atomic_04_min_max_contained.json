@@ -1,0 +1,308 @@
+{
+  "screen@atomic_common.atomic_screen_base": {
+    "$atomic_content": "atomic_04_min_max_contained.content"
+  }, 
+  "content": {
+    "anchor_from": "top_left", 
+    "type": "panel", 
+    "anchor_to": "top_left", 
+    "controls": [
+      {
+        "title@atomic_common.caption": {
+          "text": "04: min_size, max_size & contained overflow centering", 
+          "layer": 5, 
+          "offset": [
+            2, 
+            0
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "min_box@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            6, 
+            16
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "l1@atomic_common.caption": {
+                "text": "min_size clamps 10% up to [96, 36]", 
+                "layer": 6, 
+                "offset": [
+                  4, 
+                  4
+                ], 
+                "localize": false
+              }
+            }, 
+            {
+              "clamped_min@atomic_common.solid": {
+                "color": [
+                  0.35, 
+                  0.85, 
+                  0.45
+                ], 
+                "min_size": [
+                  96, 
+                  36
+                ], 
+                "layer": 3, 
+                "offset": [
+                  8, 
+                  22
+                ], 
+                "size": [
+                  "10%", 
+                  "10%"
+                ]
+              }
+            }
+          ], 
+          "size": [
+            180, 
+            86
+          ]
+        }
+      }, 
+      {
+        "max_box@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            202, 
+            16
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "l2@atomic_common.caption": {
+                "text": "max_size clamps 100% down to [72, 30]", 
+                "layer": 6, 
+                "offset": [
+                  4, 
+                  4
+                ], 
+                "localize": false
+              }
+            }, 
+            {
+              "clamped_max@atomic_common.solid": {
+                "color": [
+                  0.95, 
+                  0.4, 
+                  0.35
+                ], 
+                "layer": 3, 
+                "offset": [
+                  8, 
+                  22
+                ], 
+                "max_size": [
+                  72, 
+                  30
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }
+          ], 
+          "size": [
+            180, 
+            86
+          ]
+        }
+      }, 
+      {
+        "contained_fit@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            6, 
+            114
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "l3@atomic_common.caption": {
+                "text": "contained in parent", 
+                "layer": 6, 
+                "offset": [
+                  4, 
+                  4
+                ], 
+                "localize": false
+              }
+            }, 
+            {
+              "child_fit@atomic_common.solid": {
+                "color": [
+                  0.35, 
+                  0.62, 
+                  0.96
+                ], 
+                "layer": 3, 
+                "offset": [
+                  18, 
+                  28
+                ], 
+                "contained": true, 
+                "size": [
+                  44, 
+                  28
+                ]
+              }
+            }
+          ], 
+          "size": [
+            150, 
+            92
+          ]
+        }
+      }, 
+      {
+        "contained_overflow@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            240, 
+            140
+          ], 
+          "$box_border_color": [
+            0.98, 
+            0.85, 
+            0.25
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "oversized_child@atomic_common.solid": {
+                "layer": 2, 
+                "offset": [
+                  0, 
+                  0
+                ], 
+                "color": [
+                  0.88, 
+                  0.35, 
+                  0.85
+                ], 
+                "alpha": 0.65, 
+                "contained": true, 
+                "size": [
+                  124, 
+                  68
+                ]
+              }
+            }
+          ], 
+          "size": [
+            80, 
+            40
+          ]
+        }
+      }, 
+      {
+        "l4@atomic_common.caption": {
+          "text": "contained overflow centering (124x68 in 80x40)", 
+          "layer": 8, 
+          "offset": [
+            184, 
+            114
+          ], 
+          "localize": false
+        }
+      }
+    ], 
+    "size": [
+      "100%", 
+      "100%"
+    ]
+  }, 
+  "namespace": "atomic_04_min_max_contained"
+}

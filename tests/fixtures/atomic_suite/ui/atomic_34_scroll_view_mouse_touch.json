@@ -1,0 +1,798 @@
+{
+  "screen@atomic_common.atomic_screen_base": {
+    "$atomic_content": "atomic_34_scroll_view_mouse_touch.content"
+  }, 
+  "content": {
+    "anchor_from": "top_left", 
+    "type": "panel", 
+    "anchor_to": "top_left", 
+    "controls": [
+      {
+        "title@atomic_common.caption": {
+          "text": "34: ScrollViewComponent PC wheel/thumb vs Touch drag + 1/8px quantization", 
+          "layer": 5, 
+          "offset": [
+            2, 
+            0
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "main_scroll": {
+          "anchor_from": "top_left", 
+          "layer": 3, 
+          "scroll_speed": 12.0, 
+          "scrollbar_box": "sb_thumb", 
+          "scrollbar_always_visible": true, 
+          "offset": [
+            12, 
+            20
+          ], 
+          "scrollbar_track": "sb_track", 
+          "scroll_box_and_track_panel": "sb_panel", 
+          "anchor_to": "top_left", 
+          "size": [
+            240, 
+            180
+          ], 
+          "controls": [
+            {
+              "sv_border@atomic_common.box": {
+                "layer": 0, 
+                "offset": [
+                  0, 
+                  0
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "viewport": {
+                "anchor_from": "top_left", 
+                "enable_scissor_test": true, 
+                "offset": [
+                  4, 
+                  4
+                ], 
+                "anchor_to": "top_left", 
+                "clips_children": true, 
+                "type": "panel", 
+                "layer": 2, 
+                "controls": [
+                  {
+                    "content_stack": {
+                      "anchor_from": "top_left", 
+                      "layer": 3, 
+                      "orientation": "vertical", 
+                      "type": "stack_panel", 
+                      "controls": [
+                        {
+                          "row_00@atomic_common.box": {
+                            "layer": 3, 
+                            "controls": [
+                              {
+                                "border@atomic_common.solid": {
+                                  "color": "$box_border_color", 
+                                  "layer": 0, 
+                                  "size": [
+                                    "100%", 
+                                    "100%"
+                                  ]
+                                }
+                              }, 
+                              {
+                                "fill@atomic_common.solid": {
+                                  "color": "$box_fill_color", 
+                                  "anchor_from": "center", 
+                                  "layer": 1, 
+                                  "anchor_to": "center", 
+                                  "size": [
+                                    "100% - 2px", 
+                                    "100% - 2px"
+                                  ]
+                                }
+                              }, 
+                              {
+                                "r_lbl@atomic_common.caption": {
+                                  "text": "Scroll Row #00 (26px tall)", 
+                                  "layer": 4, 
+                                  "offset": [
+                                    8, 
+                                    8
+                                  ], 
+                                  "localize": false
+                                }
+                              }
+                            ], 
+                            "$box_border_color": [
+                              0.95, 
+                              0.25, 
+                              0.25
+                            ], 
+                            "$box_fill_color": [
+                              0.2375, 
+                              0.0625, 
+                              0.0625
+                            ], 
+                            "size": [
+                              "100%", 
+                              26
+                            ]
+                          }
+                        }, 
+                        {
+                          "row_01@atomic_common.box": {
+                            "layer": 3, 
+                            "controls": [
+                              {
+                                "border@atomic_common.solid": {
+                                  "color": "$box_border_color", 
+                                  "layer": 0, 
+                                  "size": [
+                                    "100%", 
+                                    "100%"
+                                  ]
+                                }
+                              }, 
+                              {
+                                "fill@atomic_common.solid": {
+                                  "color": "$box_fill_color", 
+                                  "anchor_from": "center", 
+                                  "layer": 1, 
+                                  "anchor_to": "center", 
+                                  "size": [
+                                    "100% - 2px", 
+                                    "100% - 2px"
+                                  ]
+                                }
+                              }, 
+                              {
+                                "r_lbl@atomic_common.caption": {
+                                  "text": "Scroll Row #01 (26px tall)", 
+                                  "layer": 4, 
+                                  "offset": [
+                                    8, 
+                                    8
+                                  ], 
+                                  "localize": false
+                                }
+                              }
+                            ], 
+                            "$box_border_color": [
+                              0.95, 
+                              0.6, 
+                              0.2
+                            ], 
+                            "$box_fill_color": [
+                              0.2375, 
+                              0.15, 
+                              0.05
+                            ], 
+                            "size": [
+                              "100%", 
+                              26
+                            ]
+                          }
+                        }, 
+                        {
+                          "row_02@atomic_common.box": {
+                            "layer": 3, 
+                            "controls": [
+                              {
+                                "border@atomic_common.solid": {
+                                  "color": "$box_border_color", 
+                                  "layer": 0, 
+                                  "size": [
+                                    "100%", 
+                                    "100%"
+                                  ]
+                                }
+                              }, 
+                              {
+                                "fill@atomic_common.solid": {
+                                  "color": "$box_fill_color", 
+                                  "anchor_from": "center", 
+                                  "layer": 1, 
+                                  "anchor_to": "center", 
+                                  "size": [
+                                    "100% - 2px", 
+                                    "100% - 2px"
+                                  ]
+                                }
+                              }, 
+                              {
+                                "r_lbl@atomic_common.caption": {
+                                  "text": "Scroll Row #02 (26px tall)", 
+                                  "layer": 4, 
+                                  "offset": [
+                                    8, 
+                                    8
+                                  ], 
+                                  "localize": false
+                                }
+                              }
+                            ], 
+                            "$box_border_color": [
+                              0.95, 
+                              0.9, 
+                              0.25
+                            ], 
+                            "$box_fill_color": [
+                              0.2375, 
+                              0.225, 
+                              0.0625
+                            ], 
+                            "size": [
+                              "100%", 
+                              26
+                            ]
+                          }
+                        }, 
+                        {
+                          "row_03@atomic_common.box": {
+                            "layer": 3, 
+                            "controls": [
+                              {
+                                "border@atomic_common.solid": {
+                                  "color": "$box_border_color", 
+                                  "layer": 0, 
+                                  "size": [
+                                    "100%", 
+                                    "100%"
+                                  ]
+                                }
+                              }, 
+                              {
+                                "fill@atomic_common.solid": {
+                                  "color": "$box_fill_color", 
+                                  "anchor_from": "center", 
+                                  "layer": 1, 
+                                  "anchor_to": "center", 
+                                  "size": [
+                                    "100% - 2px", 
+                                    "100% - 2px"
+                                  ]
+                                }
+                              }, 
+                              {
+                                "r_lbl@atomic_common.caption": {
+                                  "text": "Scroll Row #03 (26px tall)", 
+                                  "layer": 4, 
+                                  "offset": [
+                                    8, 
+                                    8
+                                  ], 
+                                  "localize": false
+                                }
+                              }
+                            ], 
+                            "$box_border_color": [
+                              0.3, 
+                              0.88, 
+                              0.35
+                            ], 
+                            "$box_fill_color": [
+                              0.075, 
+                              0.22, 
+                              0.0875
+                            ], 
+                            "size": [
+                              "100%", 
+                              26
+                            ]
+                          }
+                        }, 
+                        {
+                          "row_04@atomic_common.box": {
+                            "layer": 3, 
+                            "controls": [
+                              {
+                                "border@atomic_common.solid": {
+                                  "color": "$box_border_color", 
+                                  "layer": 0, 
+                                  "size": [
+                                    "100%", 
+                                    "100%"
+                                  ]
+                                }
+                              }, 
+                              {
+                                "fill@atomic_common.solid": {
+                                  "color": "$box_fill_color", 
+                                  "anchor_from": "center", 
+                                  "layer": 1, 
+                                  "anchor_to": "center", 
+                                  "size": [
+                                    "100% - 2px", 
+                                    "100% - 2px"
+                                  ]
+                                }
+                              }, 
+                              {
+                                "r_lbl@atomic_common.caption": {
+                                  "text": "Scroll Row #04 (26px tall)", 
+                                  "layer": 4, 
+                                  "offset": [
+                                    8, 
+                                    8
+                                  ], 
+                                  "localize": false
+                                }
+                              }
+                            ], 
+                            "$box_border_color": [
+                              0.25, 
+                              0.85, 
+                              0.9
+                            ], 
+                            "$box_fill_color": [
+                              0.0625, 
+                              0.2125, 
+                              0.225
+                            ], 
+                            "size": [
+                              "100%", 
+                              26
+                            ]
+                          }
+                        }, 
+                        {
+                          "row_05@atomic_common.box": {
+                            "layer": 3, 
+                            "controls": [
+                              {
+                                "border@atomic_common.solid": {
+                                  "color": "$box_border_color", 
+                                  "layer": 0, 
+                                  "size": [
+                                    "100%", 
+                                    "100%"
+                                  ]
+                                }
+                              }, 
+                              {
+                                "fill@atomic_common.solid": {
+                                  "color": "$box_fill_color", 
+                                  "anchor_from": "center", 
+                                  "layer": 1, 
+                                  "anchor_to": "center", 
+                                  "size": [
+                                    "100% - 2px", 
+                                    "100% - 2px"
+                                  ]
+                                }
+                              }, 
+                              {
+                                "r_lbl@atomic_common.caption": {
+                                  "text": "Scroll Row #05 (26px tall)", 
+                                  "layer": 4, 
+                                  "offset": [
+                                    8, 
+                                    8
+                                  ], 
+                                  "localize": false
+                                }
+                              }
+                            ], 
+                            "$box_border_color": [
+                              0.3, 
+                              0.55, 
+                              0.98
+                            ], 
+                            "$box_fill_color": [
+                              0.075, 
+                              0.1375, 
+                              0.245
+                            ], 
+                            "size": [
+                              "100%", 
+                              26
+                            ]
+                          }
+                        }, 
+                        {
+                          "row_06@atomic_common.box": {
+                            "layer": 3, 
+                            "controls": [
+                              {
+                                "border@atomic_common.solid": {
+                                  "color": "$box_border_color", 
+                                  "layer": 0, 
+                                  "size": [
+                                    "100%", 
+                                    "100%"
+                                  ]
+                                }
+                              }, 
+                              {
+                                "fill@atomic_common.solid": {
+                                  "color": "$box_fill_color", 
+                                  "anchor_from": "center", 
+                                  "layer": 1, 
+                                  "anchor_to": "center", 
+                                  "size": [
+                                    "100% - 2px", 
+                                    "100% - 2px"
+                                  ]
+                                }
+                              }, 
+                              {
+                                "r_lbl@atomic_common.caption": {
+                                  "text": "Scroll Row #06 (26px tall)", 
+                                  "layer": 4, 
+                                  "offset": [
+                                    8, 
+                                    8
+                                  ], 
+                                  "localize": false
+                                }
+                              }
+                            ], 
+                            "$box_border_color": [
+                              0.65, 
+                              0.4, 
+                              0.98
+                            ], 
+                            "$box_fill_color": [
+                              0.1625, 
+                              0.1, 
+                              0.245
+                            ], 
+                            "size": [
+                              "100%", 
+                              26
+                            ]
+                          }
+                        }, 
+                        {
+                          "row_07@atomic_common.box": {
+                            "layer": 3, 
+                            "controls": [
+                              {
+                                "border@atomic_common.solid": {
+                                  "color": "$box_border_color", 
+                                  "layer": 0, 
+                                  "size": [
+                                    "100%", 
+                                    "100%"
+                                  ]
+                                }
+                              }, 
+                              {
+                                "fill@atomic_common.solid": {
+                                  "color": "$box_fill_color", 
+                                  "anchor_from": "center", 
+                                  "layer": 1, 
+                                  "anchor_to": "center", 
+                                  "size": [
+                                    "100% - 2px", 
+                                    "100% - 2px"
+                                  ]
+                                }
+                              }, 
+                              {
+                                "r_lbl@atomic_common.caption": {
+                                  "text": "Scroll Row #07 (26px tall)", 
+                                  "layer": 4, 
+                                  "offset": [
+                                    8, 
+                                    8
+                                  ], 
+                                  "localize": false
+                                }
+                              }
+                            ], 
+                            "$box_border_color": [
+                              0.95, 
+                              0.35, 
+                              0.85
+                            ], 
+                            "$box_fill_color": [
+                              0.2375, 
+                              0.0875, 
+                              0.2125
+                            ], 
+                            "size": [
+                              "100%", 
+                              26
+                            ]
+                          }
+                        }, 
+                        {
+                          "row_08@atomic_common.box": {
+                            "layer": 3, 
+                            "controls": [
+                              {
+                                "border@atomic_common.solid": {
+                                  "color": "$box_border_color", 
+                                  "layer": 0, 
+                                  "size": [
+                                    "100%", 
+                                    "100%"
+                                  ]
+                                }
+                              }, 
+                              {
+                                "fill@atomic_common.solid": {
+                                  "color": "$box_fill_color", 
+                                  "anchor_from": "center", 
+                                  "layer": 1, 
+                                  "anchor_to": "center", 
+                                  "size": [
+                                    "100% - 2px", 
+                                    "100% - 2px"
+                                  ]
+                                }
+                              }, 
+                              {
+                                "r_lbl@atomic_common.caption": {
+                                  "text": "Scroll Row #08 (26px tall)", 
+                                  "layer": 4, 
+                                  "offset": [
+                                    8, 
+                                    8
+                                  ], 
+                                  "localize": false
+                                }
+                              }
+                            ], 
+                            "$box_border_color": [
+                              0.92, 
+                              0.92, 
+                              0.96
+                            ], 
+                            "$box_fill_color": [
+                              0.23, 
+                              0.23, 
+                              0.24
+                            ], 
+                            "size": [
+                              "100%", 
+                              26
+                            ]
+                          }
+                        }, 
+                        {
+                          "row_09@atomic_common.box": {
+                            "layer": 3, 
+                            "controls": [
+                              {
+                                "border@atomic_common.solid": {
+                                  "color": "$box_border_color", 
+                                  "layer": 0, 
+                                  "size": [
+                                    "100%", 
+                                    "100%"
+                                  ]
+                                }
+                              }, 
+                              {
+                                "fill@atomic_common.solid": {
+                                  "color": "$box_fill_color", 
+                                  "anchor_from": "center", 
+                                  "layer": 1, 
+                                  "anchor_to": "center", 
+                                  "size": [
+                                    "100% - 2px", 
+                                    "100% - 2px"
+                                  ]
+                                }
+                              }, 
+                              {
+                                "r_lbl@atomic_common.caption": {
+                                  "text": "Scroll Row #09 (26px tall)", 
+                                  "layer": 4, 
+                                  "offset": [
+                                    8, 
+                                    8
+                                  ], 
+                                  "localize": false
+                                }
+                              }
+                            ], 
+                            "$box_border_color": [
+                              0.95, 
+                              0.25, 
+                              0.25
+                            ], 
+                            "$box_fill_color": [
+                              0.2375, 
+                              0.0625, 
+                              0.0625
+                            ], 
+                            "size": [
+                              "100%", 
+                              26
+                            ]
+                          }
+                        }, 
+                        {
+                          "row_10@atomic_common.box": {
+                            "layer": 3, 
+                            "controls": [
+                              {
+                                "border@atomic_common.solid": {
+                                  "color": "$box_border_color", 
+                                  "layer": 0, 
+                                  "size": [
+                                    "100%", 
+                                    "100%"
+                                  ]
+                                }
+                              }, 
+                              {
+                                "fill@atomic_common.solid": {
+                                  "color": "$box_fill_color", 
+                                  "anchor_from": "center", 
+                                  "layer": 1, 
+                                  "anchor_to": "center", 
+                                  "size": [
+                                    "100% - 2px", 
+                                    "100% - 2px"
+                                  ]
+                                }
+                              }, 
+                              {
+                                "r_lbl@atomic_common.caption": {
+                                  "text": "Scroll Row #10 (26px tall)", 
+                                  "layer": 4, 
+                                  "offset": [
+                                    8, 
+                                    8
+                                  ], 
+                                  "localize": false
+                                }
+                              }
+                            ], 
+                            "$box_border_color": [
+                              0.95, 
+                              0.6, 
+                              0.2
+                            ], 
+                            "$box_fill_color": [
+                              0.2375, 
+                              0.15, 
+                              0.05
+                            ], 
+                            "size": [
+                              "100%", 
+                              26
+                            ]
+                          }
+                        }, 
+                        {
+                          "row_11@atomic_common.box": {
+                            "layer": 3, 
+                            "controls": [
+                              {
+                                "border@atomic_common.solid": {
+                                  "color": "$box_border_color", 
+                                  "layer": 0, 
+                                  "size": [
+                                    "100%", 
+                                    "100%"
+                                  ]
+                                }
+                              }, 
+                              {
+                                "fill@atomic_common.solid": {
+                                  "color": "$box_fill_color", 
+                                  "anchor_from": "center", 
+                                  "layer": 1, 
+                                  "anchor_to": "center", 
+                                  "size": [
+                                    "100% - 2px", 
+                                    "100% - 2px"
+                                  ]
+                                }
+                              }, 
+                              {
+                                "r_lbl@atomic_common.caption": {
+                                  "text": "Scroll Row #11 (26px tall)", 
+                                  "layer": 4, 
+                                  "offset": [
+                                    8, 
+                                    8
+                                  ], 
+                                  "localize": false
+                                }
+                              }
+                            ], 
+                            "$box_border_color": [
+                              0.95, 
+                              0.9, 
+                              0.25
+                            ], 
+                            "$box_fill_color": [
+                              0.2375, 
+                              0.225, 
+                              0.0625
+                            ], 
+                            "size": [
+                              "100%", 
+                              26
+                            ]
+                          }
+                        }
+                      ], 
+                      "anchor_to": "top_left", 
+                      "size": [
+                        "100%", 
+                        "100%c"
+                      ]
+                    }
+                  }
+                ], 
+                "size": [
+                  220, 
+                  172
+                ]
+              }
+            }, 
+            {
+              "sb_panel": {
+                "anchor_from": "top_right", 
+                "layer": 4, 
+                "anchor_to": "top_right", 
+                "controls": [
+                  {
+                    "sb_track@atomic_common.solid": {
+                      "color": [
+                        0.2, 
+                        0.22, 
+                        0.26
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "sb_thumb@atomic_common.solid": {
+                      "color": [
+                        0.78, 
+                        0.84, 
+                        0.94
+                      ], 
+                      "draggable": "vertical", 
+                      "layer": 2, 
+                      "contained": true, 
+                      "size": [
+                        "100%", 
+                        40
+                      ]
+                    }
+                  }
+                ], 
+                "offset": [
+                  -3, 
+                  4
+                ], 
+                "type": "panel", 
+                "size": [
+                  10, 
+                  172
+                ]
+              }
+            }
+          ], 
+          "scroll_content": "content_stack", 
+          "scroll_view_port": "viewport", 
+          "gesture_control_enabled": true, 
+          "type": "scroll_view"
+        }
+      }
+    ], 
+    "size": [
+      "100%", 
+      "100%"
+    ]
+  }, 
+  "namespace": "atomic_34_scroll_view_mouse_touch"
+}

@@ -1,0 +1,336 @@
+{
+  "screen@atomic_common.atomic_screen_base": {
+    "$atomic_content": "atomic_24_text_alignment_and_locked.content"
+  }, 
+  "content": {
+    "anchor_from": "top_left", 
+    "type": "panel", 
+    "anchor_to": "top_left", 
+    "controls": [
+      {
+        "title@atomic_common.caption": {
+          "text": "24: Text alignment (left/center/right) + locked_color & locked_alpha", 
+          "layer": 5, 
+          "offset": [
+            2, 
+            0
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "box_left@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            6, 
+            18
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "lbl_left": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "text_alignment": "left", 
+                "localize": false, 
+                "offset": [
+                  4, 
+                  4
+                ], 
+                "anchor_to": "top_left", 
+                "text": "Left Line 1\nShort\nLonger Third Line", 
+                "font_type": "default", 
+                "type": "label", 
+                "size": [
+                  172, 
+                  48
+                ]
+              }
+            }
+          ], 
+          "size": [
+            180, 
+            56
+          ]
+        }
+      }, 
+      {
+        "box_center@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            6, 
+            84
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "lbl_center": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "text_alignment": "center", 
+                "localize": false, 
+                "offset": [
+                  4, 
+                  4
+                ], 
+                "anchor_to": "top_left", 
+                "text": "Center Line 1\nShort\nLonger Third Line", 
+                "font_type": "default", 
+                "type": "label", 
+                "size": [
+                  172, 
+                  48
+                ]
+              }
+            }
+          ], 
+          "size": [
+            180, 
+            56
+          ]
+        }
+      }, 
+      {
+        "box_right@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            6, 
+            150
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "lbl_right": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "text_alignment": "right", 
+                "localize": false, 
+                "offset": [
+                  4, 
+                  4
+                ], 
+                "anchor_to": "top_left", 
+                "text": "Right Line 1\nShort\nLonger Third Line", 
+                "font_type": "default", 
+                "type": "label", 
+                "size": [
+                  172, 
+                  48
+                ]
+              }
+            }
+          ], 
+          "size": [
+            180, 
+            56
+          ]
+        }
+      }, 
+      {
+        "box_locked@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            202, 
+            18
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "lbl_enabled": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "color": [
+                  0.95, 
+                  0.85, 
+                  0.3
+                ], 
+                "text": "Enabled: uses color (yellow)", 
+                "offset": [
+                  8, 
+                  12
+                ], 
+                "localize": false, 
+                "font_type": "default", 
+                "anchor_to": "top_left", 
+                "locked_color": [
+                  0.4, 
+                  0.8, 
+                  0.9
+                ], 
+                "locked_alpha": 0.65, 
+                "enabled": true, 
+                "type": "label"
+              }
+            }, 
+            {
+              "lbl_disabled_self": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "color": [
+                  0.95, 
+                  0.85, 
+                  0.3
+                ], 
+                "text": "Disabled: locked_color+alpha", 
+                "offset": [
+                  8, 
+                  44
+                ], 
+                "localize": false, 
+                "font_type": "default", 
+                "anchor_to": "top_left", 
+                "locked_color": [
+                  0.4, 
+                  0.8, 
+                  0.9
+                ], 
+                "locked_alpha": 0.65, 
+                "enabled": false, 
+                "type": "label"
+              }
+            }, 
+            {
+              "disabled_parent": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "controls": [
+                  {
+                    "lbl_inherited_disabled": {
+                      "anchor_from": "top_left", 
+                      "layer": 4, 
+                      "color": [
+                        1.0, 
+                        0.3, 
+                        0.3
+                      ], 
+                      "text": "Inherited disabled parent", 
+                      "offset": [
+                        0, 
+                        0
+                      ], 
+                      "localize": false, 
+                      "font_type": "default", 
+                      "anchor_to": "top_left", 
+                      "locked_color": [
+                        0.75, 
+                        0.5, 
+                        0.95
+                      ], 
+                      "locked_alpha": 0.55, 
+                      "enabled": true, 
+                      "type": "label"
+                    }
+                  }
+                ], 
+                "offset": [
+                  8, 
+                  84
+                ], 
+                "anchor_to": "top_left", 
+                "type": "panel", 
+                "enabled": false, 
+                "size": [
+                  180, 
+                  60
+                ]
+              }
+            }
+          ], 
+          "size": [
+            196, 
+            188
+          ]
+        }
+      }
+    ], 
+    "size": [
+      "100%", 
+      "100%"
+    ]
+  }, 
+  "namespace": "atomic_24_text_alignment_and_locked"
+}

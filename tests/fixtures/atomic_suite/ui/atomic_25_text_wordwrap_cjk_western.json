@@ -1,0 +1,367 @@
+{
+  "screen@atomic_common.atomic_screen_base": {
+    "$atomic_content": "atomic_25_text_wordwrap_cjk_western.content"
+  }, 
+  "content": {
+    "anchor_from": "top_left", 
+    "type": "panel", 
+    "anchor_to": "top_left", 
+    "controls": [
+      {
+        "title@atomic_common.caption": {
+          "text": "25: Word wrap (English, long token, CJK, explicit \\n, line_padding)", 
+          "layer": 5, 
+          "offset": [
+            2, 
+            0
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "wrap_en@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            6, 
+            18
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "lbl_en": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "text": "Quick brown fox jumps over Supercalifragilisticexpialidocious end.", 
+                "localize": false, 
+                "offset": [
+                  4, 
+                  4
+                ], 
+                "anchor_to": "top_left", 
+                "font_type": "default", 
+                "type": "label", 
+                "size": [
+                  110, 
+                  84
+                ]
+              }
+            }
+          ], 
+          "size": [
+            118, 
+            92
+          ]
+        }
+      }, 
+      {
+        "wrap_cjk@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            134, 
+            18
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "lbl_cjk": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "text": "这是一段没有空格的中文自动换行测试文本，验证逐字拆分与行高计算。", 
+                "localize": false, 
+                "offset": [
+                  4, 
+                  4
+                ], 
+                "anchor_to": "top_left", 
+                "font_type": "default", 
+                "type": "label", 
+                "size": [
+                  110, 
+                  84
+                ]
+              }
+            }
+          ], 
+          "size": [
+            118, 
+            92
+          ]
+        }
+      }, 
+      {
+        "wrap_nl@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            262, 
+            18
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "lbl_nl": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "text": "Line 1\n\nLine 3 after blank\nLine 4", 
+                "localize": false, 
+                "offset": [
+                  4, 
+                  4
+                ], 
+                "anchor_to": "top_left", 
+                "font_type": "default", 
+                "type": "label", 
+                "size": [
+                  128, 
+                  84
+                ]
+              }
+            }
+          ], 
+          "size": [
+            136, 
+            92
+          ]
+        }
+      }, 
+      {
+        "pad_0@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            6, 
+            120
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "lbl_p0": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "text": "pad=0.0\nSecond\nThird\nFourth", 
+                "localize": false, 
+                "offset": [
+                  4, 
+                  4
+                ], 
+                "line_padding": 0.0, 
+                "anchor_to": "top_left", 
+                "font_type": "default", 
+                "type": "label", 
+                "size": [
+                  110, 
+                  84
+                ]
+              }
+            }
+          ], 
+          "size": [
+            118, 
+            92
+          ]
+        }
+      }, 
+      {
+        "pad_4@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            134, 
+            120
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "lbl_p4": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "text": "pad=4.0\nSecond\nThird\nFourth", 
+                "localize": false, 
+                "offset": [
+                  4, 
+                  4
+                ], 
+                "line_padding": 4.0, 
+                "anchor_to": "top_left", 
+                "font_type": "default", 
+                "type": "label", 
+                "size": [
+                  110, 
+                  84
+                ]
+              }
+            }
+          ], 
+          "size": [
+            118, 
+            92
+          ]
+        }
+      }, 
+      {
+        "pad_neg@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            262, 
+            120
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "lbl_pn": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "text": "pad=-1.0\nSecond\nThird\nFourth", 
+                "localize": false, 
+                "offset": [
+                  4, 
+                  4
+                ], 
+                "line_padding": -1.0, 
+                "anchor_to": "top_left", 
+                "font_type": "default", 
+                "type": "label", 
+                "size": [
+                  128, 
+                  84
+                ]
+              }
+            }
+          ], 
+          "size": [
+            136, 
+            92
+          ]
+        }
+      }
+    ], 
+    "size": [
+      "100%", 
+      "100%"
+    ]
+  }, 
+  "namespace": "atomic_25_text_wordwrap_cjk_western"
+}

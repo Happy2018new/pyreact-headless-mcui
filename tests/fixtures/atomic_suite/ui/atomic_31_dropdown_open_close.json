@@ -1,0 +1,246 @@
+{
+  "screen@atomic_common.atomic_screen_base": {
+    "$atomic_content": "atomic_31_dropdown_open_close.content"
+  }, 
+  "content": {
+    "anchor_from": "top_left", 
+    "type": "panel", 
+    "anchor_to": "top_left", 
+    "controls": [
+      {
+        "title@atomic_common.caption": {
+          "text": "31: DropdownComponent closed -> open -> outside dismiss", 
+          "layer": 5, 
+          "offset": [
+            2, 
+            0
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "dd_area": {
+          "anchor_from": "top_left", 
+          "layer": 2, 
+          "anchor_to": "top_left", 
+          "controls": [
+            {
+              "area_bg@atomic_common.box": {
+                "layer": 0, 
+                "offset": [
+                  0, 
+                  0
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "dd_toggle": {
+                "anchor_from": "top_left", 
+                "layer": 4, 
+                "dropdown_content_control": "dd_content", 
+                "dropdown_name": "atomic_dd", 
+                "dropdown_area": "dd_area", 
+                "offset": [
+                  14, 
+                  14
+                ], 
+                "anchor_to": "top_left", 
+                "size": [
+                  148, 
+                  28
+                ], 
+                "checked_control": "open_face", 
+                "unchecked_control": "closed_face", 
+                "button_mappings": [
+                  {
+                    "to_button_id": "button.menu_select", 
+                    "from_button_id": "button.menu_select", 
+                    "mapping_type": "pressed"
+                  }
+                ], 
+                "controls": [
+                  {
+                    "closed_face": {
+                      "type": "panel", 
+                      "controls": [
+                        {
+                          "bg@atomic_common.solid": {
+                            "color": [
+                              0.26, 
+                              0.42, 
+                              0.68
+                            ], 
+                            "layer": 1, 
+                            "size": [
+                              "100%", 
+                              "100%"
+                            ]
+                          }
+                        }, 
+                        {
+                          "t@atomic_common.caption": {
+                            "text": "Dropdown [Closed v]", 
+                            "layer": 3, 
+                            "offset": [
+                              8, 
+                              8
+                            ], 
+                            "localize": false
+                          }
+                        }
+                      ], 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "open_face": {
+                      "type": "panel", 
+                      "controls": [
+                        {
+                          "bg@atomic_common.solid": {
+                            "color": [
+                              0.24, 
+                              0.68, 
+                              0.42
+                            ], 
+                            "layer": 1, 
+                            "size": [
+                              "100%", 
+                              "100%"
+                            ]
+                          }
+                        }, 
+                        {
+                          "t@atomic_common.caption": {
+                            "text": "Dropdown [Open ^]", 
+                            "layer": 3, 
+                            "offset": [
+                              8, 
+                              8
+                            ], 
+                            "localize": false
+                          }
+                        }
+                      ], 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }
+                ], 
+                "type": "dropdown", 
+                "toggle_name": "atomic_dd"
+              }
+            }, 
+            {
+              "dd_content": {
+                "anchor_from": "top_left", 
+                "layer": 20, 
+                "modal": true, 
+                "offset": [
+                  14, 
+                  44
+                ], 
+                "anchor_to": "top_left", 
+                "bindings": [
+                  {
+                    "source_property_name": "#toggle_state", 
+                    "binding_type": "view", 
+                    "resolve_sibling_scope": true, 
+                    "target_property_name": "#visible", 
+                    "source_control_name": "dd_toggle"
+                  }
+                ], 
+                "type": "input_panel", 
+                "controls": [
+                  {
+                    "menu_bg@atomic_common.box": {
+                      "layer": 1, 
+                      "offset": [
+                        0, 
+                        0
+                      ], 
+                      "$box_border_color": [
+                        0.95, 
+                        0.8, 
+                        0.3
+                      ], 
+                      "$box_fill_color": [
+                        0.18, 
+                        0.22, 
+                        0.28
+                      ], 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "opt1@atomic_common.caption": {
+                      "text": "Option Alpha", 
+                      "layer": 4, 
+                      "offset": [
+                        8, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }, 
+                  {
+                    "opt2@atomic_common.caption": {
+                      "text": "Option Beta", 
+                      "layer": 4, 
+                      "offset": [
+                        8, 
+                        34
+                      ], 
+                      "localize": false
+                    }
+                  }, 
+                  {
+                    "opt3@atomic_common.caption": {
+                      "text": "Option Gamma", 
+                      "layer": 4, 
+                      "offset": [
+                        8, 
+                        58
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  148, 
+                  84
+                ]
+              }
+            }
+          ], 
+          "offset": [
+            12, 
+            22
+          ], 
+          "type": "panel", 
+          "size": [
+            380, 
+            188
+          ]
+        }
+      }
+    ], 
+    "size": [
+      "100%", 
+      "100%"
+    ]
+  }, 
+  "namespace": "atomic_31_dropdown_open_close"
+}

@@ -1,0 +1,543 @@
+{
+  "screen@atomic_common.atomic_screen_base": {
+    "$atomic_content": "atomic_22_text_section_colors_28.content"
+  }, 
+  "content": {
+    "anchor_from": "top_left", 
+    "type": "panel", 
+    "anchor_to": "top_left", 
+    "controls": [
+      {
+        "title@atomic_common.caption": {
+          "text": "22: All 28 Section Color Codes (incl. NetEase overrides 7, g, v + r)", 
+          "layer": 5, 
+          "offset": [
+            2, 
+            0
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "palette_card@atomic_common.box": {
+          "layer": 1, 
+          "$box_border_color": [
+            0.55, 
+            0.58, 
+            0.65
+          ], 
+          "$box_fill_color": [
+            0.24, 
+            0.26, 
+            0.3
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "col_0": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "normal", 
+                "localize": false, 
+                "offset": [
+                  8, 
+                  8
+                ], 
+                "anchor_to": "top_left", 
+                "text": "§0Code 0§r.", 
+                "font_type": "default", 
+                "type": "label"
+              }
+            }, 
+            {
+              "col_1": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "normal", 
+                "localize": false, 
+                "offset": [
+                  104, 
+                  8
+                ], 
+                "anchor_to": "top_left", 
+                "text": "§1Code 1§r.", 
+                "font_type": "default", 
+                "type": "label"
+              }
+            }, 
+            {
+              "col_2": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "normal", 
+                "localize": false, 
+                "offset": [
+                  200, 
+                  8
+                ], 
+                "anchor_to": "top_left", 
+                "text": "§2Code 2§r.", 
+                "font_type": "default", 
+                "type": "label"
+              }
+            }, 
+            {
+              "col_3": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "normal", 
+                "localize": false, 
+                "offset": [
+                  296, 
+                  8
+                ], 
+                "anchor_to": "top_left", 
+                "text": "§3Code 3§r.", 
+                "font_type": "default", 
+                "type": "label"
+              }
+            }, 
+            {
+              "col_4": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "normal", 
+                "localize": false, 
+                "offset": [
+                  8, 
+                  30
+                ], 
+                "anchor_to": "top_left", 
+                "text": "§4Code 4§r.", 
+                "font_type": "default", 
+                "type": "label"
+              }
+            }, 
+            {
+              "col_5": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "normal", 
+                "localize": false, 
+                "offset": [
+                  104, 
+                  30
+                ], 
+                "anchor_to": "top_left", 
+                "text": "§5Code 5§r.", 
+                "font_type": "default", 
+                "type": "label"
+              }
+            }, 
+            {
+              "col_6": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "normal", 
+                "localize": false, 
+                "offset": [
+                  200, 
+                  30
+                ], 
+                "anchor_to": "top_left", 
+                "text": "§6Code 6§r.", 
+                "font_type": "default", 
+                "type": "label"
+              }
+            }, 
+            {
+              "col_7": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "normal", 
+                "localize": false, 
+                "offset": [
+                  296, 
+                  30
+                ], 
+                "anchor_to": "top_left", 
+                "text": "§7Code 7 (NE)§r.", 
+                "font_type": "default", 
+                "type": "label"
+              }
+            }, 
+            {
+              "col_8": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "normal", 
+                "localize": false, 
+                "offset": [
+                  8, 
+                  52
+                ], 
+                "anchor_to": "top_left", 
+                "text": "§8Code 8§r.", 
+                "font_type": "default", 
+                "type": "label"
+              }
+            }, 
+            {
+              "col_9": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "normal", 
+                "localize": false, 
+                "offset": [
+                  104, 
+                  52
+                ], 
+                "anchor_to": "top_left", 
+                "text": "§9Code 9§r.", 
+                "font_type": "default", 
+                "type": "label"
+              }
+            }, 
+            {
+              "col_a": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "normal", 
+                "localize": false, 
+                "offset": [
+                  200, 
+                  52
+                ], 
+                "anchor_to": "top_left", 
+                "text": "§aCode a§r.", 
+                "font_type": "default", 
+                "type": "label"
+              }
+            }, 
+            {
+              "col_b": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "normal", 
+                "localize": false, 
+                "offset": [
+                  296, 
+                  52
+                ], 
+                "anchor_to": "top_left", 
+                "text": "§bCode b§r.", 
+                "font_type": "default", 
+                "type": "label"
+              }
+            }, 
+            {
+              "col_c": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "normal", 
+                "localize": false, 
+                "offset": [
+                  8, 
+                  74
+                ], 
+                "anchor_to": "top_left", 
+                "text": "§cCode c§r.", 
+                "font_type": "default", 
+                "type": "label"
+              }
+            }, 
+            {
+              "col_d": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "normal", 
+                "localize": false, 
+                "offset": [
+                  104, 
+                  74
+                ], 
+                "anchor_to": "top_left", 
+                "text": "§dCode d§r.", 
+                "font_type": "default", 
+                "type": "label"
+              }
+            }, 
+            {
+              "col_e": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "normal", 
+                "localize": false, 
+                "offset": [
+                  200, 
+                  74
+                ], 
+                "anchor_to": "top_left", 
+                "text": "§eCode e§r.", 
+                "font_type": "default", 
+                "type": "label"
+              }
+            }, 
+            {
+              "col_f": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "normal", 
+                "localize": false, 
+                "offset": [
+                  296, 
+                  74
+                ], 
+                "anchor_to": "top_left", 
+                "text": "§fCode f§r.", 
+                "font_type": "default", 
+                "type": "label"
+              }
+            }, 
+            {
+              "col_g": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "normal", 
+                "localize": false, 
+                "offset": [
+                  8, 
+                  96
+                ], 
+                "anchor_to": "top_left", 
+                "text": "§gCode g (NE)§r.", 
+                "font_type": "default", 
+                "type": "label"
+              }
+            }, 
+            {
+              "col_h": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "normal", 
+                "localize": false, 
+                "offset": [
+                  104, 
+                  96
+                ], 
+                "anchor_to": "top_left", 
+                "text": "§hCode h§r.", 
+                "font_type": "default", 
+                "type": "label"
+              }
+            }, 
+            {
+              "col_i": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "normal", 
+                "localize": false, 
+                "offset": [
+                  200, 
+                  96
+                ], 
+                "anchor_to": "top_left", 
+                "text": "§iCode i§r.", 
+                "font_type": "default", 
+                "type": "label"
+              }
+            }, 
+            {
+              "col_j": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "normal", 
+                "localize": false, 
+                "offset": [
+                  296, 
+                  96
+                ], 
+                "anchor_to": "top_left", 
+                "text": "§jCode j§r.", 
+                "font_type": "default", 
+                "type": "label"
+              }
+            }, 
+            {
+              "col_m": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "normal", 
+                "localize": false, 
+                "offset": [
+                  8, 
+                  118
+                ], 
+                "anchor_to": "top_left", 
+                "text": "§mCode m§r.", 
+                "font_type": "default", 
+                "type": "label"
+              }
+            }, 
+            {
+              "col_n": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "normal", 
+                "localize": false, 
+                "offset": [
+                  104, 
+                  118
+                ], 
+                "anchor_to": "top_left", 
+                "text": "§nCode n§r.", 
+                "font_type": "default", 
+                "type": "label"
+              }
+            }, 
+            {
+              "col_p": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "normal", 
+                "localize": false, 
+                "offset": [
+                  200, 
+                  118
+                ], 
+                "anchor_to": "top_left", 
+                "text": "§pCode p§r.", 
+                "font_type": "default", 
+                "type": "label"
+              }
+            }, 
+            {
+              "col_q": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "normal", 
+                "localize": false, 
+                "offset": [
+                  296, 
+                  118
+                ], 
+                "anchor_to": "top_left", 
+                "text": "§qCode q§r.", 
+                "font_type": "default", 
+                "type": "label"
+              }
+            }, 
+            {
+              "col_s": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "normal", 
+                "localize": false, 
+                "offset": [
+                  8, 
+                  140
+                ], 
+                "anchor_to": "top_left", 
+                "text": "§sCode s§r.", 
+                "font_type": "default", 
+                "type": "label"
+              }
+            }, 
+            {
+              "col_t": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "normal", 
+                "localize": false, 
+                "offset": [
+                  104, 
+                  140
+                ], 
+                "anchor_to": "top_left", 
+                "text": "§tCode t§r.", 
+                "font_type": "default", 
+                "type": "label"
+              }
+            }, 
+            {
+              "col_u": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "normal", 
+                "localize": false, 
+                "offset": [
+                  200, 
+                  140
+                ], 
+                "anchor_to": "top_left", 
+                "text": "§uCode u§r.", 
+                "font_type": "default", 
+                "type": "label"
+              }
+            }, 
+            {
+              "col_v": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "normal", 
+                "localize": false, 
+                "offset": [
+                  296, 
+                  140
+                ], 
+                "anchor_to": "top_left", 
+                "text": "§vCode v (NE)§r.", 
+                "font_type": "default", 
+                "type": "label"
+              }
+            }
+          ], 
+          "offset": [
+            6, 
+            18
+          ], 
+          "size": [
+            396, 
+            174
+          ]
+        }
+      }, 
+      {
+        "reset_chain": {
+          "anchor_from": "top_left", 
+          "layer": 4, 
+          "text": "Base -> §7NE7 §gNEg §vNEv §rResetBackToBase", 
+          "localize": false, 
+          "offset": [
+            10, 
+            200
+          ], 
+          "color": [
+            0.4, 
+            0.9, 
+            0.85
+          ], 
+          "anchor_to": "top_left", 
+          "font_type": "default", 
+          "type": "label"
+        }
+      }
+    ], 
+    "size": [
+      "100%", 
+      "100%"
+    ]
+  }, 
+  "namespace": "atomic_22_text_section_colors_28"
+}

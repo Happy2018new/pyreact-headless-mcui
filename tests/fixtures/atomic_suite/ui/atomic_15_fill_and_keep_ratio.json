@@ -1,0 +1,564 @@
+{
+  "screen@atomic_common.atomic_screen_base": {
+    "$atomic_content": "atomic_15_fill_and_keep_ratio.content"
+  }, 
+  "content": {
+    "anchor_from": "top_left", 
+    "type": "panel", 
+    "anchor_to": "top_left", 
+    "controls": [
+      {
+        "title@atomic_common.caption": {
+          "text": "15: fill:true (aspect crop) vs keep_ratio:true (aspect fit)", 
+          "layer": 5, 
+          "offset": [
+            2, 
+            0
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "lbl_wide_fill_sq@atomic_common.caption": {
+          "text": "wide fill=T", 
+          "layer": 5, 
+          "offset": [
+            8, 
+            17
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "box_wide_fill_sq@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            8, 
+            28
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "wide_fill_sq": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "keep_ratio": false, 
+                "offset": [
+                  2, 
+                  2
+                ], 
+                "anchor_to": "top_left", 
+                "fill": true, 
+                "type": "image", 
+                "texture": "textures/atomic/wide_banner_32x8", 
+                "size": [
+                  72, 
+                  72
+                ]
+              }
+            }
+          ], 
+          "size": [
+            76, 
+            76
+          ]
+        }
+      }, 
+      {
+        "lbl_wide_keep_sq@atomic_common.caption": {
+          "text": "wide keep=T", 
+          "layer": 5, 
+          "offset": [
+            96, 
+            17
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "box_wide_keep_sq@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            96, 
+            28
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "wide_keep_sq": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "keep_ratio": true, 
+                "offset": [
+                  2, 
+                  2
+                ], 
+                "anchor_to": "top_left", 
+                "fill": false, 
+                "type": "image", 
+                "texture": "textures/atomic/wide_banner_32x8", 
+                "size": [
+                  72, 
+                  72
+                ]
+              }
+            }
+          ], 
+          "size": [
+            76, 
+            76
+          ]
+        }
+      }, 
+      {
+        "lbl_wide_stretch@atomic_common.caption": {
+          "text": "wide stretch", 
+          "layer": 5, 
+          "offset": [
+            184, 
+            17
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "box_wide_stretch@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            184, 
+            28
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "wide_stretch": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "keep_ratio": false, 
+                "offset": [
+                  2, 
+                  2
+                ], 
+                "anchor_to": "top_left", 
+                "fill": false, 
+                "type": "image", 
+                "texture": "textures/atomic/wide_banner_32x8", 
+                "size": [
+                  72, 
+                  72
+                ]
+              }
+            }
+          ], 
+          "size": [
+            76, 
+            76
+          ]
+        }
+      }, 
+      {
+        "lbl_wide_both@atomic_common.caption": {
+          "text": "fill+keep (fill wins)", 
+          "layer": 5, 
+          "offset": [
+            272, 
+            17
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "box_wide_both@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            272, 
+            28
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "wide_both": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "keep_ratio": true, 
+                "offset": [
+                  2, 
+                  2
+                ], 
+                "anchor_to": "top_left", 
+                "fill": true, 
+                "type": "image", 
+                "texture": "textures/atomic/wide_banner_32x8", 
+                "size": [
+                  72, 
+                  72
+                ]
+              }
+            }
+          ], 
+          "size": [
+            76, 
+            76
+          ]
+        }
+      }, 
+      {
+        "lbl_tall_fill_sq@atomic_common.caption": {
+          "text": "tall fill=T", 
+          "layer": 5, 
+          "offset": [
+            8, 
+            115
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "box_tall_fill_sq@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            8, 
+            126
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "tall_fill_sq": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "keep_ratio": false, 
+                "offset": [
+                  2, 
+                  2
+                ], 
+                "anchor_to": "top_left", 
+                "fill": true, 
+                "type": "image", 
+                "texture": "textures/atomic/tall_pillar_8x32", 
+                "size": [
+                  72, 
+                  72
+                ]
+              }
+            }
+          ], 
+          "size": [
+            76, 
+            76
+          ]
+        }
+      }, 
+      {
+        "lbl_tall_keep_sq@atomic_common.caption": {
+          "text": "tall keep=T", 
+          "layer": 5, 
+          "offset": [
+            96, 
+            115
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "box_tall_keep_sq@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            96, 
+            126
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "tall_keep_sq": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "keep_ratio": true, 
+                "offset": [
+                  2, 
+                  2
+                ], 
+                "anchor_to": "top_left", 
+                "fill": false, 
+                "type": "image", 
+                "texture": "textures/atomic/tall_pillar_8x32", 
+                "size": [
+                  72, 
+                  72
+                ]
+              }
+            }
+          ], 
+          "size": [
+            76, 
+            76
+          ]
+        }
+      }, 
+      {
+        "lbl_tall_fill_wide@atomic_common.caption": {
+          "text": "tall in wide fill", 
+          "layer": 5, 
+          "offset": [
+            184, 
+            115
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "box_tall_fill_wide@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            184, 
+            126
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "tall_fill_wide": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "keep_ratio": false, 
+                "offset": [
+                  2, 
+                  2
+                ], 
+                "anchor_to": "top_left", 
+                "fill": true, 
+                "type": "image", 
+                "texture": "textures/atomic/tall_pillar_8x32", 
+                "size": [
+                  104, 
+                  44
+                ]
+              }
+            }
+          ], 
+          "size": [
+            108, 
+            48
+          ]
+        }
+      }, 
+      {
+        "lbl_wide_keep_tall@atomic_common.caption": {
+          "text": "wide in tall keep", 
+          "layer": 5, 
+          "offset": [
+            304, 
+            115
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "box_wide_keep_tall@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            304, 
+            126
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "wide_keep_tall": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "keep_ratio": true, 
+                "offset": [
+                  2, 
+                  2
+                ], 
+                "anchor_to": "top_left", 
+                "fill": false, 
+                "type": "image", 
+                "texture": "textures/atomic/wide_banner_32x8", 
+                "size": [
+                  44, 
+                  82
+                ]
+              }
+            }
+          ], 
+          "size": [
+            48, 
+            86
+          ]
+        }
+      }
+    ], 
+    "size": [
+      "100%", 
+      "100%"
+    ]
+  }, 
+  "namespace": "atomic_15_fill_and_keep_ratio"
+}

@@ -1,0 +1,166 @@
+{
+  "screen@atomic_common.atomic_screen_base": {
+    "$atomic_content": "atomic_11_nineslice_bedrock_scalar_and_4side.content"
+  }, 
+  "content": {
+    "anchor_from": "top_left", 
+    "type": "panel", 
+    "anchor_to": "top_left", 
+    "controls": [
+      {
+        "title@atomic_common.caption": {
+          "text": "11: Native Bedrock Nine-Slice (scalar, [L,T,R,B], base_size, degenerate)", 
+          "layer": 5, 
+          "offset": [
+            2, 
+            0
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "l1@atomic_common.caption": {
+          "text": "Scalar nineslice_size: 6", 
+          "layer": 5, 
+          "offset": [
+            8, 
+            16
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "ns_scalar": {
+          "anchor_from": "top_left", 
+          "layer": 3, 
+          "nineslice_size": 6, 
+          "offset": [
+            8, 
+            28
+          ], 
+          "anchor_to": "top_left", 
+          "type": "image", 
+          "texture": "textures/atomic/nineslice_frame_24x24", 
+          "size": [
+            120, 
+            62
+          ]
+        }
+      }, 
+      {
+        "l2@atomic_common.caption": {
+          "text": "Asymmetric [4, 3, 8, 5]", 
+          "layer": 5, 
+          "offset": [
+            144, 
+            16
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "ns_asym": {
+          "anchor_from": "top_left", 
+          "layer": 3, 
+          "nineslice_size": [
+            4, 
+            3, 
+            8, 
+            5
+          ], 
+          "offset": [
+            144, 
+            28
+          ], 
+          "anchor_to": "top_left", 
+          "type": "image", 
+          "texture": "textures/atomic/nineslice_asymmetric_32x24", 
+          "size": [
+            132, 
+            62
+          ]
+        }
+      }, 
+      {
+        "l3@atomic_common.caption": {
+          "text": "Sidecar base_size [16,16] on 32x32", 
+          "layer": 5, 
+          "offset": [
+            8, 
+            104
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "ns_base": {
+          "anchor_from": "top_left", 
+          "layer": 3, 
+          "anchor_to": "top_left", 
+          "texture": "textures/atomic/nineslice_base16_32x32", 
+          "offset": [
+            8, 
+            118
+          ], 
+          "type": "image", 
+          "size": [
+            140, 
+            68
+          ]
+        }
+      }, 
+      {
+        "l4@atomic_common.caption": {
+          "text": "Degenerate small [8, 6] & [10, 48]", 
+          "layer": 5, 
+          "offset": [
+            172, 
+            104
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "ns_degen_tiny": {
+          "anchor_from": "top_left", 
+          "layer": 3, 
+          "nineslice_size": 6, 
+          "offset": [
+            172, 
+            122
+          ], 
+          "anchor_to": "top_left", 
+          "type": "image", 
+          "texture": "textures/atomic/nineslice_frame_24x24", 
+          "size": [
+            8, 
+            6
+          ]
+        }
+      }, 
+      {
+        "ns_degen_thin": {
+          "anchor_from": "top_left", 
+          "layer": 3, 
+          "nineslice_size": 6, 
+          "offset": [
+            204, 
+            122
+          ], 
+          "anchor_to": "top_left", 
+          "type": "image", 
+          "texture": "textures/atomic/nineslice_frame_24x24", 
+          "size": [
+            10, 
+            48
+          ]
+        }
+      }
+    ], 
+    "size": [
+      "100%", 
+      "100%"
+    ]
+  }, 
+  "namespace": "atomic_11_nineslice_bedrock_scalar_and_4side"
+}

@@ -1,0 +1,153 @@
+{
+  "screen@atomic_common.atomic_screen_base": {
+    "$atomic_content": "atomic_10_sprite_grayscale.content"
+  }, 
+  "content": {
+    "anchor_from": "top_left", 
+    "type": "panel", 
+    "anchor_to": "top_left", 
+    "controls": [
+      {
+        "title@atomic_common.caption": {
+          "text": "10: Sprite grayscale luminance [0.3, 0.59, 0.11] (nearest & bilinear)", 
+          "layer": 5, 
+          "offset": [
+            2, 
+            0
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "l1@atomic_common.caption": {
+          "text": "Color Reference", 
+          "layer": 5, 
+          "offset": [
+            12, 
+            18
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "ref_color": {
+          "bilinear": false, 
+          "anchor_from": "top_left", 
+          "layer": 3, 
+          "offset": [
+            12, 
+            32
+          ], 
+          "grayscale": false, 
+          "anchor_to": "top_left", 
+          "type": "image", 
+          "texture": "textures/atomic/color_bars_16x16", 
+          "size": [
+            96, 
+            96
+          ]
+        }
+      }, 
+      {
+        "l2@atomic_common.caption": {
+          "text": "Grayscale Nearest", 
+          "layer": 5, 
+          "offset": [
+            132, 
+            18
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "gray_nearest": {
+          "bilinear": false, 
+          "anchor_from": "top_left", 
+          "layer": 3, 
+          "offset": [
+            132, 
+            32
+          ], 
+          "grayscale": true, 
+          "anchor_to": "top_left", 
+          "type": "image", 
+          "texture": "textures/atomic/color_bars_16x16", 
+          "size": [
+            96, 
+            96
+          ]
+        }
+      }, 
+      {
+        "l3@atomic_common.caption": {
+          "text": "Grayscale Bilinear", 
+          "layer": 5, 
+          "offset": [
+            252, 
+            18
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "gray_bilinear": {
+          "bilinear": true, 
+          "anchor_from": "top_left", 
+          "layer": 3, 
+          "offset": [
+            252, 
+            32
+          ], 
+          "grayscale": true, 
+          "anchor_to": "top_left", 
+          "type": "image", 
+          "texture": "textures/atomic/color_bars_16x16", 
+          "size": [
+            96, 
+            96
+          ]
+        }
+      }, 
+      {
+        "l4@atomic_common.caption": {
+          "text": "Grayscale + RGB Tint + Alpha 0.7", 
+          "layer": 5, 
+          "offset": [
+            12, 
+            140
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "gray_tinted": {
+          "anchor_from": "top_left", 
+          "color": [
+            0.95, 
+            0.7, 
+            0.35
+          ], 
+          "offset": [
+            12, 
+            154
+          ], 
+          "grayscale": true, 
+          "anchor_to": "top_left", 
+          "alpha": 0.7, 
+          "type": "image", 
+          "layer": 3, 
+          "texture": "textures/atomic/pixel_grid_8x8", 
+          "size": [
+            112, 
+            64
+          ]
+        }
+      }
+    ], 
+    "size": [
+      "100%", 
+      "100%"
+    ]
+  }, 
+  "namespace": "atomic_10_sprite_grayscale"
+}

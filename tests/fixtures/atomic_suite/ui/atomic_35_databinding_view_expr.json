@@ -1,0 +1,366 @@
+{
+  "screen@atomic_common.atomic_screen_base": {
+    "$atomic_content": "atomic_35_databinding_view_expr.content"
+  }, 
+  "content": {
+    "anchor_from": "top_left", 
+    "type": "panel", 
+    "anchor_to": "top_left", 
+    "controls": [
+      {
+        "title@atomic_common.caption": {
+          "text": "35: DataBinding view exprs (not, =, +, >, and) + resolve_sibling_scope", 
+          "layer": 5, 
+          "offset": [
+            2, 
+            0
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "state_source": {
+          "anchor_from": "top_left", 
+          "anchor_to": "top_left", 
+          "offset": [
+            10, 
+            20
+          ], 
+          "property_bag": {
+            "#val_b": 6, 
+            "#val_a": 7, 
+            "#item_name": "", 
+            "#text_edit_selected": false, 
+            "#flag_b": false, 
+            "#flag_a": true
+          }, 
+          "type": "panel", 
+          "size": [
+            10, 
+            10
+          ]
+        }
+      }, 
+      {
+        "expr_not@atomic_common.box": {
+          "layer": 1, 
+          "$box_border_color": [
+            0.3, 
+            0.88, 
+            0.45
+          ], 
+          "offset": [
+            10, 
+            22
+          ], 
+          "bindings": [
+            {
+              "source_property_name": "(not #text_edit_selected)", 
+              "binding_type": "view", 
+              "resolve_sibling_scope": true, 
+              "target_property_name": "#visible", 
+              "source_control_name": "state_source"
+            }
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "lbl@atomic_common.caption": {
+                "text": "(not #text_edit_selected) == true", 
+                "layer": 4, 
+                "offset": [
+                  6, 
+                  12
+                ], 
+                "localize": false
+              }
+            }
+          ], 
+          "size": [
+            180, 
+            36
+          ]
+        }
+      }, 
+      {
+        "expr_eq_empty@atomic_common.box": {
+          "layer": 1, 
+          "$box_border_color": [
+            0.3, 
+            0.85, 
+            0.92
+          ], 
+          "offset": [
+            10, 
+            68
+          ], 
+          "bindings": [
+            {
+              "source_property_name": "(#item_name = '')", 
+              "binding_type": "view", 
+              "resolve_sibling_scope": true, 
+              "target_property_name": "#visible", 
+              "source_control_name": "state_source"
+            }
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "lbl@atomic_common.caption": {
+                "text": "(#item_name = '') == true", 
+                "layer": 4, 
+                "offset": [
+                  6, 
+                  12
+                ], 
+                "localize": false
+              }
+            }
+          ], 
+          "size": [
+            180, 
+            36
+          ]
+        }
+      }, 
+      {
+        "expr_arith@atomic_common.box": {
+          "layer": 1, 
+          "$box_border_color": [
+            0.95, 
+            0.8, 
+            0.28
+          ], 
+          "offset": [
+            10, 
+            114
+          ], 
+          "bindings": [
+            {
+              "source_property_name": "((#val_a + #val_b) > 10)", 
+              "binding_type": "view", 
+              "resolve_sibling_scope": true, 
+              "target_property_name": "#visible", 
+              "source_control_name": "state_source"
+            }
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "lbl@atomic_common.caption": {
+                "text": "((#val_a + #val_b) > 10) == true", 
+                "layer": 4, 
+                "offset": [
+                  6, 
+                  12
+                ], 
+                "localize": false
+              }
+            }
+          ], 
+          "size": [
+            180, 
+            36
+          ]
+        }
+      }, 
+      {
+        "expr_hidden@atomic_common.box": {
+          "layer": 1, 
+          "$box_border_color": [
+            0.95, 
+            0.25, 
+            0.25
+          ], 
+          "$box_fill_color": [
+            0.65, 
+            0.12, 
+            0.12
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "lbl@atomic_common.caption": {
+                "text": "MUST BE HIDDEN", 
+                "layer": 4, 
+                "offset": [
+                  6, 
+                  12
+                ], 
+                "localize": false
+              }
+            }
+          ], 
+          "offset": [
+            210, 
+            22
+          ], 
+          "bindings": [
+            {
+              "source_property_name": "(#flag_a and #flag_b)", 
+              "binding_type": "view", 
+              "resolve_sibling_scope": true, 
+              "target_property_name": "#visible", 
+              "source_control_name": "state_source"
+            }
+          ], 
+          "size": [
+            180, 
+            36
+          ]
+        }
+      }, 
+      {
+        "expr_bool@atomic_common.box": {
+          "layer": 1, 
+          "$box_border_color": [
+            0.75, 
+            0.42, 
+            0.96
+          ], 
+          "offset": [
+            210, 
+            68
+          ], 
+          "bindings": [
+            {
+              "source_property_name": "(#flag_a and (not #flag_b))", 
+              "binding_type": "view", 
+              "resolve_sibling_scope": true, 
+              "target_property_name": "#visible", 
+              "source_control_name": "state_source"
+            }
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "lbl@atomic_common.caption": {
+                "text": "(#flag_a and (not #flag_b)) == true", 
+                "layer": 4, 
+                "offset": [
+                  6, 
+                  12
+                ], 
+                "localize": false
+              }
+            }
+          ], 
+          "size": [
+            180, 
+            36
+          ]
+        }
+      }
+    ], 
+    "size": [
+      "100%", 
+      "100%"
+    ]
+  }, 
+  "namespace": "atomic_35_databinding_view_expr"
+}

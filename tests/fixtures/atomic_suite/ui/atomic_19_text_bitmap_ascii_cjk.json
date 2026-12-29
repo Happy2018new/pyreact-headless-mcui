@@ -1,0 +1,198 @@
+{
+  "screen@atomic_common.atomic_screen_base": {
+    "$atomic_content": "atomic_19_text_bitmap_ascii_cjk.content"
+  }, 
+  "content": {
+    "anchor_from": "top_left", 
+    "type": "panel", 
+    "anchor_to": "top_left", 
+    "controls": [
+      {
+        "title@atomic_common.caption": {
+          "text": "19: BitmapFont default & unicode (ASCII + CJK + PUA U+E000)", 
+          "layer": 5, 
+          "offset": [
+            2, 
+            0
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "b_def@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            6, 
+            18
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "def_ascii": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "normal", 
+                "localize": false, 
+                "offset": [
+                  8, 
+                  8
+                ], 
+                "anchor_to": "top_left", 
+                "text": "default ASCII: Hello World 0123456789 !?@#%&()[]", 
+                "font_type": "default", 
+                "type": "label"
+              }
+            }, 
+            {
+              "def_cjk": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "normal", 
+                "localize": false, 
+                "offset": [
+                  8, 
+                  30
+                ], 
+                "anchor_to": "top_left", 
+                "text": "default CJK: 你好世界 像素字体测试 2026", 
+                "font_type": "default", 
+                "type": "label"
+              }
+            }, 
+            {
+              "def_pua": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "normal", 
+                "localize": false, 
+                "offset": [
+                  8, 
+                  54
+                ], 
+                "anchor_to": "top_left", 
+                "text": "default PUA:     End", 
+                "font_type": "default", 
+                "type": "label"
+              }
+            }
+          ], 
+          "size": [
+            396, 
+            90
+          ]
+        }
+      }, 
+      {
+        "b_uni@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            6, 
+            118
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "uni_ascii": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "normal", 
+                "localize": false, 
+                "offset": [
+                  8, 
+                  8
+                ], 
+                "anchor_to": "top_left", 
+                "text": "unicode ASCII: Forced Unicode glyph_00 sheet 12345", 
+                "font_type": "unicode", 
+                "type": "label"
+              }
+            }, 
+            {
+              "uni_cjk": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "normal", 
+                "localize": false, 
+                "offset": [
+                  8, 
+                  30
+                ], 
+                "anchor_to": "top_left", 
+                "text": "unicode CJK: 我的世界 网易版 3.11 字体校准", 
+                "font_type": "unicode", 
+                "type": "label"
+              }
+            }, 
+            {
+              "uni_pua": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "normal", 
+                "localize": false, 
+                "offset": [
+                  8, 
+                  54
+                ], 
+                "anchor_to": "top_left", 
+                "text": "unicode PUA:    ", 
+                "font_type": "unicode", 
+                "type": "label"
+              }
+            }
+          ], 
+          "size": [
+            396, 
+            90
+          ]
+        }
+      }
+    ], 
+    "size": [
+      "100%", 
+      "100%"
+    ]
+  }, 
+  "namespace": "atomic_19_text_bitmap_ascii_cjk"
+}

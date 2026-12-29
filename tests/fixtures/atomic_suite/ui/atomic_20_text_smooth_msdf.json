@@ -1,0 +1,147 @@
+{
+  "screen@atomic_common.atomic_screen_base": {
+    "$atomic_content": "atomic_20_text_smooth_msdf.content"
+  }, 
+  "content": {
+    "anchor_from": "top_left", 
+    "type": "panel", 
+    "anchor_to": "top_left", 
+    "controls": [
+      {
+        "title@atomic_common.caption": {
+          "text": "20: Smooth MSDF font (PyreactBase default) - ASCII, CJK & mixed", 
+          "layer": 5, 
+          "offset": [
+            2, 
+            0
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "b_smooth@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            6, 
+            18
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "sm_ascii": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "normal", 
+                "localize": false, 
+                "offset": [
+                  8, 
+                  10
+                ], 
+                "anchor_to": "top_left", 
+                "text": "Smooth ASCII: The quick brown fox jumps over 0123456789", 
+                "font_type": "smooth", 
+                "type": "label"
+              }
+            }, 
+            {
+              "sm_cjk": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "normal", 
+                "localize": false, 
+                "offset": [
+                  8, 
+                  36
+                ], 
+                "anchor_to": "top_left", 
+                "text": "平滑字体测试：我的世界基岩版无头渲染引擎", 
+                "font_type": "smooth", 
+                "type": "label"
+              }
+            }, 
+            {
+              "sm_mixed": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "normal", 
+                "localize": false, 
+                "offset": [
+                  8, 
+                  64
+                ], 
+                "anchor_to": "top_left", 
+                "text": "Mixed 混排: FPS 60.0 | Scale 4.0x | 设置 Settings [OK]", 
+                "font_type": "smooth", 
+                "type": "label"
+              }
+            }, 
+            {
+              "sm_large": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "font_size": "large", 
+                "localize": false, 
+                "offset": [
+                  8, 
+                  96
+                ], 
+                "anchor_to": "top_left", 
+                "text": "Large Smooth 大号文字", 
+                "font_type": "smooth", 
+                "type": "label"
+              }
+            }, 
+            {
+              "sm_scaled": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "text": "Scale 1.35 + Shadow 阴影测试", 
+                "offset": [
+                  8, 
+                  140
+                ], 
+                "localize": false, 
+                "shadow": true, 
+                "font_type": "smooth", 
+                "anchor_to": "top_left", 
+                "font_size": "normal", 
+                "type": "label", 
+                "font_scale_factor": 1.35
+              }
+            }
+          ], 
+          "size": [
+            396, 
+            198
+          ]
+        }
+      }
+    ], 
+    "size": [
+      "100%", 
+      "100%"
+    ]
+  }, 
+  "namespace": "atomic_20_text_smooth_msdf"
+}

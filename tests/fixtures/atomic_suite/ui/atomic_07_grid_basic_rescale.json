@@ -1,0 +1,296 @@
+{
+  "screen@atomic_common.atomic_screen_base": {
+    "$atomic_content": "atomic_07_grid_basic_rescale.content"
+  }, 
+  "content": {
+    "anchor_from": "top_left", 
+    "type": "panel", 
+    "anchor_to": "top_left", 
+    "controls": [
+      {
+        "title@atomic_common.caption": {
+          "text": "07: GridComponent fixed 3x2 + horiz/vert rescaling", 
+          "layer": 5, 
+          "offset": [
+            2, 
+            0
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "l1@atomic_common.caption": {
+          "text": "Fixed 3x2", 
+          "layer": 5, 
+          "offset": [
+            6, 
+            14
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "fixed_host@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            6, 
+            26
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "fixed_grid": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "grid_item_template": "atomic_07_grid_basic_rescale.grid_cell_uniform", 
+                "offset": [
+                  4, 
+                  4
+                ], 
+                "anchor_to": "top_left", 
+                "collection_name": "atomic_07_fixed", 
+                "type": "grid", 
+                "grid_dimensions": [
+                  3, 
+                  2
+                ], 
+                "size": [
+                  156, 
+                  76
+                ]
+              }
+            }
+          ], 
+          "size": [
+            164, 
+            84
+          ]
+        }
+      }, 
+      {
+        "l2@atomic_common.caption": {
+          "text": "Rescale horizontal (7 items)", 
+          "layer": 5, 
+          "offset": [
+            186, 
+            14
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "rescale_h_host@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            186, 
+            26
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "rescale_h_grid": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "grid_rescaling_type": "horizontal", 
+                "grid_fill_direction": "horizontal", 
+                "offset": [
+                  4, 
+                  4
+                ], 
+                "grid_item_template": "atomic_07_grid_basic_rescale.grid_cell_fixed", 
+                "anchor_to": "top_left", 
+                "size": [
+                  148, 
+                  "default"
+                ], 
+                "collection_name": "atomic_07_rescale_h", 
+                "maximum_grid_items": 7, 
+                "type": "grid"
+              }
+            }
+          ], 
+          "size": [
+            156, 
+            84
+          ]
+        }
+      }, 
+      {
+        "l3@atomic_common.caption": {
+          "text": "Rescale vertical (5 items)", 
+          "layer": 5, 
+          "offset": [
+            6, 
+            118
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "rescale_v_host@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            6, 
+            130
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "rescale_v_grid": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "grid_rescaling_type": "vertical", 
+                "grid_fill_direction": "vertical", 
+                "offset": [
+                  4, 
+                  4
+                ], 
+                "grid_item_template": "atomic_07_grid_basic_rescale.grid_cell_fixed", 
+                "anchor_to": "top_left", 
+                "size": [
+                  "default", 
+                  80
+                ], 
+                "collection_name": "atomic_07_rescale_v", 
+                "maximum_grid_items": 5, 
+                "type": "grid"
+              }
+            }
+          ], 
+          "size": [
+            164, 
+            88
+          ]
+        }
+      }
+    ], 
+    "size": [
+      "100%", 
+      "100%"
+    ]
+  }, 
+  "grid_cell_fixed": {
+    "type": "panel", 
+    "controls": [
+      {
+        "cell_box@atomic_common.box": {
+          "layer": 2, 
+          "offset": [
+            2, 
+            2
+          ], 
+          "$box_border_color": [
+            0.95, 
+            0.72, 
+            0.3
+          ], 
+          "$box_fill_color": [
+            0.42, 
+            0.26, 
+            0.16
+          ], 
+          "size": [
+            "100% - 4px", 
+            "100% - 4px"
+          ]
+        }
+      }
+    ], 
+    "size": [
+      34, 
+      24
+    ]
+  }, 
+  "namespace": "atomic_07_grid_basic_rescale", 
+  "grid_cell_uniform": {
+    "type": "panel", 
+    "controls": [
+      {
+        "cell_box@atomic_common.box": {
+          "layer": 2, 
+          "offset": [
+            2, 
+            2
+          ], 
+          "$box_border_color": [
+            0.35, 
+            0.82, 
+            0.95
+          ], 
+          "$box_fill_color": [
+            0.18, 
+            0.32, 
+            0.48
+          ], 
+          "size": [
+            "100% - 4px", 
+            "100% - 4px"
+          ]
+        }
+      }
+    ]
+  }
+}

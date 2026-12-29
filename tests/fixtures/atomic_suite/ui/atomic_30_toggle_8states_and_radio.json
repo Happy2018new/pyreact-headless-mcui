@@ -1,0 +1,1995 @@
+{
+  "screen@atomic_common.atomic_screen_base": {
+    "$atomic_content": "atomic_30_toggle_8states_and_radio.content"
+  }, 
+  "content": {
+    "anchor_from": "top_left", 
+    "type": "panel", 
+    "anchor_to": "top_left", 
+    "controls": [
+      {
+        "title@atomic_common.caption": {
+          "text": "30: Toggle 8-state visuals + locked + 3-way radio_toggle_group", 
+          "layer": 5, 
+          "offset": [
+            2, 
+            0
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "standalone_toggle": {
+          "anchor_from": "top_left", 
+          "layer": 3, 
+          "unchecked_locked_hover_control": "unchecked_locked_hover", 
+          "unchecked_control": "unchecked", 
+          "anchor_to": "top_left", 
+          "checked_hover_control": "checked_hover", 
+          "enabled": true, 
+          "checked_control": "checked", 
+          "radio_toggle_group": false, 
+          "button_mappings": [
+            {
+              "to_button_id": "button.menu_select", 
+              "from_button_id": "button.menu_select", 
+              "mapping_type": "pressed"
+            }
+          ], 
+          "toggle_group_forced_index": -1, 
+          "checked_locked_hover_control": "checked_locked_hover", 
+          "unchecked_hover_control": "unchecked_hover", 
+          "toggle_default_state": false, 
+          "unchecked_locked_control": "unchecked_locked", 
+          "offset": [
+            12, 
+            24
+          ], 
+          "checked_locked_control": "checked_locked", 
+          "type": "toggle", 
+          "toggle_name": "atomic_solo", 
+          "controls": [
+            {
+              "unchecked": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.3, 
+                        0.34, 
+                        0.42
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "OFF", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "checked": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.24, 
+                        0.72, 
+                        0.4
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "ON", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "unchecked_hover": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.42, 
+                        0.5, 
+                        0.65
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "OFF+HOV", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "checked_hover": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.35, 
+                        0.88, 
+                        0.52
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "ON+HOV", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "unchecked_locked": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.22, 
+                        0.22, 
+                        0.24
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "OFF+LCK", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "checked_locked": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.22, 
+                        0.42, 
+                        0.28
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "ON+LCK", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "unchecked_locked_hover": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.28, 
+                        0.26, 
+                        0.3
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "OFF+LH", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "checked_locked_hover": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.28, 
+                        0.5, 
+                        0.35
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "ON+LH", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }
+          ], 
+          "size": [
+            96, 
+            32
+          ]
+        }
+      }, 
+      {
+        "locked_off": {
+          "anchor_from": "top_left", 
+          "layer": 3, 
+          "unchecked_locked_hover_control": "unchecked_locked_hover", 
+          "unchecked_control": "unchecked", 
+          "anchor_to": "top_left", 
+          "checked_hover_control": "checked_hover", 
+          "enabled": false, 
+          "checked_control": "checked", 
+          "radio_toggle_group": false, 
+          "button_mappings": [
+            {
+              "to_button_id": "button.menu_select", 
+              "from_button_id": "button.menu_select", 
+              "mapping_type": "pressed"
+            }
+          ], 
+          "toggle_group_forced_index": -1, 
+          "checked_locked_hover_control": "checked_locked_hover", 
+          "unchecked_hover_control": "unchecked_hover", 
+          "toggle_default_state": false, 
+          "unchecked_locked_control": "unchecked_locked", 
+          "offset": [
+            124, 
+            24
+          ], 
+          "checked_locked_control": "checked_locked", 
+          "type": "toggle", 
+          "toggle_name": "atomic_lck1", 
+          "controls": [
+            {
+              "unchecked": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.3, 
+                        0.34, 
+                        0.42
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "OFF", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "checked": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.24, 
+                        0.72, 
+                        0.4
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "ON", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "unchecked_hover": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.42, 
+                        0.5, 
+                        0.65
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "OFF+HOV", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "checked_hover": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.35, 
+                        0.88, 
+                        0.52
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "ON+HOV", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "unchecked_locked": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.22, 
+                        0.22, 
+                        0.24
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "OFF+LCK", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "checked_locked": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.22, 
+                        0.42, 
+                        0.28
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "ON+LCK", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "unchecked_locked_hover": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.28, 
+                        0.26, 
+                        0.3
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "OFF+LH", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "checked_locked_hover": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.28, 
+                        0.5, 
+                        0.35
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "ON+LH", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }
+          ], 
+          "size": [
+            96, 
+            32
+          ]
+        }
+      }, 
+      {
+        "locked_on": {
+          "anchor_from": "top_left", 
+          "layer": 3, 
+          "unchecked_locked_hover_control": "unchecked_locked_hover", 
+          "unchecked_control": "unchecked", 
+          "anchor_to": "top_left", 
+          "checked_hover_control": "checked_hover", 
+          "enabled": false, 
+          "checked_control": "checked", 
+          "radio_toggle_group": false, 
+          "button_mappings": [
+            {
+              "to_button_id": "button.menu_select", 
+              "from_button_id": "button.menu_select", 
+              "mapping_type": "pressed"
+            }
+          ], 
+          "toggle_group_forced_index": -1, 
+          "checked_locked_hover_control": "checked_locked_hover", 
+          "unchecked_hover_control": "unchecked_hover", 
+          "toggle_default_state": true, 
+          "unchecked_locked_control": "unchecked_locked", 
+          "offset": [
+            236, 
+            24
+          ], 
+          "checked_locked_control": "checked_locked", 
+          "type": "toggle", 
+          "toggle_name": "atomic_lck2", 
+          "controls": [
+            {
+              "unchecked": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.3, 
+                        0.34, 
+                        0.42
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "OFF", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "checked": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.24, 
+                        0.72, 
+                        0.4
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "ON", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "unchecked_hover": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.42, 
+                        0.5, 
+                        0.65
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "OFF+HOV", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "checked_hover": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.35, 
+                        0.88, 
+                        0.52
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "ON+HOV", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "unchecked_locked": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.22, 
+                        0.22, 
+                        0.24
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "OFF+LCK", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "checked_locked": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.22, 
+                        0.42, 
+                        0.28
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "ON+LCK", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "unchecked_locked_hover": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.28, 
+                        0.26, 
+                        0.3
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "OFF+LH", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "checked_locked_hover": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.28, 
+                        0.5, 
+                        0.35
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "ON+LH", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }
+          ], 
+          "size": [
+            96, 
+            32
+          ]
+        }
+      }, 
+      {
+        "rlbl@atomic_common.caption": {
+          "text": "Radio group (clicking R2 clears R1):", 
+          "layer": 5, 
+          "offset": [
+            12, 
+            74
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "radio_0": {
+          "anchor_from": "top_left", 
+          "layer": 3, 
+          "unchecked_locked_hover_control": "unchecked_locked_hover", 
+          "unchecked_control": "unchecked", 
+          "anchor_to": "top_left", 
+          "checked_hover_control": "checked_hover", 
+          "enabled": true, 
+          "checked_control": "checked", 
+          "radio_toggle_group": true, 
+          "button_mappings": [
+            {
+              "to_button_id": "button.menu_select", 
+              "from_button_id": "button.menu_select", 
+              "mapping_type": "pressed"
+            }
+          ], 
+          "toggle_group_forced_index": 0, 
+          "checked_locked_hover_control": "checked_locked_hover", 
+          "unchecked_hover_control": "unchecked_hover", 
+          "toggle_default_state": true, 
+          "unchecked_locked_control": "unchecked_locked", 
+          "offset": [
+            12, 
+            90
+          ], 
+          "checked_locked_control": "checked_locked", 
+          "type": "toggle", 
+          "toggle_name": "atomic_radio", 
+          "controls": [
+            {
+              "unchecked": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.3, 
+                        0.34, 
+                        0.42
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "OFF", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "checked": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.24, 
+                        0.72, 
+                        0.4
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "ON", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "unchecked_hover": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.42, 
+                        0.5, 
+                        0.65
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "OFF+HOV", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "checked_hover": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.35, 
+                        0.88, 
+                        0.52
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "ON+HOV", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "unchecked_locked": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.22, 
+                        0.22, 
+                        0.24
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "OFF+LCK", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "checked_locked": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.22, 
+                        0.42, 
+                        0.28
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "ON+LCK", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "unchecked_locked_hover": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.28, 
+                        0.26, 
+                        0.3
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "OFF+LH", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "checked_locked_hover": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.28, 
+                        0.5, 
+                        0.35
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "ON+LH", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }
+          ], 
+          "size": [
+            88, 
+            32
+          ]
+        }
+      }, 
+      {
+        "radio_1": {
+          "anchor_from": "top_left", 
+          "layer": 3, 
+          "unchecked_locked_hover_control": "unchecked_locked_hover", 
+          "unchecked_control": "unchecked", 
+          "anchor_to": "top_left", 
+          "checked_hover_control": "checked_hover", 
+          "enabled": true, 
+          "checked_control": "checked", 
+          "radio_toggle_group": true, 
+          "button_mappings": [
+            {
+              "to_button_id": "button.menu_select", 
+              "from_button_id": "button.menu_select", 
+              "mapping_type": "pressed"
+            }
+          ], 
+          "toggle_group_forced_index": 1, 
+          "checked_locked_hover_control": "checked_locked_hover", 
+          "unchecked_hover_control": "unchecked_hover", 
+          "toggle_default_state": false, 
+          "unchecked_locked_control": "unchecked_locked", 
+          "offset": [
+            112, 
+            90
+          ], 
+          "checked_locked_control": "checked_locked", 
+          "type": "toggle", 
+          "toggle_name": "atomic_radio", 
+          "controls": [
+            {
+              "unchecked": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.3, 
+                        0.34, 
+                        0.42
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "OFF", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "checked": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.24, 
+                        0.72, 
+                        0.4
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "ON", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "unchecked_hover": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.42, 
+                        0.5, 
+                        0.65
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "OFF+HOV", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "checked_hover": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.35, 
+                        0.88, 
+                        0.52
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "ON+HOV", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "unchecked_locked": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.22, 
+                        0.22, 
+                        0.24
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "OFF+LCK", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "checked_locked": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.22, 
+                        0.42, 
+                        0.28
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "ON+LCK", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "unchecked_locked_hover": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.28, 
+                        0.26, 
+                        0.3
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "OFF+LH", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "checked_locked_hover": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.28, 
+                        0.5, 
+                        0.35
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "ON+LH", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }
+          ], 
+          "size": [
+            88, 
+            32
+          ]
+        }
+      }, 
+      {
+        "radio_2": {
+          "anchor_from": "top_left", 
+          "layer": 3, 
+          "unchecked_locked_hover_control": "unchecked_locked_hover", 
+          "unchecked_control": "unchecked", 
+          "anchor_to": "top_left", 
+          "checked_hover_control": "checked_hover", 
+          "enabled": true, 
+          "checked_control": "checked", 
+          "radio_toggle_group": true, 
+          "button_mappings": [
+            {
+              "to_button_id": "button.menu_select", 
+              "from_button_id": "button.menu_select", 
+              "mapping_type": "pressed"
+            }
+          ], 
+          "toggle_group_forced_index": 2, 
+          "checked_locked_hover_control": "checked_locked_hover", 
+          "unchecked_hover_control": "unchecked_hover", 
+          "toggle_default_state": false, 
+          "unchecked_locked_control": "unchecked_locked", 
+          "offset": [
+            212, 
+            90
+          ], 
+          "checked_locked_control": "checked_locked", 
+          "type": "toggle", 
+          "toggle_name": "atomic_radio", 
+          "controls": [
+            {
+              "unchecked": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.3, 
+                        0.34, 
+                        0.42
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "OFF", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "checked": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.24, 
+                        0.72, 
+                        0.4
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "ON", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "unchecked_hover": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.42, 
+                        0.5, 
+                        0.65
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "OFF+HOV", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "checked_hover": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.35, 
+                        0.88, 
+                        0.52
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "ON+HOV", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "unchecked_locked": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.22, 
+                        0.22, 
+                        0.24
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "OFF+LCK", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "checked_locked": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.22, 
+                        0.42, 
+                        0.28
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "ON+LCK", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "unchecked_locked_hover": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.28, 
+                        0.26, 
+                        0.3
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "OFF+LH", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "checked_locked_hover": {
+                "type": "panel", 
+                "controls": [
+                  {
+                    "bg@atomic_common.solid": {
+                      "color": [
+                        0.28, 
+                        0.5, 
+                        0.35
+                      ], 
+                      "layer": 1, 
+                      "size": [
+                        "100%", 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "lbl@atomic_common.caption": {
+                      "text": "ON+LH", 
+                      "layer": 3, 
+                      "offset": [
+                        4, 
+                        10
+                      ], 
+                      "localize": false
+                    }
+                  }
+                ], 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }
+          ], 
+          "size": [
+            88, 
+            32
+          ]
+        }
+      }
+    ], 
+    "size": [
+      "100%", 
+      "100%"
+    ]
+  }, 
+  "namespace": "atomic_30_toggle_8states_and_radio"
+}

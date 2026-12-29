@@ -1,0 +1,298 @@
+{
+  "screen@atomic_common.atomic_screen_base": {
+    "$atomic_content": "atomic_06_stack_panel_anchors_priority.content"
+  }, 
+  "content": {
+    "anchor_from": "top_left", 
+    "type": "panel", 
+    "anchor_to": "top_left", 
+    "controls": [
+      {
+        "title@atomic_common.caption": {
+          "text": "06: StackPanel use_child_anchors & use_priority overflow", 
+          "layer": 5, 
+          "offset": [
+            2, 
+            0
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "anchor_host@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            6, 
+            16
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "anchored_stack": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "anchor_to": "top_left", 
+                "orientation": "horizontal", 
+                "offset": [
+                  4, 
+                  4
+                ], 
+                "use_child_anchors": true, 
+                "type": "stack_panel", 
+                "controls": [
+                  {
+                    "a_top@atomic_common.solid": {
+                      "color": [
+                        0.92, 
+                        0.35, 
+                        0.35
+                      ], 
+                      "anchor_from": "top_left", 
+                      "layer": 3, 
+                      "anchor_to": "top_left", 
+                      "size": [
+                        72, 
+                        22
+                      ]
+                    }
+                  }, 
+                  {
+                    "a_mid@atomic_common.solid": {
+                      "color": [
+                        0.35, 
+                        0.85, 
+                        0.45
+                      ], 
+                      "anchor_from": "left_middle", 
+                      "layer": 3, 
+                      "anchor_to": "left_middle", 
+                      "size": [
+                        72, 
+                        26
+                      ]
+                    }
+                  }, 
+                  {
+                    "a_bot@atomic_common.solid": {
+                      "color": [
+                        0.35, 
+                        0.6, 
+                        0.96
+                      ], 
+                      "anchor_from": "bottom_left", 
+                      "layer": 3, 
+                      "anchor_to": "bottom_left", 
+                      "size": [
+                        72, 
+                        22
+                      ]
+                    }
+                  }, 
+                  {
+                    "a_center@atomic_common.solid": {
+                      "color": [
+                        0.95, 
+                        0.78, 
+                        0.25
+                      ], 
+                      "anchor_from": "center", 
+                      "layer": 3, 
+                      "anchor_to": "center", 
+                      "size": [
+                        72, 
+                        34
+                      ]
+                    }
+                  }
+                ], 
+                "size": [
+                  388, 
+                  78
+                ]
+              }
+            }
+          ], 
+          "size": [
+            396, 
+            86
+          ]
+        }
+      }, 
+      {
+        "prio_lbl@atomic_common.caption": {
+          "text": "use_priority=true in 210px container (items total 290px -> high priority hidden)", 
+          "layer": 5, 
+          "offset": [
+            6, 
+            110
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "prio_host@atomic_common.box": {
+          "layer": 1, 
+          "offset": [
+            6, 
+            124
+          ], 
+          "$box_border_color": [
+            0.95, 
+            0.78, 
+            0.25
+          ], 
+          "controls": [
+            {
+              "border@atomic_common.solid": {
+                "color": "$box_border_color", 
+                "layer": 0, 
+                "size": [
+                  "100%", 
+                  "100%"
+                ]
+              }
+            }, 
+            {
+              "fill@atomic_common.solid": {
+                "color": "$box_fill_color", 
+                "anchor_from": "center", 
+                "layer": 1, 
+                "anchor_to": "center", 
+                "size": [
+                  "100% - 2px", 
+                  "100% - 2px"
+                ]
+              }
+            }, 
+            {
+              "prio_stack": {
+                "anchor_from": "top_left", 
+                "layer": 3, 
+                "orientation": "horizontal", 
+                "offset": [
+                  4, 
+                  4
+                ], 
+                "use_priority": true, 
+                "anchor_to": "top_left", 
+                "type": "stack_panel", 
+                "controls": [
+                  {
+                    "p0_keep@atomic_common.solid": {
+                      "color": [
+                        0.3, 
+                        0.85, 
+                        0.45
+                      ], 
+                      "priority": 0, 
+                      "layer": 3, 
+                      "size": [
+                        70, 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "p1_keep@atomic_common.solid": {
+                      "color": [
+                        0.32, 
+                        0.6, 
+                        0.96
+                      ], 
+                      "priority": 1, 
+                      "layer": 3, 
+                      "size": [
+                        70, 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "p3_drop@atomic_common.solid": {
+                      "color": [
+                        0.92, 
+                        0.3, 
+                        0.3
+                      ], 
+                      "priority": 3, 
+                      "layer": 3, 
+                      "size": [
+                        80, 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "p2_drop@atomic_common.solid": {
+                      "color": [
+                        0.95, 
+                        0.65, 
+                        0.25
+                      ], 
+                      "priority": 2, 
+                      "layer": 3, 
+                      "size": [
+                        70, 
+                        "100%"
+                      ]
+                    }
+                  }, 
+                  {
+                    "overflow_indicator@atomic_common.solid": {
+                      "color": [
+                        0.95, 
+                        0.9, 
+                        0.25
+                      ], 
+                      "priority": 0, 
+                      "layer": 4, 
+                      "priority_rule": "show_when_controls_are_hidden", 
+                      "size": [
+                        26, 
+                        "100%"
+                      ]
+                    }
+                  }
+                ], 
+                "size": [
+                  210, 
+                  48
+                ]
+              }
+            }
+          ], 
+          "size": [
+            218, 
+            56
+          ]
+        }
+      }
+    ], 
+    "size": [
+      "100%", 
+      "100%"
+    ]
+  }, 
+  "namespace": "atomic_06_stack_panel_anchors_priority"
+}

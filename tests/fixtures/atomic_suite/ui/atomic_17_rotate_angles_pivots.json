@@ -1,0 +1,620 @@
+{
+  "screen@atomic_common.atomic_screen_base": {
+    "$atomic_content": "atomic_17_rotate_angles_pivots.content"
+  }, 
+  "content": {
+    "anchor_from": "top_left", 
+    "type": "panel", 
+    "anchor_to": "top_left", 
+    "controls": [
+      {
+        "title@atomic_common.caption": {
+          "text": "17: rotate_angle (0,30,90,180,-45) with pivot [0.5,0.5] & [0.0,0.0]", 
+          "layer": 5, 
+          "offset": [
+            2, 
+            0
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "plbl_0@atomic_common.caption": {
+          "text": "pivot [0.5,0.5]", 
+          "layer": 5, 
+          "offset": [
+            6, 
+            16
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "ref_0_0@atomic_common.box": {
+          "layer": 2, 
+          "offset": [
+            22, 
+            40
+          ], 
+          "$box_border_color": [
+            0.35, 
+            0.4, 
+            0.48
+          ], 
+          "$box_fill_color": [
+            0.14, 
+            0.16, 
+            0.2
+          ], 
+          "size": [
+            36, 
+            36
+          ]
+        }
+      }, 
+      {
+        "rot_0_0": {
+          "rotate_pivot": [
+            0.5, 
+            0.5
+          ], 
+          "anchor_from": "top_left", 
+          "layer": 4, 
+          "keep_ratio": false, 
+          "offset": [
+            22, 
+            40
+          ], 
+          "anchor_to": "top_left", 
+          "type": "image", 
+          "rotate_angle": 0.0, 
+          "texture": "textures/atomic/rotate_arrow_16x16", 
+          "size": [
+            36, 
+            36
+          ]
+        }
+      }, 
+      {
+        "albl_0_0@atomic_common.caption": {
+          "text": "0 deg", 
+          "layer": 5, 
+          "offset": [
+            24, 
+            86
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "ref_0_1@atomic_common.box": {
+          "layer": 2, 
+          "offset": [
+            98, 
+            40
+          ], 
+          "$box_border_color": [
+            0.35, 
+            0.4, 
+            0.48
+          ], 
+          "$box_fill_color": [
+            0.14, 
+            0.16, 
+            0.2
+          ], 
+          "size": [
+            36, 
+            36
+          ]
+        }
+      }, 
+      {
+        "rot_0_1": {
+          "rotate_pivot": [
+            0.5, 
+            0.5
+          ], 
+          "anchor_from": "top_left", 
+          "layer": 4, 
+          "keep_ratio": false, 
+          "offset": [
+            98, 
+            40
+          ], 
+          "anchor_to": "top_left", 
+          "type": "image", 
+          "rotate_angle": 30.0, 
+          "texture": "textures/atomic/rotate_arrow_16x16", 
+          "size": [
+            36, 
+            36
+          ]
+        }
+      }, 
+      {
+        "albl_0_1@atomic_common.caption": {
+          "text": "30 deg", 
+          "layer": 5, 
+          "offset": [
+            100, 
+            86
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "ref_0_2@atomic_common.box": {
+          "layer": 2, 
+          "offset": [
+            174, 
+            40
+          ], 
+          "$box_border_color": [
+            0.35, 
+            0.4, 
+            0.48
+          ], 
+          "$box_fill_color": [
+            0.14, 
+            0.16, 
+            0.2
+          ], 
+          "size": [
+            36, 
+            36
+          ]
+        }
+      }, 
+      {
+        "rot_0_2": {
+          "rotate_pivot": [
+            0.5, 
+            0.5
+          ], 
+          "anchor_from": "top_left", 
+          "layer": 4, 
+          "keep_ratio": false, 
+          "offset": [
+            174, 
+            40
+          ], 
+          "anchor_to": "top_left", 
+          "type": "image", 
+          "rotate_angle": 90.0, 
+          "texture": "textures/atomic/rotate_arrow_16x16", 
+          "size": [
+            36, 
+            36
+          ]
+        }
+      }, 
+      {
+        "albl_0_2@atomic_common.caption": {
+          "text": "90 deg", 
+          "layer": 5, 
+          "offset": [
+            176, 
+            86
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "ref_0_3@atomic_common.box": {
+          "layer": 2, 
+          "offset": [
+            250, 
+            40
+          ], 
+          "$box_border_color": [
+            0.35, 
+            0.4, 
+            0.48
+          ], 
+          "$box_fill_color": [
+            0.14, 
+            0.16, 
+            0.2
+          ], 
+          "size": [
+            36, 
+            36
+          ]
+        }
+      }, 
+      {
+        "rot_0_3": {
+          "rotate_pivot": [
+            0.5, 
+            0.5
+          ], 
+          "anchor_from": "top_left", 
+          "layer": 4, 
+          "keep_ratio": false, 
+          "offset": [
+            250, 
+            40
+          ], 
+          "anchor_to": "top_left", 
+          "type": "image", 
+          "rotate_angle": 180.0, 
+          "texture": "textures/atomic/rotate_arrow_16x16", 
+          "size": [
+            36, 
+            36
+          ]
+        }
+      }, 
+      {
+        "albl_0_3@atomic_common.caption": {
+          "text": "180 deg", 
+          "layer": 5, 
+          "offset": [
+            252, 
+            86
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "ref_0_4@atomic_common.box": {
+          "layer": 2, 
+          "offset": [
+            326, 
+            40
+          ], 
+          "$box_border_color": [
+            0.35, 
+            0.4, 
+            0.48
+          ], 
+          "$box_fill_color": [
+            0.14, 
+            0.16, 
+            0.2
+          ], 
+          "size": [
+            36, 
+            36
+          ]
+        }
+      }, 
+      {
+        "rot_0_4": {
+          "rotate_pivot": [
+            0.5, 
+            0.5
+          ], 
+          "anchor_from": "top_left", 
+          "layer": 4, 
+          "keep_ratio": false, 
+          "offset": [
+            326, 
+            40
+          ], 
+          "anchor_to": "top_left", 
+          "type": "image", 
+          "rotate_angle": -45.0, 
+          "texture": "textures/atomic/rotate_arrow_16x16", 
+          "size": [
+            36, 
+            36
+          ]
+        }
+      }, 
+      {
+        "albl_0_4@atomic_common.caption": {
+          "text": "-45 deg", 
+          "layer": 5, 
+          "offset": [
+            328, 
+            86
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "plbl_1@atomic_common.caption": {
+          "text": "pivot [0.0,0.0]", 
+          "layer": 5, 
+          "offset": [
+            6, 
+            118
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "ref_1_0@atomic_common.box": {
+          "layer": 2, 
+          "offset": [
+            22, 
+            142
+          ], 
+          "$box_border_color": [
+            0.35, 
+            0.4, 
+            0.48
+          ], 
+          "$box_fill_color": [
+            0.14, 
+            0.16, 
+            0.2
+          ], 
+          "size": [
+            36, 
+            36
+          ]
+        }
+      }, 
+      {
+        "rot_1_0": {
+          "rotate_pivot": [
+            0.0, 
+            0.0
+          ], 
+          "anchor_from": "top_left", 
+          "layer": 4, 
+          "keep_ratio": false, 
+          "offset": [
+            22, 
+            142
+          ], 
+          "anchor_to": "top_left", 
+          "type": "image", 
+          "rotate_angle": 0.0, 
+          "texture": "textures/atomic/rotate_arrow_16x16", 
+          "size": [
+            36, 
+            36
+          ]
+        }
+      }, 
+      {
+        "albl_1_0@atomic_common.caption": {
+          "text": "0 deg", 
+          "layer": 5, 
+          "offset": [
+            24, 
+            188
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "ref_1_1@atomic_common.box": {
+          "layer": 2, 
+          "offset": [
+            98, 
+            142
+          ], 
+          "$box_border_color": [
+            0.35, 
+            0.4, 
+            0.48
+          ], 
+          "$box_fill_color": [
+            0.14, 
+            0.16, 
+            0.2
+          ], 
+          "size": [
+            36, 
+            36
+          ]
+        }
+      }, 
+      {
+        "rot_1_1": {
+          "rotate_pivot": [
+            0.0, 
+            0.0
+          ], 
+          "anchor_from": "top_left", 
+          "layer": 4, 
+          "keep_ratio": false, 
+          "offset": [
+            98, 
+            142
+          ], 
+          "anchor_to": "top_left", 
+          "type": "image", 
+          "rotate_angle": 30.0, 
+          "texture": "textures/atomic/rotate_arrow_16x16", 
+          "size": [
+            36, 
+            36
+          ]
+        }
+      }, 
+      {
+        "albl_1_1@atomic_common.caption": {
+          "text": "30 deg", 
+          "layer": 5, 
+          "offset": [
+            100, 
+            188
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "ref_1_2@atomic_common.box": {
+          "layer": 2, 
+          "offset": [
+            174, 
+            142
+          ], 
+          "$box_border_color": [
+            0.35, 
+            0.4, 
+            0.48
+          ], 
+          "$box_fill_color": [
+            0.14, 
+            0.16, 
+            0.2
+          ], 
+          "size": [
+            36, 
+            36
+          ]
+        }
+      }, 
+      {
+        "rot_1_2": {
+          "rotate_pivot": [
+            0.0, 
+            0.0
+          ], 
+          "anchor_from": "top_left", 
+          "layer": 4, 
+          "keep_ratio": false, 
+          "offset": [
+            174, 
+            142
+          ], 
+          "anchor_to": "top_left", 
+          "type": "image", 
+          "rotate_angle": 90.0, 
+          "texture": "textures/atomic/rotate_arrow_16x16", 
+          "size": [
+            36, 
+            36
+          ]
+        }
+      }, 
+      {
+        "albl_1_2@atomic_common.caption": {
+          "text": "90 deg", 
+          "layer": 5, 
+          "offset": [
+            176, 
+            188
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "ref_1_3@atomic_common.box": {
+          "layer": 2, 
+          "offset": [
+            250, 
+            142
+          ], 
+          "$box_border_color": [
+            0.35, 
+            0.4, 
+            0.48
+          ], 
+          "$box_fill_color": [
+            0.14, 
+            0.16, 
+            0.2
+          ], 
+          "size": [
+            36, 
+            36
+          ]
+        }
+      }, 
+      {
+        "rot_1_3": {
+          "rotate_pivot": [
+            0.0, 
+            0.0
+          ], 
+          "anchor_from": "top_left", 
+          "layer": 4, 
+          "keep_ratio": false, 
+          "offset": [
+            250, 
+            142
+          ], 
+          "anchor_to": "top_left", 
+          "type": "image", 
+          "rotate_angle": 180.0, 
+          "texture": "textures/atomic/rotate_arrow_16x16", 
+          "size": [
+            36, 
+            36
+          ]
+        }
+      }, 
+      {
+        "albl_1_3@atomic_common.caption": {
+          "text": "180 deg", 
+          "layer": 5, 
+          "offset": [
+            252, 
+            188
+          ], 
+          "localize": false
+        }
+      }, 
+      {
+        "ref_1_4@atomic_common.box": {
+          "layer": 2, 
+          "offset": [
+            326, 
+            142
+          ], 
+          "$box_border_color": [
+            0.35, 
+            0.4, 
+            0.48
+          ], 
+          "$box_fill_color": [
+            0.14, 
+            0.16, 
+            0.2
+          ], 
+          "size": [
+            36, 
+            36
+          ]
+        }
+      }, 
+      {
+        "rot_1_4": {
+          "rotate_pivot": [
+            0.0, 
+            0.0
+          ], 
+          "anchor_from": "top_left", 
+          "layer": 4, 
+          "keep_ratio": false, 
+          "offset": [
+            326, 
+            142
+          ], 
+          "anchor_to": "top_left", 
+          "type": "image", 
+          "rotate_angle": -45.0, 
+          "texture": "textures/atomic/rotate_arrow_16x16", 
+          "size": [
+            36, 
+            36
+          ]
+        }
+      }, 
+      {
+        "albl_1_4@atomic_common.caption": {
+          "text": "-45 deg", 
+          "layer": 5, 
+          "offset": [
+            328, 
+            188
+          ], 
+          "localize": false
+        }
+      }
+    ], 
+    "size": [
+      "100%", 
+      "100%"
+    ]
+  }, 
+  "namespace": "atomic_17_rotate_angles_pivots"
+}

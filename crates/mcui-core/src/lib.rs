@@ -1,0 +1,935 @@
+//! `mcui-core`: Complete headless Bedrock NetEase 3.11 UI core runtime —
+//! `UiControl`, `VisualTree`, `LayoutManager`, `StackPanel`/`Grid`/`Factory`,
+//! `DataBindingComponent`, Interactive Widgets, `UIAnimationController` (32 easings),
+//! `SoundComponent`, `DisplayList` bridge, and `UiEngine` JSON-RPC orchestrator.
+
+pub mod animation;
+pub mod binding;
+pub mod control;
+pub mod engine;
+pub mod layout;
+pub mod render_bridge;
+pub mod widgets;
+
+use thiserror::Error;
+
+pub const CRATE_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Unified error type for `mcui-core`.
+#[derive(Debug, Error)]
+pub enum CoreError {
+    #[error("JSON UI error: {0}")]
+    JsonUi(#[from] mcui_json::JsonUiError),
+
+    #[error("render error: {0}")]
+    Render(#[from] mcui_render::RenderError),
+
+    #[error("screen not found: '{0}'")]
+    ScreenNotFound(String),
+
+    #[error("control not found: '{0}'")]
+    ControlNotFound(String),
+
+    #[error("unknown RPC op: '{0}'")]
+    UnknownOp(String),
+
+    #[error("invalid argument: {0}")]
+    InvalidArg(String),
+}
+
+pub use animation::{
+    eval_easing, AnimPayload, AnimType, AnimationComponent, EasingType, SoundComponent, SoundEntry,
+    SoundEventRecorder, SoundLogEntry, UIAnimationController, UiAnimation, FIXED_ANIM_STEP_SEC,
+};
+pub use binding::{
+    apply_bound_property, eval_binding_expr, run_bind_data, run_update_bindings, BindingCondition,
+    BindingEntry, BindingScope, BindingType, DataBindingComponent,
+};
+pub use control::{
+    fnv1a_32, CollectionComponent, ControlId, CustomRenderComponent, FactoryComponent,
+    GridComponent, GridItemComponent, SpriteComponent, StackPanelComponent, TextComponent,
+    UiControl, VisualTree,
+};
+pub use engine::{EngineConfig, PackStackFontProvider, ScreenInstance, UiEngine};
+pub use layout::{
+    build_modsdk_full_axis, factory_create_control, factory_destroy_all_controls,
+    factory_destroy_control, measure_text_control, parse_layout_axis_str, parse_layout_pair,
+    process_layout, refresh_grid_items, sanitize_f32, Anchor, Draggable, LayoutAxisExpr,
+    LayoutAxisMode, LayoutAxisPair, LayoutComponent, LayoutExprTerm, LayoutExprTermType,
+    LayoutRule, LayoutRuleTerm, LayoutRuleTermKind, LayoutVarRef, LayoutVarType, LayoutVariable,
+    Orientation, PriorityRule,
+};
+pub use render_bridge::{build_display_list, BuildDisplayListStats, TextureCache};
+pub use widgets::{
+    ButtonComponent, ButtonMapping, DropdownComponent, EngineEvent, FocusComponent,
+    FocusContainerComponent, FocusNavMode, GestureComponent, InputComponent, InputMode,
+    ScreenInputState, ScrollViewComponent, SliderBoxComponent, SliderComponent, TextEditComponent,
+    TextType, ToggleComponent,
+};
+
+#[cfg(test)]
+mod tests {
+    use indexmap::IndexMap;
+    use serde_json::json;
+
+    use super::*;
+
+    fn engine_with_ui(ui_json: &str, screen_def: &str) -> UiEngine {
+        let mut eng = UiEngine::new_headless_empty(640, 360, 2.0);
+        eng.registry.load_ui_str(ui_json).expect("load ui json");
+        eng.create_screen("main", screen_def, false, true, None)
+            .expect("create screen");
+        eng
+    }
+
+    // -------------------------------------------------------------------------
+    // 1. Layout expression parser + Anchors + 2-phase solver + ModSDK locks
+    // -------------------------------------------------------------------------
+
+    #[test]
+    fn test_layout_expr_parser_all_units_and_quirks() {
+        let e1 = parse_layout_axis_str("100% - 4px", 0);
+        assert_eq!(e1.mode, LayoutAxisMode::Custom);
+        assert_eq!(e1.terms.len(), 2);
+        assert_eq!(e1.terms[0].term_type, LayoutExprTermType::ParentWidth);
+        assert!((e1.terms[0].signed_value() - 1.0).abs() < 1e-6);
+        assert_eq!(e1.terms[1].term_type, LayoutExprTermType::Pixel);
+        assert!((e1.terms[1].signed_value() + 4.0).abs() < 1e-6);
+
+        let e2 = parse_layout_axis_str("100%c + 8px", 1);
+        assert_eq!(e2.terms[0].term_type, LayoutExprTermType::ChildrenSumHeight);
+        assert!((e2.terms[1].signed_value() - 8.0).abs() < 1e-6);
+
+        let e3 = parse_layout_axis_str("100%cm", 0);
+        assert_eq!(e3.terms[0].term_type, LayoutExprTermType::ChildrenMaxWidth);
+
+        let e4 = parse_layout_axis_str("100%sm", 1);
+        assert_eq!(e4.terms[0].term_type, LayoutExprTermType::SiblingsMaxHeight);
+
+        let e5 = parse_layout_axis_str("50%x + 25%y", 0);
+        assert_eq!(e5.terms[0].term_type, LayoutExprTermType::SelfWidth);
+        assert_eq!(e5.terms[1].term_type, LayoutExprTermType::SelfHeight);
+
+        assert_eq!(parse_layout_axis_str("fill", 0).mode, LayoutAxisMode::Fill);
+        assert_eq!(
+            parse_layout_axis_str("default", 0).mode,
+            LayoutAxisMode::Default
+        );
+    }
+
+    #[test]
+    fn test_anchors_cross_axis_and_2phase_inherit_max_sibling() {
+        let ui = r#"{
+            "namespace": "test",
+            "scr": {
+                "type": "screen",
+                "controls": [
+                    {
+                        "box_a": {
+                            "type": "panel",
+                            "size": [40, "50%x"],
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "offset": [10, 5]
+                        }
+                    },
+                    {
+                        "box_b": {
+                            "type": "panel",
+                            "size": [120, 30],
+                            "anchor_from": "bottom_right",
+                            "anchor_to": "bottom_right",
+                            "offset": [-10, -20]
+                        }
+                    },
+                    {
+                        "box_c": {
+                            "type": "panel",
+                            "size": [20, 10],
+                            "inherit_max_sibling_width": true,
+                            "anchor_from": "center",
+                            "anchor_to": "center"
+                        }
+                    },
+                    {
+                        "box_sm": {
+                            "type": "panel",
+                            "size": ["100%sm", "100%sm"],
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left"
+                        }
+                    }
+                ]
+            }
+        }"#;
+        // Viewport 640x360 @ 2x => logical 320x180
+        let mut eng = engine_with_ui(ui, "test.scr");
+        assert_eq!(eng.fast_get_size("main", "/box_a"), Some([40.0, 20.0]));
+        assert_eq!(
+            eng.fast_get_global_position("main", "/box_a"),
+            Some([10.0, 5.0])
+        );
+        // bottom_right: (320 - 120 - 10, 180 - 30 - 20) = (190, 130)
+        assert_eq!(
+            eng.fast_get_global_position("main", "/box_b"),
+            Some([190.0, 130.0])
+        );
+        // Phase 2 post-layout override: box_c inherits max sibling width (120.0) and re-centers!
+        assert_eq!(eng.fast_get_size("main", "/box_c"), Some([120.0, 10.0]));
+        assert_eq!(
+            eng.fast_get_global_position("main", "/box_c"),
+            Some([100.0, 85.0])
+        );
+        // %sm resolves to max sibling (120, 30)
+        assert_eq!(eng.fast_get_size("main", "/box_sm"), Some([120.0, 30.0]));
+    }
+
+    #[test]
+    fn test_contained_centering_and_modsdk_locks() {
+        let mut lc = LayoutComponent {
+            contained: true,
+            ..LayoutComponent::default()
+        };
+        // Parent larger than self -> clamps [0, parent - self]
+        lc.set_offset_delta([150.0, -20.0], [40.0, 30.0], Some([100.0, 80.0]));
+        assert_eq!(lc.offset_delta, [60.0, 0.0]);
+        // Parent smaller than self -> centers at (parent - self) * 0.5!
+        lc.set_offset_delta([50.0, 50.0], [120.0, 90.0], Some([100.0, 80.0]));
+        assert_eq!(lc.offset_delta, [-10.0, -5.0]);
+
+        // Verify ModSDK locks (`set_size(..., resize_children=false)` & `set_position`) survive relayout!
+        let ui = r#"{
+            "namespace": "test",
+            "scr": {
+                "type": "screen",
+                "controls": [
+                    { "child": { "type": "panel", "size": ["100%", "100%"] } }
+                ]
+            }
+        }"#;
+        let mut eng = engine_with_ui(ui, "test.scr");
+        assert!(eng.fast_set_size("main", "/child", 77.0, 33.0, false));
+        assert!(eng.fast_set_position("main", "/child", 12.0, 14.0));
+        eng.update_visual_tree("main", true);
+        assert_eq!(eng.fast_get_size("main", "/child"), Some([77.0, 33.0]));
+        assert_eq!(
+            eng.fast_get_global_position("main", "/child"),
+            Some([12.0, 14.0])
+        );
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. StackPanel (fill, %c, priority overflow), Grid, and Factory
+    // -------------------------------------------------------------------------
+
+    #[test]
+    fn test_stack_panel_fill_and_priority_overflow() {
+        let ui = r#"{
+            "namespace": "test",
+            "scr": {
+                "type": "screen",
+                "controls": [
+                    {
+                        "row": {
+                            "type": "stack_panel",
+                            "orientation": "horizontal",
+                            "size": [200, 40],
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "controls": [
+                                { "fixed": { "type": "panel", "size": [50, 40] } },
+                                { "flex1": { "type": "panel", "size": ["fill", 40] } },
+                                { "hidden": { "type": "panel", "size": [100, 40], "visible": false } },
+                                { "flex2": { "type": "panel", "size": ["fill", 40] } }
+                            ]
+                        }
+                    },
+                    {
+                        "prio_row": {
+                            "type": "stack_panel",
+                            "orientation": "horizontal",
+                            "use_priority": true,
+                            "size": [100, 20],
+                            "controls": [
+                                { "p0": { "type": "panel", "size": [60, 20], "priority": 0 } },
+                                { "p2": { "type": "panel", "size": [50, 20], "priority": 2 } },
+                                { "p1": { "type": "panel", "size": [30, 20], "priority": 1 } },
+                                { "more": { "type": "panel", "size": [10, 20], "priority_rule": "show_when_controls_are_hidden" } }
+                            ]
+                        }
+                    }
+                ]
+            }
+        }"#;
+        let mut eng = engine_with_ui(ui, "test.scr");
+        // Remaining width = 200 - 50 = 150 shared equally by 2 visible fills => 75 each!
+        assert_eq!(eng.fast_get_size("main", "/row/flex1"), Some([75.0, 40.0]));
+        assert_eq!(eng.fast_get_size("main", "/row/flex2"), Some([75.0, 40.0]));
+        assert_eq!(
+            eng.fast_get_global_position("main", "/row/flex1"),
+            Some([50.0, 0.0])
+        );
+        // hidden sibling contributes 0 to flex2's X offset!
+        assert_eq!(
+            eng.fast_get_global_position("main", "/row/flex2"),
+            Some([125.0, 0.0])
+        );
+
+        // Priority overflow: avail=100 -> p0 (60, prio 0) kept, p1 (30, prio 1) kept (rem 10),
+        // p2 (50, prio 2) hidden, `more` indicator shown!
+        let scr = eng.screens.get("main").unwrap();
+        assert!(scr.tree.get(scr.tree.get_by_path("/prio_row/p0").unwrap()).unwrap().visible_self);
+        assert!(scr.tree.get(scr.tree.get_by_path("/prio_row/p1").unwrap()).unwrap().visible_self);
+        assert!(!scr.tree.get(scr.tree.get_by_path("/prio_row/p2").unwrap()).unwrap().visible_self);
+        assert!(scr.tree.get(scr.tree.get_by_path("/prio_row/more").unwrap()).unwrap().visible_self);
+    }
+
+    #[test]
+    fn test_grid_uniform_recycle_and_factory_pruning() {
+        let ui = r#"{
+            "namespace": "test",
+            "item_tmpl": { "type": "panel", "size": [20, 20] },
+            "scr": {
+                "type": "screen",
+                "controls": [
+                    {
+                        "g": {
+                            "type": "grid",
+                            "size": [100, 60],
+                            "grid_dimensions": [2, 2],
+                            "grid_item_template": "test.item_tmpl",
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left"
+                        }
+                    },
+                    {
+                        "fac": {
+                            "type": "panel",
+                            "factory": {
+                                "name": "toast_factory",
+                                "control_ids": { "toast": "test.item_tmpl" },
+                                "max_children_size": 2,
+                                "insert_location": "back"
+                            }
+                        }
+                    }
+                ]
+            }
+        }"#;
+        let mut eng = engine_with_ui(ui, "test.scr");
+        // Grid created 2x2 = 4 children positioned at (0,0), (50,0), (0,30), (50,30)
+        let children_names: Vec<String> = eng
+            .handle_rpc_value(&json!({"op": "get_children_names", "screen_id": "main", "path": "/g"}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(children_names.len(), 4);
+        assert_eq!(
+            eng.fast_get_global_position("main", &format!("/g/{}", children_names[3])),
+            Some([50.0, 30.0])
+        );
+
+        // Shrink to 1x2 -> 2 items recycled into `recycled_controls`!
+        eng.handle_rpc_value(&json!({
+            "op": "set_grid_dimension", "screen_id": "main", "path": "/g", "dims": [1, 2]
+        }))
+        .unwrap();
+        {
+            let scr = eng.screens.get("main").unwrap();
+            let gid = scr.tree.get_by_path("/g").unwrap();
+            assert_eq!(scr.tree.get(gid).unwrap().children.len(), 2);
+            assert_eq!(scr.tree.get(gid).unwrap().grid.as_ref().unwrap().recycled_controls.len(), 2);
+        }
+
+        // Factory create 3 items with max_children_size=2 -> oldest pruned!
+        let env = IndexMap::new();
+        for i in 0..3 {
+            let mut bag = IndexMap::new();
+            bag.insert("control_id".to_string(), json!("toast"));
+            bag.insert("name".to_string(), json!(format!("t{}", i)));
+            let scr = eng.screens.get_mut("main").unwrap();
+            let fid = scr.tree.get_by_path("/fac").unwrap();
+            factory_create_control(&mut scr.tree, fid, &bag, Some(&eng.registry), &env);
+        }
+        let fac_names = eng
+            .handle_rpc_value(&json!({"op": "get_children_names", "screen_id": "main", "path": "/fac"}))
+            .unwrap();
+        assert_eq!(fac_names, json!(["t1", "t2"]));
+        {
+            let scr = eng.screens.get_mut("main").unwrap();
+            let fid = scr.tree.get_by_path("/fac").unwrap();
+            factory_destroy_all_controls(&mut scr.tree, fid);
+            assert!(scr.tree.get(fid).unwrap().children.is_empty());
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. DataBindingComponent & Expression Evaluator (OreUI.json patterns!)
+    // -------------------------------------------------------------------------
+
+    #[test]
+    fn test_binding_expression_evaluator_all_operators() {
+        let mut bag = IndexMap::new();
+        bag.insert("#text_edit_selected".to_string(), json!(false));
+        bag.insert("#item_name".to_string(), json!(""));
+        bag.insert("#count".to_string(), json!(5));
+        let lookup = |k: &str| bag.get(k).cloned();
+
+        assert_eq!(eval_binding_expr("(not #text_edit_selected)", lookup), json!(true));
+        assert_eq!(eval_binding_expr("(#item_name = '')", lookup), json!(true));
+        assert_eq!(eval_binding_expr("(#count != 3)", lookup), json!(true));
+        assert_eq!(eval_binding_expr("(#count >= 5 and #count <= 10)", lookup), json!(true));
+        assert_eq!(eval_binding_expr("(#count > 10 or #count < 6)", lookup), json!(true));
+        assert_eq!(eval_binding_expr("(1 + 2 * 3)", lookup), json!(7));
+        // Bedrock string operators (`spec_02` §8.3):
+        assert_eq!(eval_binding_expr("('1' + '2')", lookup), json!(12)); // re-lexed!
+        assert_eq!(eval_binding_expr("('a_b_c' - '_')", lookup), json!("abc"));
+        assert_eq!(eval_binding_expr("('%.3s' * 'abcdef')", lookup), json!("abc"));
+        assert_eq!(eval_binding_expr("('ababa' / 'ab')", lookup), json!(2));
+        assert_eq!(eval_binding_expr("(10 / 0)", lookup), json!(10)); // div-by-zero returns L
+    }
+
+    #[test]
+    fn test_view_binding_oreui_text_edit_pattern() {
+        let ui = r##"{
+            "namespace": "test",
+            "scr": {
+                "type": "screen",
+                "controls": [
+                    {
+                        "edit": {
+                            "type": "edit_box",
+                            "size": [100, 20],
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "controls": [
+                                {
+                                    "display_text": {
+                                        "type": "label",
+                                        "bindings": [
+                                            {
+                                                "binding_type": "view",
+                                                "source_property_name": "(not #text_edit_selected)",
+                                                "target_property_name": "#enabled"
+                                            }
+                                        ]
+                                    }
+                                },
+                                {
+                                    "field_text": {
+                                        "type": "panel",
+                                        "bindings": [
+                                            {
+                                                "binding_type": "view",
+                                                "source_control_name": "display_text",
+                                                "resolve_sibling_scope": true,
+                                                "source_property_name": "(not #text_edit_selected)",
+                                                "target_property_name": "#visible"
+                                            }
+                                        ]
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        }"##;
+        let mut eng = engine_with_ui(ui, "test.scr");
+        // Initially unfocused: display_text enabled=true, field_text visible=true
+        assert!(eng.screens.get("main").unwrap().tree.get(eng.screens.get("main").unwrap().tree.get_by_path("/edit/display_text").unwrap()).unwrap().enabled_self);
+        assert!(eng.screens.get("main").unwrap().tree.get(eng.screens.get("main").unwrap().tree.get_by_path("/edit/field_text").unwrap()).unwrap().visible_self);
+
+        // Click edit_box (logical 10,10 => phys 20,20 @ 2x) -> selected!
+        eng.handle_rpc_value(&json!({"op": "inject_pointer_down", "phys_x": 20.0, "phys_y": 20.0, "button": 0})).unwrap();
+        assert!(!eng.screens.get("main").unwrap().tree.get(eng.screens.get("main").unwrap().tree.get_by_path("/edit/display_text").unwrap()).unwrap().enabled_self);
+        assert!(!eng.screens.get("main").unwrap().tree.get(eng.screens.get("main").unwrap().tree.get_by_path("/edit/field_text").unwrap()).unwrap().visible_self);
+
+        // Type "hi" + Enter -> edit_changed + edit_finished + deselect!
+        let ev1 = eng.handle_rpc_value(&json!({"op": "inject_key", "key_code": 0, "is_down": true, "text": "hi"})).unwrap();
+        assert_eq!(ev1["events"].as_array().unwrap().len(), 2);
+        assert_eq!(eng.handle_rpc_value(&json!({"op": "get_edit_text", "screen_id": "main", "path": "/edit"})).unwrap(), json!("hi"));
+        let ev2 = eng.handle_rpc_value(&json!({"op": "inject_key", "key_code": 13, "is_down": true})).unwrap();
+        assert_eq!(ev2["events"][0]["kind"], json!("edit_finished"));
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. Interactive Widgets: Button, Toggle, Slider, ScrollView, SoundLog
+    // -------------------------------------------------------------------------
+
+    #[test]
+    fn test_button_toggle_radio_slider_scrollview_and_soundlog() {
+        let ui = r#"{
+            "namespace": "test",
+            "scr": {
+                "type": "screen",
+                "controls": [
+                    {
+                        "btn": {
+                            "type": "button",
+                            "size": [40, 20],
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "sound_name": "random.click",
+                            "controls": [
+                                { "default": { "type": "image", "size": ["100%", "100%"] } },
+                                { "hover": { "type": "image", "size": ["100%", "100%"] } },
+                                { "pressed": { "type": "image", "size": ["100%", "100%"] } }
+                            ]
+                        }
+                    },
+                    {
+                        "r1": {
+                            "type": "toggle",
+                            "size": [20, 20],
+                            "offset": [50, 0],
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "radio_toggle_group": true,
+                            "toggle_name": "grp",
+                            "toggle_default_state": true
+                        }
+                    },
+                    {
+                        "r2": {
+                            "type": "toggle",
+                            "size": [20, 20],
+                            "offset": [80, 0],
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "radio_toggle_group": true,
+                            "toggle_name": "grp"
+                        }
+                    },
+                    {
+                        "sld": {
+                            "type": "slider",
+                            "size": [100, 10],
+                            "offset": [0, 30],
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "slider_steps": 5,
+                            "controls": [
+                                { "slider_progress": { "type": "image", "size": ["100%", "100%"], "clip_direction": "left" } },
+                                { "slider_box": { "type": "slider_box", "size": [10, 16] } }
+                            ]
+                        }
+                    },
+                    {
+                        "sv": {
+                            "type": "scroll_view",
+                            "size": [100, 50],
+                            "offset": [0, 60],
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "scroll_speed": 10.0,
+                            "controls": [
+                                {
+                                    "scrolling_view_port": {
+                                        "type": "panel",
+                                        "size": [100, 50],
+                                        "clips_children": true,
+                                        "controls": [
+                                            { "scrolling_content": { "type": "panel", "size": [100, 250] } }
+                                        ]
+                                    }
+                                },
+                                { "track": { "type": "panel", "size": [6, 50] } },
+                                { "box": { "type": "panel", "size": [6, 10], "draggable": "vertical" } }
+                            ]
+                        }
+                    }
+                ]
+            }
+        }"#;
+        let mut eng = engine_with_ui(ui, "test.scr");
+
+        // Hover & Click btn (logical 10,10 => phys 20,20 @ 2x)
+        let hov = eng.handle_rpc_value(&json!({"op": "inject_pointer_move", "phys_x": 20.0, "phys_y": 20.0})).unwrap();
+        assert_eq!(hov["events"][0]["kind"], json!("button_hover_in"));
+        let dn = eng.handle_rpc_value(&json!({"op": "inject_pointer_down", "phys_x": 20.0, "phys_y": 20.0, "button": 0})).unwrap();
+        assert_eq!(dn["events"][0]["kind"], json!("button_touch_down"));
+        let up = eng.handle_rpc_value(&json!({"op": "inject_pointer_up", "phys_x": 20.0, "phys_y": 20.0, "button": 0})).unwrap();
+        assert_eq!(up["events"][0]["kind"], json!("button_touch_up"));
+
+        // SoundLog captured native `random.click`!
+        let sounds = eng.handle_rpc_value(&json!({"op": "get_sound_log", "clear": true})).unwrap();
+        assert_eq!(sounds.as_array().unwrap().len(), 1);
+        assert_eq!(sounds[0]["sound_name"], json!("random.click"));
+
+        // set_ui_sound_cancel suppresses further native sound!
+        eng.handle_rpc_value(&json!({"op": "set_ui_sound_cancel", "screen_id": "main", "path": "/btn"})).unwrap();
+        eng.handle_rpc_value(&json!({"op": "inject_pointer_down", "phys_x": 20.0, "phys_y": 20.0, "button": 0})).unwrap();
+        eng.handle_rpc_value(&json!({"op": "inject_pointer_up", "phys_x": 20.0, "phys_y": 20.0, "button": 0})).unwrap();
+        assert_eq!(eng.handle_rpc_value(&json!({"op": "get_sound_log", "clear": true})).unwrap().as_array().unwrap().len(), 0);
+
+        // Radio toggle r2 click switches r1 -> false, r2 -> true!
+        eng.handle_rpc_value(&json!({"op": "inject_pointer_down", "phys_x": 180.0, "phys_y": 20.0, "button": 0})).unwrap();
+        assert_eq!(eng.handle_rpc_value(&json!({"op": "get_toggle_state", "screen_id": "main", "path": "/r1"})).unwrap(), json!(false));
+        assert_eq!(eng.handle_rpc_value(&json!({"op": "get_toggle_state", "screen_id": "main", "path": "/r2"})).unwrap(), json!(true));
+
+        // Slider value = 2 of 5 steps => norm = 0.5 => progress clip_ratio = 0.5
+        eng.handle_rpc_value(&json!({"op": "set_slider_value", "screen_id": "main", "path": "/sld", "value": 2.0})).unwrap();
+        assert_eq!(eng.handle_rpc_value(&json!({"op": "get_slider_value", "screen_id": "main", "path": "/sld"})).unwrap(), json!(2.0));
+        let clip_r = eng.screens.get("main").unwrap().tree.get(eng.screens.get("main").unwrap().tree.get_by_path("/sld/slider_progress").unwrap()).unwrap().sprite.as_ref().unwrap().clip_ratio;
+        assert!((clip_r - 0.5).abs() < 1e-5);
+
+        // ScrollView wheel + 1/8px quantization
+        eng.handle_rpc_value(&json!({"op": "inject_wheel", "phys_x": 50.0, "phys_y": 150.0, "delta_y": -2.0})).unwrap();
+        assert_eq!(eng.handle_rpc_value(&json!({"op": "get_scroll_pos", "screen_id": "main", "path": "/sv"})).unwrap(), json!(20.0));
+        eng.handle_rpc_value(&json!({"op": "set_scroll_pos", "screen_id": "main", "path": "/sv", "pos": 10.3})).unwrap();
+        let content_y = eng.screens.get("main").unwrap().tree.get(eng.screens.get("main").unwrap().tree.get_by_path("/sv/scrolling_view_port/scrolling_content").unwrap()).unwrap().position[1];
+        // trunc(10.3 * 8) / 8 = 82 / 8 = 10.25 => content_y = -10.25!
+        assert!((content_y + 10.25).abs() < 1e-5);
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. Animations: All 32 Easings, Chaining, NetEase Elapsed Retention Quirk
+    // -------------------------------------------------------------------------
+
+    #[test]
+    fn test_all_32_easings_endpoints_and_monotonic_sanity() {
+        for easing in EasingType::ALL {
+            let v0 = eval_easing(easing, 10.0, 20.0, 0.0);
+            let vm = eval_easing(easing, 10.0, 20.0, 0.5);
+            let v1 = eval_easing(easing, 10.0, 20.0, 1.0);
+            assert!(v0.is_finite() && vm.is_finite() && v1.is_finite(), "non-finite for {:?}", easing);
+            // Exact Bedrock expo quirk: InExpo(0) = 1/1024, OutExpo(1) = 1 - 1/1024
+            if !matches!(easing, EasingType::InExpo | EasingType::InOutExpo) {
+                assert!((v0 - 10.0).abs() < 1e-3, "start mismatch for {:?}: {}", easing, v0);
+            }
+            if !matches!(easing, EasingType::OutExpo | EasingType::InOutExpo) {
+                assert!((v1 - 20.0).abs() < 1e-3, "end mismatch for {:?}: {}", easing, v1);
+            }
+        }
+        assert_eq!(EasingType::from_str_name("IN_OUT_ELASTIC"), EasingType::InOutElastic);
+        assert_eq!(EasingType::from_str_name("unknown_xyz"), EasingType::Linear);
+    }
+
+    #[test]
+    fn test_netease_property_anim_and_elapsed_retention_quirk() {
+        let ui = r#"{
+            "namespace": "test",
+            "scr": {
+                "type": "screen",
+                "controls": [
+                    { "box": { "type": "image", "size": [40, 40], "alpha": 1.0 } }
+                ]
+            }
+        }"#;
+        let mut eng = engine_with_ui(ui, "test.scr");
+        eng.handle_rpc_value(&json!({
+            "op": "register_ui_animations",
+            "json_str": r#"{"namespace": "myanim", "fade": {"anim_type": "alpha", "from": 0.0, "to": 1.0, "duration": 0.1, "easing": "linear"}}"#,
+            "overwrite": true
+        }))
+        .unwrap();
+        eng.handle_rpc_value(&json!({
+            "op": "add_property_anim", "screen_id": "main", "path": "/box", "anim_name": "myanim.fade"
+        }))
+        .unwrap();
+        eng.handle_rpc_value(&json!({
+            "op": "play_property_anim", "screen_id": "main", "path": "/box", "anim_name": "fade"
+        }))
+        .unwrap();
+
+        // Advance 7 frames of 1/60s (~0.116s > 0.1s) -> completes and fires anim_clip_finished!
+        let mut finished_count = 0;
+        for _ in 0..7 {
+            let evs = eng.tick(1.0 / 60.0);
+            finished_count += evs.iter().filter(|e| e.kind == "anim_clip_finished").count();
+        }
+        assert_eq!(finished_count, 1);
+        assert!((eng.handle_rpc_value(&json!({"op": "get_alpha", "screen_id": "main", "path": "/box"})).unwrap().as_f64().unwrap() - 1.0).abs() < 1e-4);
+
+        // Verified NetEase Quirk (§4.3): calling `play` without `stop` retains elapsed >= duration
+        // so it finishes immediately on the next single 1/60s tick!
+        eng.handle_rpc_value(&json!({
+            "op": "play_property_anim", "screen_id": "main", "path": "/box", "anim_name": "fade"
+        }))
+        .unwrap();
+        let evs_replay = eng.tick(1.0 / 60.0);
+        assert_eq!(evs_replay.iter().filter(|e| e.kind == "anim_clip_finished").count(), 1);
+
+        // Calling `stop` resets elapsed=0 and snaps alpha back to `from` (0.0)!
+        eng.handle_rpc_value(&json!({
+            "op": "stop_property_anim", "screen_id": "main", "path": "/box", "anim_name": "fade"
+        }))
+        .unwrap();
+        assert!((eng.handle_rpc_value(&json!({"op": "get_alpha", "screen_id": "main", "path": "/box"})).unwrap().as_f64().unwrap() - 0.0).abs() < 1e-4);
+    }
+
+    // -------------------------------------------------------------------------
+    // 6. Render, originNineSlice swap, explain_pixel, explain_layout, diff_png
+    // -------------------------------------------------------------------------
+
+    #[test]
+    fn test_origin_nineslice_swap_render_and_explain_pixel() {
+        let ui = r#"{
+            "namespace": "test",
+            "scr": {
+                "type": "screen",
+                "controls": [
+                    {
+                        "bg": {
+                            "type": "image",
+                            "texture": "",
+                            "color": [0.2, 0.6, 0.9, 1.0],
+                            "keep_ratio": false,
+                            "size": [100, 50],
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "offset": [10, 10]
+                        }
+                    },
+                    {
+                        "ns_box": {
+                            "type": "image",
+                            "texture": "",
+                            "color": [1.0, 0.0, 0.0, 1.0],
+                            "size": [40, 40],
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "offset": [120, 10]
+                        }
+                    }
+                ]
+            }
+        }"#;
+        let mut eng = engine_with_ui(ui, "test.scr");
+        // Verify ModSDK originNineSlice swaps (L=2, R=3, T=4, B=5) -> [L=2, T=4, R=3, B=5]!
+        eng.handle_rpc_value(&json!({
+            "op": "set_image_adaption_type",
+            "screen_id": "main",
+            "path": "/ns_box",
+            "adaption_type": "originNineSlice",
+            "nine_slice_data": [2.0, 3.0, 4.0, 5.0]
+        }))
+        .unwrap();
+        let sp = eng.screens.get("main").unwrap().tree.get(eng.screens.get("main").unwrap().tree.get_by_path("/ns_box").unwrap()).unwrap().sprite.as_ref().unwrap();
+        assert_eq!(sp.nineslice_size, [2.0, 4.0, 3.0, 5.0]);
+
+        // Render and verify explain_pixel at phys (30, 30) (logical 15, 15 inside /bg [10..110, 10..60])
+        let tmp_png = std::env::temp_dir().join("mcui_core_unit_test_render.png");
+        let tmp_str = tmp_png.to_string_lossy().into_owned();
+        let r = eng
+            .handle_rpc_value(&json!({"op": "render_png", "out_path": tmp_str}))
+            .unwrap();
+        assert_eq!(r["width"], json!(640));
+        assert_eq!(r["height"], json!(360));
+        assert_eq!(r["sprite_cmds"], json!(2));
+
+        let hits = eng
+            .handle_rpc_value(&json!({"op": "explain_pixel", "phys_x": 30, "phys_y": 30}))
+            .unwrap();
+        assert_eq!(hits.as_array().unwrap().len(), 1);
+        assert_eq!(hits[0]["control_path"], json!("/bg"));
+
+        let layout = eng
+            .handle_rpc_value(&json!({"op": "explain_layout", "screen_id": "main", "path": "/bg"}))
+            .unwrap();
+        assert_eq!(layout["solved_size"], json!([100.0, 50.0]));
+
+        // Self-diff should report 0 mismatch pixels!
+        let diff = eng
+            .handle_rpc_value(&json!({"op": "diff_png", "ref_png_path": tmp_str}))
+            .unwrap();
+        assert_eq!(diff["global"]["mismatch_pixels"], json!(0));
+        let _ = std::fs::remove_file(&tmp_png);
+    }
+
+    #[test]
+    fn test_touch_mode_no_hover_modal_blocking_clip_hittest_and_double_press() {
+        let ui = r#"{
+            "namespace": "test",
+            "scr": {
+                "type": "screen",
+                "controls": [
+                    {
+                        "behind_btn": {
+                            "type": "button",
+                            "size": [100, 100],
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "layer": 1
+                        }
+                    },
+                    {
+                        "modal_panel": {
+                            "type": "input_panel",
+                            "modal": true,
+                            "size": [100, 100],
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "layer": 10,
+                            "controls": [
+                                {
+                                    "clip_box": {
+                                        "type": "panel",
+                                        "size": [40, 40],
+                                        "anchor_from": "top_left",
+                                        "anchor_to": "top_left",
+                                        "clips_children": true,
+                                        "controls": [
+                                            {
+                                                "front_btn": {
+                                                    "type": "button",
+                                                    "size": [80, 40],
+                                                    "anchor_from": "top_left",
+                                                    "anchor_to": "top_left"
+                                                }
+                                            }
+                                        ]
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        }"#;
+        let mut eng = engine_with_ui(ui, "test.scr");
+
+        // Touch mode emits NO passive hover events
+        eng.touch_mode = true;
+        let mov = eng.handle_rpc_value(&json!({"op": "inject_pointer_move", "phys_x": 20.0, "phys_y": 20.0})).unwrap();
+        assert!(mov["events"].as_array().unwrap().is_empty());
+
+        // Click outside clip_box (logical 60, 20 => phys 120, 40):
+        // front_btn is clipped out AND behind_btn is blocked by modal_panel!
+        let dn_clipped = eng.handle_rpc_value(&json!({"op": "inject_pointer_down", "phys_x": 120.0, "phys_y": 40.0, "button": 0})).unwrap();
+        assert!(dn_clipped["events"].as_array().unwrap().is_empty());
+
+        // Click inside clip_box (logical 20, 20 => phys 40, 40) hits front_btn
+        let dn_ok = eng.handle_rpc_value(&json!({"op": "inject_pointer_down", "phys_x": 40.0, "phys_y": 40.0, "button": 0})).unwrap();
+        assert_eq!(dn_ok["events"][0]["control_path"], json!("/modal_panel/clip_box/front_btn"));
+
+        // Verify 500ms / 10px double-press state machine
+        let mut ic = InputComponent::default();
+        assert!(!ic.check_double_press(0, true, 1.0, [10.0, 10.0]));
+        assert!(!ic.check_double_press(0, false, 1.05, [10.0, 10.0]));
+        assert!(ic.check_double_press(0, true, 1.2, [15.0, 12.0])); // <500ms & <10px!
+        assert!(ic.check_double_press(0, false, 1.25, [15.0, 12.0])); // release matches too!
+        assert!(!ic.check_double_press(0, true, 2.0, [15.0, 12.0])); // >500ms resets
+    }
+
+    #[test]
+    fn test_anim_chain_overflow_and_destroy_at_end() {
+        let ui = r#"{
+            "namespace": "test",
+            "step2": {
+                "anim_type": "alpha",
+                "from": 0.5,
+                "to": 1.0,
+                "duration": 0.05,
+                "destroy_at_end": "ephemeral"
+            },
+            "step1": {
+                "anim_type": "wait",
+                "duration": 0.02,
+                "next": "@test.step2"
+            },
+            "scr": {
+                "type": "screen",
+                "controls": [
+                    {
+                        "ephemeral": {
+                            "type": "panel",
+                            "size": [20, 20],
+                            "anims": ["@test.step1"]
+                        }
+                    }
+                ]
+            }
+        }"#;
+        let mut eng = engine_with_ui(ui, "test.scr");
+        assert_eq!(eng.handle_rpc_value(&json!({"op": "has_control", "screen_id": "main", "path": "/ephemeral"})).unwrap(), json!(true));
+        // Advance 6 frames (0.10s > 0.02 + 0.05 = 0.07s) -> step1 chains into step2 -> destroy_at_end removes /ephemeral!
+        for _ in 0..6 {
+            eng.tick(1.0 / 60.0);
+        }
+        assert_eq!(eng.handle_rpc_value(&json!({"op": "has_control", "screen_id": "main", "path": "/ephemeral"})).unwrap(), json!(false));
+    }
+
+    #[test]
+    fn test_safe_area_insets_layout_computation() {
+        let ui = r##"{
+            "namespace": "test",
+            "probe": {
+                "type": "screen",
+                "controls": [
+                    {
+                        "outer_matrix": {
+                            "type": "stack_panel",
+                            "orientation": "horizontal",
+                            "size": ["100%", "100%"],
+                            "controls": [
+                                {
+                                    "outer_left": {
+                                        "type": "panel",
+                                        "size": "$left_horizontal_safezone_size",
+                                        "bindings": [{ "binding_name": "#safezone_outer_left", "binding_name_override": "#visible" }]
+                                    }
+                                },
+                                {
+                                    "inner_matrix": {
+                                        "type": "stack_panel",
+                                        "orientation": "vertical",
+                                        "size": ["fill", "100%"],
+                                        "controls": [
+                                            {
+                                                "outer_top": {
+                                                    "type": "panel",
+                                                    "size": "$top_vertical_safezone_size",
+                                                    "bindings": [{ "binding_name": "#safezone_outer_top", "binding_name_override": "#visible" }]
+                                                }
+                                            },
+                                            {
+                                                "safe_panel": {
+                                                    "type": "panel",
+                                                    "size": ["100%", "fill"]
+                                                }
+                                            },
+                                            {
+                                                "outer_bottom": {
+                                                    "type": "panel",
+                                                    "size": "$bottom_vertical_safezone_size",
+                                                    "bindings": [{ "binding_name": "#safezone_outer_bottom", "binding_name_override": "#visible" }]
+                                                }
+                                            }
+                                        ]
+                                    }
+                                },
+                                {
+                                    "outer_right": {
+                                        "type": "panel",
+                                        "size": "$right_horizontal_safezone_size",
+                                        "bindings": [{ "binding_name": "#safezone_outer_right", "binding_name_override": "#visible" }]
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        }"##;
+        // 640x360 @ 2x => 320x180 logical; safe insets = [top=10, right=12, bottom=8, left=16]
+        let mut eng = UiEngine::new_headless_empty(640, 360, 2.0);
+        eng.safe_area_insets = [10.0, 12.0, 8.0, 16.0];
+        eng.sync_default_global_bindings();
+        eng.registry.load_ui_str(ui).unwrap();
+        eng.create_screen("probe", "test.probe", true, false, None).unwrap();
+
+        assert_eq!(
+            eng.fast_get_global_position("probe", "/outer_matrix/inner_matrix/safe_panel"),
+            Some([16.0, 10.0])
+        );
+        assert_eq!(
+            eng.fast_get_size("probe", "/outer_matrix/inner_matrix/safe_panel"),
+            Some([320.0 - 16.0 - 12.0, 180.0 - 10.0 - 8.0])
+        );
+    }
+}

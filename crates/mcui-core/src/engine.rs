@@ -1,0 +1,2625 @@
+//! `UiEngine`: Master headless UI runtime orchestrator bridging `mcui-json`, `mcui-font`,
+//! `mcui-render`, and all `mcui-core` subsystems (`VisualTree`, `LayoutManager`, `DataBinding`,
+//! interactive widgets, `UIAnimationController`, `SoundEventRecorder`, and JSON-RPC dispatch).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use indexmap::IndexMap;
+use mcui_font::{FontAssetProvider, FontEngine, TextAlignment};
+use mcui_json::{
+    default_env_vars, LangTable, ResourcePackStack, SoundDefinitions, UiRegistry,
+};
+use mcui_render::{
+    compute_diff, explain_pixel, rasterize_into, render_diff_montage, ClipDirection, ControlBbox,
+    DiffConfig, DisplayList, ExcludedRect, Framebuffer, GuiData, PixelHitKind, TextureStore,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::animation::{
+    AnimationComponent, SoundEventRecorder, UIAnimationController, UiAnimation,
+};
+use crate::binding::{run_bind_data, run_update_bindings};
+use crate::control::{ControlId, VisualTree};
+use crate::layout::{
+    build_modsdk_full_axis, measure_text_control, process_layout, refresh_grid_items, Anchor,
+    LayoutAxisExpr, LayoutAxisPair, DEFAULT_MAX_BOUND, DEFAULT_MIN_BOUND,
+};
+use crate::render_bridge::{build_display_list, TextureCache};
+use crate::widgets::{
+    handle_key, handle_pointer_down, handle_pointer_move, handle_pointer_up, handle_wheel,
+    reset_button_visual_to_default, resolve_scroll_parts, scroll_view_axis,
+    set_scroll_pos_internal, set_slider_value_internal, set_text_edit_content,
+    set_text_edit_selected, set_toggle_state_internal, sync_scroll_view_layout,
+    sync_slider_visuals, tick_scroll_views, EngineEvent, InputMode, ScreenInputState,
+};
+use crate::CoreError;
+
+/// Clean 15-line `FontAssetProvider` adapter over `mcui_json::ResourcePackStack`.
+#[derive(Debug, Clone)]
+pub struct PackStackFontProvider {
+    stack: ResourcePackStack,
+}
+
+impl PackStackFontProvider {
+    pub fn new(stack: ResourcePackStack) -> Self {
+        Self { stack }
+    }
+}
+
+impl FontAssetProvider for PackStackFontProvider {
+    fn read_bytes(&self, rel_path: &str) -> Option<Vec<u8>> {
+        let path = self.stack.resolve_file(rel_path)?;
+        fs::read(path).ok()
+    }
+}
+
+/// Engine initialization configuration matching `docs/FFI_PROTOCOL.md` §2.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EngineConfig {
+    #[serde(default)]
+    pub game_data_root: Option<String>,
+    #[serde(default)]
+    pub extra_packs: Vec<String>,
+    #[serde(default = "default_phys_w")]
+    pub phys_width: u32,
+    #[serde(default = "default_phys_h")]
+    pub phys_height: u32,
+    #[serde(default)]
+    pub gui_scale: Option<f32>,
+    #[serde(default = "default_locale")]
+    pub locale: String,
+    #[serde(default)]
+    pub touch_mode: bool,
+    #[serde(default)]
+    pub platform: i32,
+    /// `[top, right, bottom, left]` logical safe-area insets.
+    #[serde(default)]
+    pub safe_area_insets: [f32; 4],
+}
+
+fn default_phys_w() -> u32 {
+    1280
+}
+fn default_phys_h() -> u32 {
+    720
+}
+fn default_locale() -> String {
+    "zh_CN".to_string()
+}
+
+impl Default for EngineConfig {
+    fn default() -> Self {
+        Self {
+            game_data_root: None,
+            extra_packs: Vec::new(),
+            phys_width: 1280,
+            phys_height: 720,
+            gui_scale: None,
+            locale: "zh_CN".to_string(),
+            touch_mode: false,
+            platform: 0,
+            safe_area_insets: [0.0; 4],
+        }
+    }
+}
+
+/// One live screen instance inside `UiEngine`.
+pub struct ScreenInstance {
+    pub tree: VisualTree,
+    pub anim_ctrl: UIAnimationController,
+    pub input_state: ScreenInputState,
+    pub bindings: IndexMap<String, Value>,
+    pub is_push: bool,
+}
+
+/// Master headless MCUI engine.
+pub struct UiEngine {
+    pub packs: ResourcePackStack,
+    pub registry: UiRegistry,
+    pub lang: LangTable,
+    pub sound_defs: SoundDefinitions,
+    pub font_engine: Option<FontEngine>,
+    pub texture_cache: TextureCache,
+    pub textures: TextureStore,
+
+    pub gui_data: GuiData,
+    pub touch_mode: bool,
+    pub platform: i32,
+    pub locale: String,
+    pub safe_area_insets: [f32; 4],
+
+    pub global_bindings: IndexMap<String, Value>,
+    pub screens: IndexMap<String, ScreenInstance>,
+    pub hud_order: Vec<String>,
+    pub overlay_order: Vec<String>,
+    pub push_stack: Vec<String>,
+
+    pub frame_index: u64,
+    pub sim_time_s: f64,
+    pub sound_recorder: SoundEventRecorder,
+
+    pub last_display_list: Option<DisplayList>,
+    pub last_bboxes: Vec<ControlBbox>,
+    pub last_framebuffer: Option<Framebuffer>,
+    pub last_excluded_masks: Vec<ExcludedRect>,
+}
+
+impl UiEngine {
+    /// Construct a new `UiEngine` from an [`EngineConfig`].
+    pub fn new(config: EngineConfig) -> Result<Self, CoreError> {
+        let extra: Vec<PathBuf> = config.extra_packs.iter().map(PathBuf::from).collect();
+        let packs = if let Some(ref root) = config.game_data_root {
+            if !root.is_empty() {
+                ResourcePackStack::netease_3_11_default(root, extra)
+            } else {
+                ResourcePackStack::new(extra)
+            }
+        } else {
+            ResourcePackStack::new(extra)
+        };
+
+        let registry = UiRegistry::from_pack_stack(&packs)?;
+        let lang = packs.load_lang(&config.locale);
+        let sound_defs = packs.load_sounds();
+        let mut font_engine = FontEngine::new(PackStackFontProvider::new(packs.clone())).ok();
+        if let Some(fe) = font_engine.as_mut() {
+            fe.set_locale(&config.locale);
+        }
+
+        let gui_data = compute_gui_data(
+            config.phys_width,
+            config.phys_height,
+            config.gui_scale,
+            config.platform,
+        );
+
+        let mut engine = Self {
+            packs,
+            registry,
+            lang,
+            sound_defs,
+            font_engine,
+            texture_cache: TextureCache::new(),
+            textures: TextureStore::new(),
+            gui_data,
+            touch_mode: config.touch_mode,
+            platform: config.platform,
+            locale: config.locale,
+            safe_area_insets: config.safe_area_insets,
+            global_bindings: IndexMap::new(),
+            screens: IndexMap::new(),
+            hud_order: Vec::new(),
+            overlay_order: Vec::new(),
+            push_stack: Vec::new(),
+            frame_index: 0,
+            sim_time_s: 0.0,
+            sound_recorder: SoundEventRecorder::default(),
+            last_display_list: None,
+            last_bboxes: Vec::new(),
+            last_framebuffer: None,
+            last_excluded_masks: Vec::new(),
+        };
+        engine.sync_default_global_bindings();
+        Ok(engine)
+    }
+
+    /// Construct a lightweight in-memory `UiEngine` (zero disk I/O) for unit tests.
+    pub fn new_headless_empty(phys_w: u32, phys_h: u32, gui_scale: f32) -> Self {
+        let mut engine = Self {
+            packs: ResourcePackStack::default(),
+            registry: UiRegistry::new(),
+            lang: LangTable::new(),
+            sound_defs: SoundDefinitions::new(),
+            font_engine: None,
+            texture_cache: TextureCache::new(),
+            textures: TextureStore::new(),
+            gui_data: GuiData::new(phys_w, phys_h, gui_scale),
+            touch_mode: false,
+            platform: 0,
+            locale: "zh_CN".to_string(),
+            safe_area_insets: [0.0; 4],
+            global_bindings: IndexMap::new(),
+            screens: IndexMap::new(),
+            hud_order: Vec::new(),
+            overlay_order: Vec::new(),
+            push_stack: Vec::new(),
+            frame_index: 0,
+            sim_time_s: 0.0,
+            sound_recorder: SoundEventRecorder::default(),
+            last_display_list: None,
+            last_bboxes: Vec::new(),
+            last_framebuffer: None,
+            last_excluded_masks: Vec::new(),
+        };
+        engine.sync_default_global_bindings();
+        engine
+    }
+
+    fn language_uses_hyphens(&self) -> bool {
+        let loc = self.locale.to_ascii_lowercase();
+        !(loc.starts_with("zh") || loc.starts_with("ja") || loc.starts_with("ko"))
+    }
+
+    pub(crate) fn sync_default_global_bindings(&mut self) {
+        let [top, right, bottom, left] = self.safe_area_insets;
+        self.global_bindings
+            .insert("#safezone_outer_top".to_string(), json!(top > 0.0));
+        self.global_bindings
+            .insert("#safezone_outer_right".to_string(), json!(right > 0.0));
+        self.global_bindings
+            .insert("#safezone_outer_bottom".to_string(), json!(bottom > 0.0));
+        self.global_bindings
+            .insert("#safezone_outer_left".to_string(), json!(left > 0.0));
+        self.global_bindings
+            .insert("#safezone_inner_top".to_string(), json!(false));
+        self.global_bindings
+            .insert("#safezone_inner_right".to_string(), json!(false));
+        self.global_bindings
+            .insert("#safezone_inner_bottom".to_string(), json!(false));
+        self.global_bindings
+            .insert("#safezone_inner_left".to_string(), json!(false));
+        self.global_bindings
+            .entry("#is_using_gamepad".to_string())
+            .or_insert_with(|| json!(false));
+        self.global_bindings
+            .entry("#is_container_screen".to_string())
+            .or_insert_with(|| json!(false));
+        self.global_bindings
+            .entry("#slider_enabled".to_string())
+            .or_insert_with(|| json!(true));
+    }
+
+    fn build_env_vars(&self, extra: Option<&IndexMap<String, Value>>) -> IndexMap<String, Value> {
+        let mut env = default_env_vars(self.touch_mode);
+        let [top, right, bottom, left] = self.safe_area_insets;
+        env.insert(
+            "$top_vertical_safezone_size".to_string(),
+            json!(["100%", top]),
+        );
+        env.insert(
+            "$bottom_vertical_safezone_size".to_string(),
+            json!(["100%", bottom]),
+        );
+        env.insert(
+            "$left_horizontal_safezone_size".to_string(),
+            json!([left, "100%"]),
+        );
+        env.insert(
+            "$right_horizontal_safezone_size".to_string(),
+            json!([right, "100%"]),
+        );
+        if let Some(ex) = extra {
+            for (k, v) in ex {
+                env.insert(k.clone(), v.clone());
+            }
+        }
+        env
+    }
+
+    fn logical_size(&self) -> [f32; 2] {
+        [self.gui_data.logical_w, self.gui_data.logical_h]
+    }
+
+    fn input_mode(&self) -> InputMode {
+        if self.touch_mode {
+            InputMode::Touch
+        } else {
+            InputMode::Mouse
+        }
+    }
+
+    fn merged_bindings_for(&self, screen_id: &str) -> IndexMap<String, Value> {
+        let mut out = self.global_bindings.clone();
+        if let Some(scr) = self.screens.get(screen_id) {
+            for (k, v) in &scr.bindings {
+                out.insert(k.clone(), v.clone());
+            }
+        }
+        out
+    }
+
+    /// Active topmost interactive screen id (push stack top -> overlay top -> hud top).
+    pub fn top_input_screen_id(&self) -> Option<String> {
+        for sid in self.push_stack.iter().rev() {
+            if self.screens.get(sid).is_some_and(|s| s.tree.visible) {
+                return Some(sid.clone());
+            }
+        }
+        for sid in self.overlay_order.iter().rev() {
+            if self.screens.get(sid).is_some_and(|s| s.tree.visible) {
+                return Some(sid.clone());
+            }
+        }
+        for sid in self.hud_order.iter().rev() {
+            if self.screens.get(sid).is_some_and(|s| s.tree.visible) {
+                return Some(sid.clone());
+            }
+        }
+        None
+    }
+
+    /// Ordered screen IDs visible for rendering (`HUD` -> `overlay` -> visible `push_stack`).
+    fn render_screen_order(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let vis_push: Vec<&String> = self
+            .push_stack
+            .iter()
+            .filter(|sid| self.screens.get(*sid).is_some_and(|s| s.tree.visible))
+            .collect();
+        let menu_covers_hud = vis_push.iter().any(|sid| {
+            self.screens
+                .get(*sid)
+                .is_some_and(|s| s.tree.is_showing_menu && s.tree.render_only_when_topmost)
+        });
+        if !menu_covers_hud {
+            for sid in &self.hud_order {
+                if self.screens.get(sid).is_some_and(|s| s.tree.visible) {
+                    out.push(sid.clone());
+                }
+            }
+        }
+        for sid in &self.overlay_order {
+            if self.screens.get(sid).is_some_and(|s| s.tree.visible) {
+                out.push(sid.clone());
+            }
+        }
+        // Push stack: find topmost visible screen with `render_only_when_topmost == true`
+        if !vis_push.is_empty() {
+            let mut start_idx = 0usize;
+            for (i, sid) in vis_push.iter().enumerate() {
+                if self
+                    .screens
+                    .get(*sid)
+                    .is_some_and(|s| s.tree.render_only_when_topmost)
+                {
+                    start_idx = i;
+                }
+            }
+            for sid in &vis_push[start_idx..] {
+                out.push((*sid).clone());
+            }
+        }
+        out
+    }
+
+    /// Apply current `safe_area_insets` to existing screens' `outer_top/right/bottom/left` controls.
+    fn apply_safe_area_to_screens(&mut self) {
+        let [top, right, bottom, left] = self.safe_area_insets;
+        let ids: Vec<String> = self.screens.keys().cloned().collect();
+        for sid in ids {
+            if let Some(scr) = self.screens.get_mut(&sid) {
+                let mut touched = false;
+                for (name, axis, px) in [
+                    ("outer_top", 1usize, top),
+                    ("outer_bottom", 1usize, bottom),
+                    ("outer_left", 0usize, left),
+                    ("outer_right", 0usize, right),
+                ] {
+                    if let Some(cid) = scr.tree.find_descendant_by_name(scr.tree.root, name) {
+                        if let Some(l) = scr.tree.get_mut(cid).and_then(|c| c.layout.as_mut()) {
+                            *l.size.axis_mut(axis) = LayoutAxisExpr::pixel(px);
+                            touched = true;
+                        }
+                        scr.tree.set_visible(cid, px > 0.0);
+                    }
+                }
+                if touched {
+                    scr.tree.mark_dirty(VisualTree::DIRTY_LAYOUT);
+                    scr.tree.bindings_dirty = true;
+                }
+            }
+        }
+    }
+
+    /// Execute `ScreenView::_updateVisualTree` multi-pass dirty convergence loop (`spec_01` §2.2).
+    pub fn update_visual_tree(&mut self, screen_id: &str, force: bool) {
+        let root_size = self.logical_size();
+        let bindings = self.merged_bindings_for(screen_id);
+        let env_vars = self.build_env_vars(None);
+        let use_hyphens = self.language_uses_hyphens();
+
+        let Some(scr) = self.screens.get_mut(screen_id) else {
+            return;
+        };
+        if force {
+            scr.tree.force_update = true;
+            scr.tree.mark_dirty(
+                VisualTree::DIRTY_TREE | VisualTree::DIRTY_FOCUS | VisualTree::DIRTY_LAYOUT,
+            );
+            scr.tree.bindings_dirty = true;
+        }
+        if !scr.tree.is_dirty() {
+            return;
+        }
+
+        // Fixed-point convergence loop (max 8 passes to prevent cycle oscillation)
+        for _ in 0..8 {
+            if !scr.tree.is_dirty() {
+                break;
+            }
+            if (scr.tree.dirty_flags & VisualTree::DIRTY_TREE) != 0 {
+                scr.tree.dirty_flags &= !VisualTree::DIRTY_TREE;
+                // Refresh any dirty GridComponents
+                let order = scr.tree.dfs_preorder(scr.tree.root);
+                for id in order {
+                    let needs = scr
+                        .tree
+                        .get(id)
+                        .and_then(|c| c.grid.as_ref())
+                        .is_some_and(|g| g.needs_refresh);
+                    if needs {
+                        refresh_grid_items(&mut scr.tree, id, Some(&self.registry), &env_vars);
+                    }
+                }
+            }
+            if (scr.tree.dirty_flags & VisualTree::DIRTY_FOCUS) != 0 {
+                scr.tree.dirty_flags &= !VisualTree::DIRTY_FOCUS;
+            }
+            if scr.tree.bindings_dirty {
+                let structural = run_bind_data(&mut scr.tree, &bindings);
+                if structural {
+                    continue;
+                }
+                scr.tree.bindings_dirty = false;
+            }
+            if (scr.tree.dirty_flags & VisualTree::DIRTY_LAYOUT) != 0 || scr.tree.layout_vars_dirty {
+                process_layout(
+                    &mut scr.tree,
+                    root_size,
+                    self.font_engine.as_ref(),
+                    use_hyphens,
+                );
+                scr.tree.dirty_flags &= !VisualTree::DIRTY_LAYOUT;
+                scr.tree.layout_vars_dirty = false;
+                scr.tree.dirty_flags |= VisualTree::DIRTY_POST_LAYOUT;
+            }
+            if (scr.tree.dirty_flags & VisualTree::DIRTY_POST_LAYOUT) != 0 {
+                scr.tree.dirty_flags &= !VisualTree::DIRTY_POST_LAYOUT;
+                // Sync ScrollViews & Sliders post-layout (`ScreenEvent(12)`!)
+                let order = scr.tree.dfs_preorder(scr.tree.root);
+                for id in order {
+                    if scr.tree.get(id).is_some_and(|c| c.scroll_view.is_some()) {
+                        sync_scroll_view_layout(&mut scr.tree, id);
+                    }
+                    if scr.tree.get(id).is_some_and(|c| c.slider.is_some()) {
+                        sync_slider_visuals(&mut scr.tree, id);
+                    }
+                }
+            }
+            scr.tree.dirty_flags &= !VisualTree::DIRTY_FACTORY_RESET;
+        }
+        scr.tree.dirty_flags = 0;
+        scr.tree.layout_vars_dirty = false;
+        scr.tree.bindings_dirty = false;
+        scr.tree.force_update = false;
+    }
+
+    /// Create and instantiate a screen from `screen_def` (e.g. `"PyreactBase.navigatorScreen00"`).
+    pub fn create_screen(
+        &mut self,
+        screen_id: &str,
+        screen_def: &str,
+        is_hud: bool,
+        push: bool,
+        extra_env: Option<&IndexMap<String, Value>>,
+    ) -> Result<[f32; 2], CoreError> {
+        let env = self.build_env_vars(extra_env);
+        let resolved = self.registry.instantiate_screen(screen_def, &env)?;
+        let tree = VisualTree::from_resolved(
+            screen_id.to_string(),
+            screen_def.to_string(),
+            is_hud,
+            &resolved,
+            &self.lang,
+            Some(&self.registry),
+            &env,
+            "smooth",
+            self.sim_time_s,
+        );
+        self.remove_screen(screen_id);
+        self.screens.insert(
+            screen_id.to_string(),
+            ScreenInstance {
+                tree,
+                anim_ctrl: UIAnimationController::default(),
+                input_state: ScreenInputState::default(),
+                bindings: IndexMap::new(),
+                is_push: push,
+            },
+        );
+        if push {
+            self.push_stack.push(screen_id.to_string());
+        } else if is_hud {
+            self.hud_order.push(screen_id.to_string());
+        } else {
+            self.overlay_order.push(screen_id.to_string());
+        }
+        self.update_visual_tree(screen_id, true);
+        let root_size = self
+            .screens
+            .get(screen_id)
+            .and_then(|s| s.tree.get(s.tree.root))
+            .map(|r| r.size)
+            .unwrap_or_else(|| self.logical_size());
+        Ok(root_size)
+    }
+
+    pub fn pop_screen(&mut self, screen_id: Option<&str>) -> Option<String> {
+        let target = if let Some(sid) = screen_id {
+            if self.push_stack.iter().any(|s| s == sid) {
+                Some(sid.to_string())
+            } else {
+                None
+            }
+        } else {
+            self.push_stack.last().cloned()
+        };
+        if let Some(ref sid) = target {
+            self.remove_screen(sid);
+        }
+        target
+    }
+
+    pub fn remove_screen(&mut self, screen_id: &str) -> bool {
+        let existed = self.screens.shift_remove(screen_id).is_some();
+        self.push_stack.retain(|s| s != screen_id);
+        self.hud_order.retain(|s| s != screen_id);
+        self.overlay_order.retain(|s| s != screen_id);
+        existed
+    }
+
+    /// Advance all active screens by `dt` seconds: fixed `1/60s` animations, variable-dt ScrollView
+    /// physics, per-tick continuous bindings (`always`/`always_when_visible`), and dirty convergence.
+    pub fn tick(&mut self, dt: f32) -> Vec<EngineEvent> {
+        self.frame_index += 1;
+        if dt > 0.0 && dt.is_finite() {
+            self.sim_time_s += dt as f64;
+        }
+        let mut events = Vec::new();
+        let screen_ids: Vec<String> = self.screens.keys().cloned().collect();
+
+        for sid in &screen_ids {
+            let bindings = self.merged_bindings_for(sid);
+            if let Some(scr) = self.screens.get_mut(sid) {
+                if !scr.tree.visible {
+                    continue;
+                }
+                scr.anim_ctrl.tick(&mut scr.tree, sid, dt, &mut events);
+                tick_scroll_views(&mut scr.tree, dt);
+                run_update_bindings(&mut scr.tree, &bindings);
+            }
+            self.update_visual_tree(sid, false);
+        }
+        events
+    }
+
+    /// Build a fresh `DisplayList` across all currently visible screens.
+    pub fn build_current_display_list(
+        &mut self,
+        draw_placeholders: bool,
+    ) -> (DisplayList, Vec<ControlBbox>, usize, usize) {
+        let order = self.render_screen_order();
+        for sid in &order {
+            self.update_visual_tree(sid, false);
+        }
+
+        // Collect raw mutable pointers safely (unique keys guaranteed by `order`)
+        let mut screen_ptrs: Vec<*mut VisualTree> = Vec::with_capacity(order.len());
+        for sid in &order {
+            if let Some(scr) = self.screens.get_mut(sid) {
+                screen_ptrs.push(&mut scr.tree as *mut VisualTree);
+            }
+        }
+        let mut screen_refs: Vec<&mut VisualTree> = screen_ptrs
+            .into_iter()
+            .map(|p| unsafe { &mut *p })
+            .collect();
+
+        let (dl, bboxes, stats) = build_display_list(
+            &mut screen_refs,
+            &self.packs,
+            &mut self.texture_cache,
+            &mut self.textures,
+            self.font_engine.as_ref(),
+            &self.gui_data,
+            draw_placeholders,
+        );
+        (dl, bboxes, stats.sprite_cmds, stats.glyph_cmds)
+    }
+
+    /// Render the current visible screen stack into a PNG file on disk.
+    pub fn render_png(
+        &mut self,
+        out_path: &str,
+        draw_placeholders: bool,
+        bg_rgba: [u8; 4],
+    ) -> Result<Value, CoreError> {
+        let (dl, bboxes, sprite_cmds, glyph_cmds) =
+            self.build_current_display_list(draw_placeholders);
+        let excluded = dl.collect_excluded_masks(&self.gui_data);
+        let mut fb = Framebuffer::with_clear_color(
+            self.gui_data.phys_w,
+            self.gui_data.phys_h,
+            bg_rgba,
+        );
+        rasterize_into(&dl, &self.textures, &self.gui_data, &mut fb);
+
+        let p = Path::new(out_path);
+        if let Some(parent) = p.parent() {
+            if !parent.as_os_str().is_empty() {
+                let _ = fs::create_dir_all(parent);
+            }
+        }
+        fb.save_png(p)?;
+
+        let width = fb.width;
+        let height = fb.height;
+        self.last_display_list = Some(dl);
+        self.last_bboxes = bboxes;
+        self.last_framebuffer = Some(fb);
+        self.last_excluded_masks = excluded.clone();
+
+        Ok(json!({
+            "width": width,
+            "height": height,
+            "sprite_cmds": sprite_cmds,
+            "glyph_cmds": glyph_cmds,
+            "excluded_masks": excluded,
+        }))
+    }
+
+    // ========================================================================
+    // Fast Hot-Path Helpers (for C ABI `mcui_set_*` / `mcui_get_*`)
+    // ========================================================================
+
+    pub fn fast_set_position(&mut self, screen_id: &str, path: &str, x: f32, y: f32) -> bool {
+        let Some(scr) = self.screens.get_mut(screen_id) else {
+            return false;
+        };
+        let Some(id) = scr.tree.get_by_path(path) else {
+            return false;
+        };
+        scr.tree.set_position_modsdk(id, [x, y])
+    }
+
+    pub fn fast_set_size(
+        &mut self,
+        screen_id: &str,
+        path: &str,
+        w: f32,
+        h: f32,
+        resize_children: bool,
+    ) -> bool {
+        let Some(scr) = self.screens.get_mut(screen_id) else {
+            return false;
+        };
+        let Some(id) = scr.tree.get_by_path(path) else {
+            return false;
+        };
+        scr.tree.set_size_modsdk(id, [w, h], resize_children)
+    }
+
+    pub fn fast_set_alpha(&mut self, screen_id: &str, path: &str, alpha: f32) -> bool {
+        let Some(scr) = self.screens.get_mut(screen_id) else {
+            return false;
+        };
+        let Some(id) = scr.tree.get_by_path(path) else {
+            return false;
+        };
+        if let Some(c) = scr.tree.get_mut(id) {
+            c.alpha = alpha;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn fast_set_visible(
+        &mut self,
+        screen_id: &str,
+        path: &str,
+        visible: bool,
+        force_update: bool,
+    ) -> bool {
+        let changed = {
+            let Some(scr) = self.screens.get_mut(screen_id) else {
+                return false;
+            };
+            let Some(id) = scr.tree.get_by_path(path) else {
+                return false;
+            };
+            let ch = scr.tree.set_visible(id, visible);
+            if ch {
+                scr.tree.mark_dirty(VisualTree::DIRTY_LAYOUT);
+                scr.tree.bindings_dirty = true;
+            }
+            ch
+        };
+        // Verified `set_visible_new` (`0x98a8670`): synchronous update when visibility changed & force_update
+        if changed && force_update {
+            self.update_visual_tree(screen_id, true);
+        }
+        true
+    }
+
+    pub fn fast_get_size(&mut self, screen_id: &str, path: &str) -> Option<[f32; 2]> {
+        let scr = self.screens.get(screen_id)?;
+        let id = scr.tree.get_by_path(path)?;
+        scr.tree.get(id).map(|c| c.size)
+    }
+
+    pub fn fast_get_global_position(&mut self, screen_id: &str, path: &str) -> Option<[f32; 2]> {
+        let scr = self.screens.get_mut(screen_id)?;
+        let id = scr.tree.get_by_path(path)?;
+        Some(scr.tree.calculate_global_position(id))
+    }
+
+    // ========================================================================
+    // Universal JSON-RPC Dispatcher (`docs/FFI_PROTOCOL.md` §3)
+    // ========================================================================
+
+    pub fn handle_rpc_json(&mut self, req_json: &str) -> String {
+        let parsed: Result<Value, _> = serde_json::from_str(req_json);
+        let resp = match parsed {
+            Ok(req) => match self.handle_rpc_value(&req) {
+                Ok(data) => json!({ "ok": true, "data": data }),
+                Err(e) => json!({ "ok": false, "error": e.to_string() }),
+            },
+            Err(e) => json!({ "ok": false, "error": format!("Invalid JSON request: {}", e) }),
+        };
+        resp.to_string()
+    }
+
+    pub fn handle_rpc_value(&mut self, req: &Value) -> Result<Value, CoreError> {
+        let op = req
+            .get("op")
+            .and_then(Value::as_str)
+            .ok_or_else(|| CoreError::InvalidArg("missing 'op' field".to_string()))?;
+
+        match op {
+            // ---- A. Viewport & Screen Stack ----
+            "set_viewport" => {
+                let pw = req_u32(req, "phys_width")?;
+                let ph = req_u32(req, "phys_height")?;
+                let gs = req.get("gui_scale").and_then(Value::as_f64).map(|v| v as f32);
+                if let Some(tm) = req.get("touch_mode").and_then(Value::as_bool) {
+                    self.touch_mode = tm;
+                }
+                if let Some(arr) = req.get("safe_area_insets").and_then(Value::as_array) {
+                    if arr.len() >= 4 {
+                        self.safe_area_insets = [
+                            arr[0].as_f64().unwrap_or(0.0) as f32,
+                            arr[1].as_f64().unwrap_or(0.0) as f32,
+                            arr[2].as_f64().unwrap_or(0.0) as f32,
+                            arr[3].as_f64().unwrap_or(0.0) as f32,
+                        ];
+                    }
+                }
+                self.gui_data = compute_gui_data(pw, ph, gs, self.platform);
+                self.sync_default_global_bindings();
+                self.apply_safe_area_to_screens();
+                let sids: Vec<String> = self.screens.keys().cloned().collect();
+                for sid in sids {
+                    self.update_visual_tree(&sid, true);
+                }
+                Ok(json!({
+                    "phys_size": [self.gui_data.phys_w, self.gui_data.phys_h],
+                    "logical_size": [self.gui_data.logical_w, self.gui_data.logical_h],
+                    "gui_scale": self.gui_data.gui_scale,
+                    "inv_gui_scale": self.gui_data.inv_gui_scale,
+                }))
+            }
+            "get_screen_info" => Ok(json!({
+                "phys_size": [self.gui_data.phys_w, self.gui_data.phys_h],
+                "logical_size": [self.gui_data.logical_w, self.gui_data.logical_h],
+                "gui_scale": self.gui_data.gui_scale,
+                "inv_gui_scale": self.gui_data.inv_gui_scale,
+                "touch_mode": self.touch_mode,
+                "platform": self.platform,
+            })),
+            "create_screen" => {
+                let sid = req_str(req, "screen_id")?;
+                let sdef = req_str(req, "screen_def")?;
+                let is_hud = req.get("is_hud").and_then(Value::as_bool).unwrap_or(false);
+                let push = req.get("push").and_then(Value::as_bool).unwrap_or(!is_hud);
+                let extra_env = req.get("env_vars").and_then(Value::as_object).map(|m| {
+                    let mut idx = IndexMap::new();
+                    for (k, v) in m {
+                        idx.insert(k.clone(), v.clone());
+                    }
+                    idx
+                });
+                let root_sz = self.create_screen(sid, sdef, is_hud, push, extra_env.as_ref())?;
+                Ok(json!({ "screen_id": sid, "root_size": root_sz }))
+            }
+            "pop_screen" => {
+                let sid = req.get("screen_id").and_then(Value::as_str);
+                let popped = self.pop_screen(sid);
+                Ok(json!({ "popped": popped }))
+            }
+            "remove_screen" => {
+                let sid = req_str(req, "screen_id")?;
+                Ok(json!({ "removed": self.remove_screen(sid) }))
+            }
+            "set_screen_visible" => {
+                let sid = req_str(req, "screen_id")?;
+                let vis = req_bool(req, "visible")?;
+                if let Some(scr) = self.screens.get_mut(sid) {
+                    scr.tree.visible = vis;
+                    Ok(json!(true))
+                } else {
+                    Ok(json!(false))
+                }
+            }
+            "update_screen" => {
+                let sid = req_str(req, "screen_id")?;
+                let force = req
+                    .get("force_update")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                self.update_visual_tree(sid, force);
+                Ok(json!({ "events": [] }))
+            }
+            "tick" => {
+                let dt = req
+                    .get("dt")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(1.0 / 60.0) as f32;
+                let events = self.tick(dt);
+                Ok(json!({ "events": events }))
+            }
+            "set_global_bindings" => {
+                let sid = req.get("screen_id").and_then(Value::as_str);
+                let bindings = req
+                    .get("bindings")
+                    .and_then(Value::as_object)
+                    .ok_or_else(|| CoreError::InvalidArg("missing 'bindings' object".to_string()))?;
+                if let Some(screen_id) = sid {
+                    if let Some(scr) = self.screens.get_mut(screen_id) {
+                        for (k, v) in bindings {
+                            scr.bindings.insert(k.clone(), v.clone());
+                        }
+                        scr.tree.bindings_dirty = true;
+                    }
+                } else {
+                    for (k, v) in bindings {
+                        self.global_bindings.insert(k.clone(), v.clone());
+                    }
+                    for scr in self.screens.values_mut() {
+                        scr.tree.bindings_dirty = true;
+                    }
+                }
+                Ok(json!(true))
+            }
+
+            // ---- B. Control Tree & Geometry ----
+            "has_control" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let exists = self
+                    .screens
+                    .get(sid)
+                    .is_some_and(|s| s.tree.get_by_path(path).is_some());
+                Ok(json!(exists))
+            }
+            "get_control_type" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let ctype = self
+                    .screens
+                    .get(sid)
+                    .and_then(|s| s.tree.get_by_path(path).and_then(|id| s.tree.get(id)))
+                    .map(|c| c.control_type.clone());
+                Ok(json!(ctype))
+            }
+            "get_children_names" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let names: Vec<String> = self
+                    .screens
+                    .get(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        let ctrl = s.tree.get(id)?;
+                        Some(
+                            ctrl.children
+                                .iter()
+                                .filter_map(|&cid| s.tree.get(cid).map(|c| c.name.clone()))
+                                .collect(),
+                        )
+                    })
+                    .unwrap_or_default();
+                Ok(json!(names))
+            }
+            "clone_control" => {
+                let sid = req_str(req, "screen_id")?;
+                let tmpl_path = req_str(req, "template_path")?;
+                let parent_path = req_str(req, "parent_path")?;
+                let new_name = req_str(req, "new_name")?;
+                let sync_refresh = req
+                    .get("sync_refresh")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let force_update = req
+                    .get("force_update")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let ok = {
+                    let Some(scr) = self.screens.get_mut(sid) else {
+                        return Ok(json!(false));
+                    };
+                    let (Some(tid), Some(pid)) = (
+                        scr.tree.get_by_path(tmpl_path),
+                        scr.tree.get_by_path(parent_path),
+                    ) else {
+                        return Ok(json!(false));
+                    };
+                    scr.tree.clone_subtree(tid, pid, new_name).is_some()
+                };
+                if ok && (sync_refresh || force_update) {
+                    self.update_visual_tree(sid, force_update);
+                }
+                Ok(json!(ok))
+            }
+            "remove_control" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        Some(s.tree.remove_subtree(id))
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "set_visible" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let visible = req_bool(req, "visible")?;
+                let force_update = req
+                    .get("force_update")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                Ok(json!(self.fast_set_visible(sid, path, visible, force_update)))
+            }
+            "get_visible" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let vis = self
+                    .screens
+                    .get(sid)
+                    .and_then(|s| s.tree.get_by_path(path).and_then(|id| s.tree.get(id)))
+                    .is_some_and(|c| c.visible_self);
+                Ok(json!(vis))
+            }
+            "set_layer" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let layer = req_i32(req, "layer")?;
+                let sync_refresh = req
+                    .get("sync_refresh")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let force_update = req
+                    .get("force_update")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        s.tree.get_mut(id)?.layer = layer;
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                if ok && (sync_refresh || force_update) {
+                    self.update_visual_tree(sid, force_update);
+                }
+                Ok(json!(ok))
+            }
+            "get_layer" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let layer = self
+                    .screens
+                    .get(sid)
+                    .and_then(|s| s.tree.get_by_path(path).and_then(|id| s.tree.get(id)))
+                    .map(|c| c.layer)
+                    .unwrap_or(0);
+                Ok(json!(layer))
+            }
+            "set_size" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let sz = req_vec2(req, "size")?;
+                let rc = req
+                    .get("resize_children")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                Ok(json!(self.fast_set_size(sid, path, sz[0], sz[1], rc)))
+            }
+            "get_size" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let sz = self.fast_get_size(sid, path).unwrap_or([0.0, 0.0]);
+                Ok(json!(sz))
+            }
+            "set_full_size" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let axis = if req_str(req, "axis")? == "y" { 1 } else { 0 };
+                let follow = req
+                    .get("follow_type")
+                    .and_then(Value::as_str)
+                    .unwrap_or("none");
+                let rel = req
+                    .get("relative_value")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0) as f32;
+                let abs_v = req
+                    .get("absolute_value")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0) as f32;
+                let fit = req.get("fit").and_then(Value::as_bool).unwrap_or(false);
+                // Quirk #3 (`spec_03` §6.1): does NOT clear `lock_size_by_modsdk`!
+                let expr = build_modsdk_full_axis(axis, follow, rel, abs_v, fit);
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        let l = s.tree.get_mut(id)?.layout.as_mut()?;
+                        *l.size.axis_mut(axis) = expr;
+                        s.tree.mark_dirty(VisualTree::DIRTY_LAYOUT);
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "set_max_size" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let sz = req_vec2(req, "size")?;
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        let c = s.tree.get_mut(id)?;
+                        if sz[0] <= 0.0 && sz[1] <= 0.0 {
+                            if let Some(l) = &mut c.layout {
+                                l.max_size = None;
+                            }
+                            c.max_size_solved = [DEFAULT_MAX_BOUND, DEFAULT_MAX_BOUND];
+                        } else {
+                            if let Some(l) = &mut c.layout {
+                                l.max_size = Some(LayoutAxisPair::pixels(sz[0], sz[1]));
+                            }
+                            c.max_size_solved = [
+                                if sz[0] > 0.0 { sz[0] } else { DEFAULT_MAX_BOUND },
+                                if sz[1] > 0.0 { sz[1] } else { DEFAULT_MAX_BOUND },
+                            ];
+                        }
+                        s.tree.mark_dirty(VisualTree::DIRTY_LAYOUT);
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "set_min_size" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let sz = req_vec2(req, "size")?;
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        let c = s.tree.get_mut(id)?;
+                        if sz[0] <= 0.0 && sz[1] <= 0.0 {
+                            if let Some(l) = &mut c.layout {
+                                l.min_size = None;
+                            }
+                            c.min_size_solved = [DEFAULT_MIN_BOUND, DEFAULT_MIN_BOUND];
+                        } else {
+                            if let Some(l) = &mut c.layout {
+                                l.min_size = Some(LayoutAxisPair::pixels(sz[0], sz[1]));
+                            }
+                            c.min_size_solved = sz;
+                        }
+                        s.tree.mark_dirty(VisualTree::DIRTY_LAYOUT);
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "set_position" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let pos = req_vec2(req, "pos")?;
+                Ok(json!(self.fast_set_position(sid, path, pos[0], pos[1])))
+            }
+            "get_position" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let pos = self
+                    .screens
+                    .get(sid)
+                    .and_then(|s| s.tree.get_by_path(path).and_then(|id| s.tree.get(id)))
+                    .map(|c| c.position)
+                    .unwrap_or([0.0, 0.0]);
+                Ok(json!(pos))
+            }
+            "set_full_position" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let axis = if req_str(req, "axis")? == "y" { 1 } else { 0 };
+                let follow = req
+                    .get("follow_type")
+                    .and_then(Value::as_str)
+                    .unwrap_or("none");
+                let rel = req
+                    .get("relative_value")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0) as f32;
+                let abs_v = req
+                    .get("absolute_value")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0) as f32;
+                // Quirk #3b (`spec_03` §6.1): does NOT clear `lock_pos_by_modsdk`!
+                let expr = build_modsdk_full_axis(axis, follow, rel, abs_v, false);
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        let l = s.tree.get_mut(id)?.layout.as_mut()?;
+                        *l.offset.axis_mut(axis) = expr;
+                        s.tree.mark_dirty(VisualTree::DIRTY_LAYOUT);
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "get_global_position" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let gp = self.fast_get_global_position(sid, path).unwrap_or([0.0, 0.0]);
+                Ok(json!(gp))
+            }
+            "set_anchor_from" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let anchor = Anchor::from_str_name(req_str(req, "anchor")?);
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        s.tree.get_mut(id)?.layout.as_mut()?.anchor_from = anchor;
+                        s.tree.mark_dirty(VisualTree::DIRTY_LAYOUT);
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "set_anchor_to" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let anchor = Anchor::from_str_name(req_str(req, "anchor")?);
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        s.tree.get_mut(id)?.layout.as_mut()?.anchor_to = anchor;
+                        s.tree.mark_dirty(VisualTree::DIRTY_LAYOUT);
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "set_clip_children" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let clips = req_bool(req, "clips")?;
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        s.tree.get_mut(id)?.clips_children = clips;
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "set_clip_offset" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let off = req_vec2(req, "offset")?;
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        s.tree.get_mut(id)?.clip_offset = off;
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "set_alpha" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let alpha = req_f32(req, "alpha")?;
+                Ok(json!(self.fast_set_alpha(sid, path, alpha)))
+            }
+            "get_alpha" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let a = self
+                    .screens
+                    .get(sid)
+                    .and_then(|s| s.tree.get_by_path(path).and_then(|id| s.tree.get(id)))
+                    .map(|c| c.alpha)
+                    .unwrap_or(1.0);
+                Ok(json!(a))
+            }
+            "set_touch_enable" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let enabled = req_bool(req, "enabled")?;
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        s.tree.set_enabled(id, enabled);
+                        let is_btn = s.tree.get(id).is_some_and(|c| c.button.is_some());
+                        let is_edit = s.tree.get(id).is_some_and(|c| c.text_edit.is_some());
+                        if is_btn {
+                            // Spec 05 §2.2 & `_button.py`: `SetTouchEnable` resets visual state to `/default`!
+                            reset_button_visual_to_default(&mut s.tree, id);
+                        }
+                        if is_edit && !enabled {
+                            set_text_edit_selected(&mut s.tree, id, false);
+                            if s.input_state.selected_text_edit == Some(id) {
+                                s.input_state.selected_text_edit = None;
+                            }
+                        }
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "get_property_bag" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let bag = self
+                    .screens
+                    .get(sid)
+                    .and_then(|s| s.tree.get_by_path(path).and_then(|id| s.tree.get(id)))
+                    .map(|c| {
+                        let mut m = serde_json::Map::new();
+                        for (k, v) in &c.property_bag {
+                            m.insert(k.clone(), v.clone());
+                        }
+                        Value::Object(m)
+                    })
+                    .unwrap_or_else(|| json!({}));
+                Ok(bag)
+            }
+            "set_property_bag" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let bag = req
+                    .get("bag")
+                    .and_then(Value::as_object)
+                    .ok_or_else(|| CoreError::InvalidArg("missing 'bag' object".to_string()))?;
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        let c = s.tree.get_mut(id)?;
+                        for (k, v) in bag {
+                            c.property_bag.insert(k.clone(), v.clone());
+                        }
+                        // Sync slider steps/value when set via PropertyBag (PyreactMC Slider contract!)
+                        if let Some(steps) = bag.get("#slider_steps").and_then(Value::as_i64) {
+                            if let Some(sl) = &mut c.slider {
+                                sl.slider_steps = steps.max(1) as i32;
+                                sl.stepped = sl.slider_steps > 1;
+                            }
+                        }
+                        if let Some(sv) = bag.get("#slider_value").and_then(Value::as_f64) {
+                            set_slider_value_internal(&mut s.tree, id, sv as f32);
+                        }
+                        s.tree.bindings_dirty = true;
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+
+            // ---- C. Typed Control Ops ----
+            "set_text" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let text = req.get("text").and_then(Value::as_str).unwrap_or("");
+                let sync_size = req
+                    .get("sync_size")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let use_hyphens = self.language_uses_hyphens();
+                let mut out_size = [0.0_f32, 0.0_f32];
+                if let Some(scr) = self.screens.get_mut(sid) {
+                    if let Some(id) = scr.tree.get_by_path(path) {
+                        if let Some(tc) = scr.tree.get_mut(id).and_then(|c| c.text.as_mut()) {
+                            tc.raw_text = text.to_string();
+                            tc.resolved_text = text.to_string();
+                            tc.wrapped_text = text.to_string();
+                            tc.text_dirty = true;
+                        }
+                        // Quirk #5 (`spec_03` §6.1): `sync_size=True` synchronously measures & updates size!
+                        if sync_size {
+                            if let Some(ref fe) = self.font_engine {
+                                if let Some(sz) =
+                                    measure_text_control(&mut scr.tree, id, fe, use_hyphens)
+                                {
+                                    out_size = sz;
+                                }
+                            } else if let Some(c) = scr.tree.get_mut(id) {
+                                // Fallback approximate measurement when no FontEngine is loaded
+                                let w = (text.chars().count() as f32) * 6.0;
+                                let h = if text.is_empty() { 0.0 } else { 10.0 };
+                                c.size = [w, h];
+                                out_size = [w, h];
+                            }
+                        } else if let Some(c) = scr.tree.get(id) {
+                            out_size = c.size;
+                            scr.tree.mark_dirty(VisualTree::DIRTY_LAYOUT);
+                        }
+                    }
+                }
+                Ok(json!({ "size": out_size }))
+            }
+            "get_text" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let t = self
+                    .screens
+                    .get(sid)
+                    .and_then(|s| s.tree.get_by_path(path).and_then(|id| s.tree.get(id)))
+                    .and_then(|c| c.text.as_ref())
+                    .map(|tc| tc.resolved_text.clone())
+                    .unwrap_or_default();
+                Ok(json!(t))
+            }
+            "set_text_color" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let col = req_rgb3(req, "color")?;
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        let tc = s.tree.get_mut(id)?.text.as_mut()?;
+                        tc.color[0] = col[0];
+                        tc.color[1] = col[1];
+                        tc.color[2] = col[2];
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "set_text_font_size" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let scale = req_f32(req, "scale")?;
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        let tc = s.tree.get_mut(id)?.text.as_mut()?;
+                        tc.font_scale_factor = scale;
+                        tc.base_font_scale_factor = scale;
+                        tc.text_dirty = true;
+                        s.tree.mark_dirty(VisualTree::DIRTY_LAYOUT);
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "set_text_line_padding" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let pad = req_f32(req, "padding")?;
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        let tc = s.tree.get_mut(id)?.text.as_mut()?;
+                        tc.line_padding = pad;
+                        tc.text_dirty = true;
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "set_text_alignment" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let align = TextAlignment::from_str_name(req_str(req, "alignment")?);
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        s.tree.get_mut(id)?.text.as_mut()?.alignment = align;
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "set_text_shadow" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let en = req_bool(req, "enabled")?;
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        s.tree.get_mut(id)?.text.as_mut()?.shadow = en;
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "set_text_font" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let ftype = req_str(req, "font_type")?;
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        let tc = s.tree.get_mut(id)?.text.as_mut()?;
+                        tc.font_type = ftype.to_string();
+                        tc.text_dirty = true;
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "set_sprite" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let tex = req_str(req, "texture")?;
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        s.tree.get_mut(id)?.sprite.as_mut()?.texture = tex.to_string();
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "set_sprite_color" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let col = req_rgb3(req, "color")?;
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        let sp = s.tree.get_mut(id)?.sprite.as_mut()?;
+                        sp.color[0] = col[0];
+                        sp.color[1] = col[1];
+                        sp.color[2] = col[2];
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "set_sprite_uv" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let uv = req_vec2(req, "uv")?;
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        s.tree.get_mut(id)?.sprite.as_mut()?.uv = Some(uv);
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "set_sprite_uv_size" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let uvs = req_vec2(req, "uv_size")?;
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        let sp = s.tree.get_mut(id)?.sprite.as_mut()?;
+                        sp.uv_size = if uvs[0] == 0.0 && uvs[1] == 0.0 {
+                            None
+                        } else {
+                            Some(uvs)
+                        };
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "set_rotate_pivot" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let pv = req_vec2(req, "pivot")?;
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        s.tree.get_mut(id)?.sprite.as_mut()?.rotate_pivot = pv;
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "rotate_sprite" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let delta = req_f32(req, "delta_deg")?;
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        s.tree.get_mut(id)?.sprite.as_mut()?.rotate_angle += delta;
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "set_rotate_angle" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let angle = req_f32(req, "angle_deg")?;
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        s.tree.get_mut(id)?.sprite.as_mut()?.rotate_angle = angle;
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "set_sprite_gray" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let gray = req_bool(req, "gray")?;
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        s.tree.get_mut(id)?.sprite.as_mut()?.grayscale = gray;
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "set_sprite_clip_ratio" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let ratio = req_f32(req, "ratio")?;
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        s.tree.get_mut(id)?.sprite.as_mut()?.clip_ratio = ratio;
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "set_clip_direction" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let dir = ClipDirection::from_str_name(req_str(req, "direction")?);
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        s.tree.get_mut(id)?.sprite.as_mut()?.clip_direction = dir;
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "set_image_adaption_type" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let mode = req_str(req, "adaption_type")?;
+                let ns = req
+                    .get("nine_slice_data")
+                    .and_then(Value::as_array)
+                    .filter(|a| a.len() >= 4)
+                    .map(|a| {
+                        [
+                            a[0].as_f64().unwrap_or(0.0) as f32, // L
+                            a[1].as_f64().unwrap_or(0.0) as f32, // R
+                            a[2].as_f64().unwrap_or(0.0) as f32, // T
+                            a[3].as_f64().unwrap_or(0.0) as f32, // B
+                        ]
+                    });
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        let sp = s.tree.get_mut(id)?.sprite.as_mut()?;
+                        match mode {
+                            "normal" => {
+                                sp.keep_ratio = true;
+                                sp.fill = false;
+                                sp.is_new_nine_slice = false;
+                                sp.nineslice_size = [0.0; 4];
+                                sp.has_explicit_nineslice = false;
+                            }
+                            "filled" => {
+                                sp.keep_ratio = false;
+                                sp.fill = true;
+                                sp.is_new_nine_slice = false;
+                                sp.nineslice_size = [0.0; 4];
+                                sp.has_explicit_nineslice = false;
+                            }
+                            "oldNineSlice" => {
+                                // ModSDK order (L, R, T, B) truncated to i32 (`0x98b6f40`)
+                                let [l, r, t, b] = ns.unwrap_or([0.0; 4]);
+                                sp.keep_ratio = false;
+                                sp.fill = false;
+                                sp.is_new_nine_slice = true;
+                                sp.nine_slice_left = (l as i32) as f32;
+                                sp.nine_slice_right = (r as i32) as f32;
+                                sp.nine_slice_top = (t as i32) as f32;
+                                sp.nine_slice_bottom = (b as i32) as f32;
+                                sp.has_explicit_nineslice = false;
+                            }
+                            "originNineSlice" => {
+                                // Quirk #4 (`0x98b7038`): SWAPS ModSDK `(L, R, T, B)` into Bedrock `[L, T, R, B]`!
+                                let [l, r, t, b] = ns.unwrap_or([0.0; 4]);
+                                sp.keep_ratio = false;
+                                sp.fill = false;
+                                sp.is_new_nine_slice = false;
+                                sp.nineslice_size = [l, t, r, b];
+                                sp.has_explicit_nineslice = [l, t, r, b].iter().any(|&v| v != 0.0);
+                            }
+                            _ => return Some(false),
+                        }
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "add_touch_event_params" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let is_swallow = req
+                    .get("is_swallow")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        let c = s.tree.get_mut(id)?;
+                        let ic = c.input.get_or_insert_with(Default::default);
+                        ic.is_swallow = is_swallow;
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "set_toggle_state" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let checked = req_bool(req, "checked")?;
+                let mut evs = Vec::new();
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        set_toggle_state_internal(&mut s.tree, id, checked, sid, &mut evs);
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "get_toggle_state" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let st = self
+                    .screens
+                    .get(sid)
+                    .and_then(|s| s.tree.get_by_path(path).and_then(|id| s.tree.get(id)))
+                    .and_then(|c| c.toggle.as_ref())
+                    .is_some_and(|t| t.checked);
+                Ok(json!(st))
+            }
+            "set_slider_value" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let val = req_f32(req, "value")?;
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        set_slider_value_internal(&mut s.tree, id, val);
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "get_slider_value" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let v = self
+                    .screens
+                    .get(sid)
+                    .and_then(|s| s.tree.get_by_path(path).and_then(|id| s.tree.get(id)))
+                    .and_then(|c| c.slider.as_ref())
+                    .map(|sl| sl.current_value())
+                    .unwrap_or(0.0);
+                Ok(json!(v))
+            }
+            "set_edit_text" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let text = req.get("text").and_then(Value::as_str).unwrap_or("");
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        set_text_edit_content(&mut s.tree, id, text);
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "get_edit_text" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let t = self
+                    .screens
+                    .get(sid)
+                    .and_then(|s| s.tree.get_by_path(path).and_then(|id| s.tree.get(id)))
+                    .and_then(|c| c.text_edit.as_ref())
+                    .map(|te| te.text.clone())
+                    .unwrap_or_default();
+                Ok(json!(t))
+            }
+            "set_edit_max_length" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let ml = req_u32(req, "max_length")?;
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        s.tree.get_mut(id)?.text_edit.as_mut()?.max_length = ml;
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "set_scroll_pos" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let pos = req_f32(req, "pos")?;
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        set_scroll_pos_internal(&mut s.tree, id, pos);
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "get_scroll_pos" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let pos = self
+                    .screens
+                    .get(sid)
+                    .and_then(|s| s.tree.get_by_path(path).and_then(|id| s.tree.get(id)))
+                    .and_then(|c| c.scroll_view.as_ref())
+                    .map(|sv| sv.scroll_pos)
+                    .unwrap_or(0.0);
+                Ok(json!(pos))
+            }
+            "set_scroll_percent" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let pct = req_f32(req, "percent")?.clamp(0.0, 100.0);
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        let axis = scroll_view_axis(&s.tree, id);
+                        let (vp, content, _, _, _) = resolve_scroll_parts(&s.tree, id);
+                        let vp_ext = vp
+                            .and_then(|i| s.tree.get(i))
+                            .map(|c| c.size[axis])
+                            .unwrap_or(0.0);
+                        let c_ext = content
+                            .and_then(|i| s.tree.get(i))
+                            .map(|c| c.size[axis])
+                            .unwrap_or(0.0);
+                        let max_scroll = (c_ext - vp_ext).max(0.0);
+                        set_scroll_pos_internal(&mut s.tree, id, max_scroll * (pct / 100.0));
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "get_scroll_percent" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let pct = self
+                    .screens
+                    .get(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        let sv = s.tree.get(id)?.scroll_view.as_ref()?;
+                        let axis = scroll_view_axis(&s.tree, id);
+                        let (vp, content, _, _, _) = resolve_scroll_parts(&s.tree, id);
+                        let vp_ext = vp
+                            .and_then(|i| s.tree.get(i))
+                            .map(|c| c.size[axis])
+                            .unwrap_or(0.0);
+                        let c_ext = content
+                            .and_then(|i| s.tree.get(i))
+                            .map(|c| c.size[axis])
+                            .unwrap_or(0.0);
+                        let max_scroll = (c_ext - vp_ext).max(0.0);
+                        if max_scroll <= 0.0 {
+                            Some(0.0_f32)
+                        } else {
+                            Some((sv.scroll_pos / max_scroll * 100.0).clamp(0.0, 100.0))
+                        }
+                    })
+                    .unwrap_or(0.0);
+                Ok(json!(pct))
+            }
+            "get_scroll_content_path" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let content_path = self.screens.get(sid).and_then(|s| {
+                    let id = s.tree.get_by_path(path)?;
+                    let (_, content, _, _, _) = resolve_scroll_parts(&s.tree, id);
+                    content.map(|cid| s.tree.get_path(cid))
+                });
+                Ok(json!(content_path))
+            }
+            "set_grid_dimension" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let dims = req
+                    .get("dims")
+                    .and_then(Value::as_array)
+                    .filter(|a| a.len() >= 2)
+                    .ok_or_else(|| CoreError::InvalidArg("missing 'dims' [cols, rows]".to_string()))?;
+                let cols = dims[0].as_i64().unwrap_or(0) as i32;
+                let rows = dims[1].as_i64().unwrap_or(0) as i32;
+                let env = self.build_env_vars(None);
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        let g = s.tree.get_mut(id)?.grid.as_mut()?;
+                        g.grid_dimensions = [cols, rows];
+                        g.needs_refresh = true;
+                        refresh_grid_items(&mut s.tree, id, Some(&self.registry), &env);
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "set_stack_grid_item_count" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let count = req_u32(req, "count")? as i32;
+                let env = self.build_env_vars(None);
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        let g = s.tree.get_mut(id)?.grid.as_mut()?;
+                        g.maximum_grid_items = count;
+                        if g.rescaling_type == crate::layout::Orientation::None {
+                            let cols = g.grid_dimensions[0].max(1);
+                            let rows = (count + cols - 1) / cols;
+                            g.grid_dimensions = [cols, rows];
+                        }
+                        g.needs_refresh = true;
+                        refresh_grid_items(&mut s.tree, id, Some(&self.registry), &env);
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "set_custom_item" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let item_name = req_str(req, "item_name")?;
+                let aux = req.get("aux").and_then(Value::as_i64).unwrap_or(0) as i32;
+                let ench = req
+                    .get("is_enchanted")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let user_data = req.get("user_data").cloned();
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        let c = s.tree.get_mut(id)?;
+                        let cr = c.custom_render.get_or_insert_with(|| {
+                            crate::control::CustomRenderComponent {
+                                renderer: "inventory_item_renderer".to_string(),
+                                ..Default::default()
+                            }
+                        });
+                        cr.item_name = Some(item_name.to_string());
+                        cr.item_aux = aux;
+                        cr.item_enchanted = ench;
+                        cr.item_user_data = user_data;
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "set_custom_paper_doll" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let rtype = req_str(req, "render_type")?;
+                let params = req.get("params").cloned();
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        let c = s.tree.get_mut(id)?;
+                        let cr = c.custom_render.get_or_insert_with(|| {
+                            crate::control::CustomRenderComponent {
+                                renderer: "netease_paper_doll_renderer".to_string(),
+                                ..Default::default()
+                            }
+                        });
+                        cr.paper_doll_type = Some(rtype.to_string());
+                        cr.paper_doll_params = params;
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+
+            // ---- D. Animations & Sounds ----
+            "register_ui_animations" => {
+                let json_str = req_str(req, "json_str")?;
+                let overwrite = req
+                    .get("overwrite")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                let val = mcui_json::parse_jsonc(json_str)?;
+                let Some(obj) = val.as_object() else {
+                    return Ok(json!(false));
+                };
+                let Some(ns) = obj.get("namespace").and_then(Value::as_str) else {
+                    return Ok(json!(false));
+                };
+                if !overwrite {
+                    for k in obj.keys() {
+                        if k != "namespace" {
+                            let local = k.split('@').next().unwrap_or(k);
+                            if self.registry.get_template(ns, local).is_some() {
+                                return Ok(json!(false));
+                            }
+                        }
+                    }
+                }
+                self.registry.load_ui_str(json_str)?;
+                Ok(json!(true))
+            }
+            "add_property_anim" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let anim_name = req_str(req, "anim_name")?;
+                let env = self.build_env_vars(None);
+                let trimmed = anim_name.strip_prefix('@').unwrap_or(anim_name);
+                let (ns, tmpl) = trimmed
+                    .split_once('.')
+                    .unwrap_or(("common", trimmed));
+                let resolved_props = match self.registry.resolve_template_object(ns, tmpl, &env) {
+                    Ok(p) => p,
+                    Err(_) => return Ok(json!(false)),
+                };
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        let owner_alpha = s.tree.get(id)?.alpha;
+                        let mut anim = UiAnimation::from_props(
+                            tmpl,
+                            &resolved_props,
+                            owner_alpha,
+                            Some(&self.registry),
+                            ns,
+                            &env,
+                            0,
+                        )?;
+                        anim.play_state = 1; // paused until play_property_anim
+                        let ac = s.tree.get_mut(id)?.animation.get_or_insert_with(Default::default);
+                        ac.animations.push(anim);
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "play_property_anim" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let anim_name = req_str(req, "anim_name")?;
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        Some(s.tree.get_mut(id)?.animation.as_mut()?.play(anim_name))
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "pause_property_anim" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let anim_name = req_str(req, "anim_name")?;
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        Some(s.tree.get_mut(id)?.animation.as_mut()?.pause(anim_name))
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "stop_property_anim" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let anim_name = req_str(req, "anim_name")?;
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        Some(AnimationComponent::stop(&mut s.tree, id, anim_name))
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "remove_property_anim" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let anim_name = req_str(req, "anim_name")?;
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        Some(s.tree.get_mut(id)?.animation.as_mut()?.remove(anim_name))
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "reset_animation" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        AnimationComponent::reset_all(&mut s.tree, id);
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "set_ui_sound_cancel" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        let c = s.tree.get_mut(id)?;
+                        if let Some(sc) = &mut c.sound {
+                            sc.cancelled = true;
+                        }
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "record_custom_sound" => {
+                let name = req_str(req, "name")?;
+                let volume = req.get("volume").and_then(Value::as_f64).unwrap_or(1.0) as f32;
+                let pitch = req.get("pitch").and_then(Value::as_f64).unwrap_or(1.0) as f32;
+                let _loop_flag = req.get("loop").and_then(Value::as_bool).unwrap_or(false);
+                let exists = self.sound_defs.contains(name);
+                let handle = self.sound_recorder.record_custom(
+                    self.frame_index,
+                    self.sim_time_s,
+                    name,
+                    volume,
+                    pitch,
+                    exists,
+                );
+                Ok(json!(handle))
+            }
+            "get_sound_log" => {
+                let clear = req.get("clear").and_then(Value::as_bool).unwrap_or(false);
+                let entries = self.sound_recorder.take_or_clone(clear);
+                Ok(json!(entries))
+            }
+
+            // ---- E. Input Injection ----
+            "inject_pointer_move" => {
+                let px = req_f32(req, "phys_x")?;
+                let py = req_f32(req, "phys_y")?;
+                let lpos = [
+                    px * self.gui_data.inv_gui_scale,
+                    py * self.gui_data.inv_gui_scale,
+                ];
+                let mut events = Vec::new();
+                let mode = self.input_mode();
+                if let Some(sid) = self.top_input_screen_id() {
+                    if let Some(scr) = self.screens.get_mut(&sid) {
+                        handle_pointer_move(
+                            &mut scr.tree,
+                            &mut scr.input_state,
+                            mode,
+                            &sid,
+                            lpos,
+                            &mut events,
+                        );
+                    }
+                }
+                Ok(json!({ "events": events }))
+            }
+            "inject_pointer_down" => {
+                let px = req_f32(req, "phys_x")?;
+                let py = req_f32(req, "phys_y")?;
+                let button = req.get("button").and_then(Value::as_i64).unwrap_or(0) as i32;
+                let lpos = [
+                    px * self.gui_data.inv_gui_scale,
+                    py * self.gui_data.inv_gui_scale,
+                ];
+                let mut events = Vec::new();
+                let mode = self.input_mode();
+                let frame = self.frame_index;
+                let now_s = self.sim_time_s;
+                if let Some(sid) = self.top_input_screen_id() {
+                    if let Some(scr) = self.screens.get_mut(&sid) {
+                        handle_pointer_down(
+                            &mut scr.tree,
+                            &mut scr.input_state,
+                            mode,
+                            &sid,
+                            lpos,
+                            button,
+                            frame,
+                            now_s,
+                            &mut self.sound_recorder,
+                            &mut events,
+                        );
+                    }
+                    self.update_visual_tree(&sid, false);
+                }
+                Ok(json!({ "events": events }))
+            }
+            "inject_pointer_up" => {
+                let px = req_f32(req, "phys_x")?;
+                let py = req_f32(req, "phys_y")?;
+                let button = req.get("button").and_then(Value::as_i64).unwrap_or(0) as i32;
+                let lpos = [
+                    px * self.gui_data.inv_gui_scale,
+                    py * self.gui_data.inv_gui_scale,
+                ];
+                let mut events = Vec::new();
+                let mode = self.input_mode();
+                let now_s = self.sim_time_s;
+                if let Some(sid) = self.top_input_screen_id() {
+                    if let Some(scr) = self.screens.get_mut(&sid) {
+                        handle_pointer_up(
+                            &mut scr.tree,
+                            &mut scr.input_state,
+                            mode,
+                            &sid,
+                            lpos,
+                            button,
+                            now_s,
+                            &mut events,
+                        );
+                    }
+                    self.update_visual_tree(&sid, false);
+                }
+                Ok(json!({ "events": events }))
+            }
+            "inject_wheel" => {
+                let px = req_f32(req, "phys_x")?;
+                let py = req_f32(req, "phys_y")?;
+                let dy = req_f32(req, "delta_y")?;
+                let lpos = [
+                    px * self.gui_data.inv_gui_scale,
+                    py * self.gui_data.inv_gui_scale,
+                ];
+                if let Some(sid) = self.top_input_screen_id() {
+                    if let Some(scr) = self.screens.get_mut(&sid) {
+                        handle_wheel(&mut scr.tree, lpos, dy);
+                    }
+                }
+                Ok(json!({ "events": [] }))
+            }
+            "inject_key" => {
+                let key_code = req_i32(req, "key_code")?;
+                let is_down = req_bool(req, "is_down")?;
+                let text = req.get("text").and_then(Value::as_str);
+                let mut events = Vec::new();
+                if let Some(sid) = self.top_input_screen_id() {
+                    if let Some(scr) = self.screens.get_mut(&sid) {
+                        handle_key(
+                            &mut scr.tree,
+                            &mut scr.input_state,
+                            &sid,
+                            key_code,
+                            is_down,
+                            text,
+                            self.font_engine.as_ref(),
+                            &mut events,
+                        );
+                    }
+                    self.update_visual_tree(&sid, false);
+                }
+                Ok(json!({ "events": events }))
+            }
+
+            // ---- F. Rendering, Introspection & Diff ----
+            "render_png" => {
+                let out_path = req_str(req, "out_path")?;
+                let draw_ph = req
+                    .get("draw_placeholders")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let bg_rgba = req
+                    .get("bg_rgba")
+                    .and_then(Value::as_array)
+                    .filter(|a| a.len() >= 4)
+                    .map(|a| {
+                        [
+                            a[0].as_u64().unwrap_or(0).min(255) as u8,
+                            a[1].as_u64().unwrap_or(0).min(255) as u8,
+                            a[2].as_u64().unwrap_or(0).min(255) as u8,
+                            a[3].as_u64().unwrap_or(255).min(255) as u8,
+                        ]
+                    })
+                    .unwrap_or([0, 0, 0, 255]);
+                self.render_png(out_path, draw_ph, bg_rgba)
+            }
+            "dump_tree" => {
+                let sid = req_str(req, "screen_id")?;
+                self.update_visual_tree(sid, false);
+                let scr = self
+                    .screens
+                    .get_mut(sid)
+                    .ok_or_else(|| CoreError::ScreenNotFound(sid.to_string()))?;
+                scr.tree.recompute_all_global_positions();
+                Ok(dump_control_json(&scr.tree, scr.tree.root))
+            }
+            "explain_pixel" => {
+                let px = req_u32(req, "phys_x")?;
+                let py = req_u32(req, "phys_y")?;
+                if self.last_display_list.is_none() {
+                    let (dl, bboxes, _, _) = self.build_current_display_list(false);
+                    self.last_display_list = Some(dl);
+                    self.last_bboxes = bboxes;
+                }
+                let hits = explain_pixel(
+                    self.last_display_list.as_ref().unwrap(),
+                    &self.textures,
+                    &self.gui_data,
+                    px,
+                    py,
+                );
+                let formatted: Vec<Value> = hits
+                    .into_iter()
+                    .map(|h| {
+                        let kind_str = match h.kind {
+                            PixelHitKind::Sprite => "sprite",
+                            PixelHitKind::Glyph => "glyph",
+                            PixelHitKind::Placeholder => "placeholder",
+                        };
+                        let tex_or_text = h
+                            .texture_path
+                            .or(h.renderer)
+                            .unwrap_or_default();
+                        json!({
+                            "control_path": h.control_path,
+                            "kind": kind_str,
+                            "layer": h.layer,
+                            "rect_logical": h.rect_logical,
+                            "texture_or_text": tex_or_text,
+                            "color": h.color,
+                            "sampled_rgba": h.sampled_rgba,
+                            "nineslice": h.nineslice,
+                            "bilinear": h.bilinear,
+                        })
+                    })
+                    .collect();
+                Ok(json!(formatted))
+            }
+            "explain_layout" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                self.update_visual_tree(sid, false);
+                let scr = self
+                    .screens
+                    .get_mut(sid)
+                    .ok_or_else(|| CoreError::ScreenNotFound(sid.to_string()))?;
+                let id = scr
+                    .tree
+                    .get_by_path(path)
+                    .ok_or_else(|| CoreError::ControlNotFound(path.to_string()))?;
+                let gpos = scr.tree.calculate_global_position(id);
+                let c = scr.tree.get(id).unwrap();
+                let l = c.layout.as_ref();
+                Ok(json!({
+                    "anchor_from": l.map(|x| x.anchor_from.as_str()).unwrap_or("center"),
+                    "anchor_to": l.map(|x| x.anchor_to.as_str()).unwrap_or("center"),
+                    "offset": l.map(|x| [x.offset.x.format_debug(), x.offset.y.format_debug()]),
+                    "size_spec": l.map(|x| [x.size.x.format_debug(), x.size.y.format_debug()]),
+                    "min_size": c.min_size_solved,
+                    "max_size": c.max_size_solved,
+                    "solved_pos": c.position,
+                    "solved_size": c.size,
+                    "global_pos": gpos,
+                    "lock_size": c.lock_size_by_modsdk,
+                    "lock_pos": c.lock_pos_by_modsdk,
+                }))
+            }
+            "diff_png" => {
+                let ref_path = req_str(req, "ref_png_path")?;
+                let actual_path = req.get("actual_png_path").and_then(Value::as_str);
+                let montage_out = req.get("montage_out_path").and_then(Value::as_str);
+                let threshold = req.get("threshold").and_then(Value::as_u64).unwrap_or(2) as u8;
+                let max_clusters = req
+                    .get("max_clusters")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(6) as usize;
+                let use_excluded = req
+                    .get("use_excluded_masks")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+
+                let ref_fb = Framebuffer::load_png(ref_path)?;
+                let actual_fb = if let Some(ap) = actual_path {
+                    Framebuffer::load_png(ap)?
+                } else if let Some(ref fb) = self.last_framebuffer {
+                    fb.clone()
+                } else {
+                    return Err(CoreError::InvalidArg(
+                        "no actual_png_path supplied and no framebuffer has been rendered yet"
+                            .to_string(),
+                    ));
+                };
+
+                let explicit_masks: Option<Vec<ExcludedRect>> = req
+                    .get("excluded_masks")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok());
+                let explicit_bboxes: Option<Vec<ControlBbox>> = req
+                    .get("control_bboxes")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok());
+
+                let excluded = if !use_excluded {
+                    &[][..]
+                } else if let Some(ref m) = explicit_masks {
+                    m.as_slice()
+                } else {
+                    self.last_excluded_masks.as_slice()
+                };
+                let bboxes = match explicit_bboxes {
+                    Some(ref b) => b.as_slice(),
+                    None => self.last_bboxes.as_slice(),
+                };
+                let cfg = DiffConfig {
+                    channel_threshold: threshold,
+                    max_clusters,
+                    montage_top_k: max_clusters,
+                    ..DiffConfig::default()
+                };
+                let report = compute_diff(&actual_fb, &ref_fb, excluded, bboxes, &cfg)?;
+
+                let saved_montage = if let Some(mpath) = montage_out {
+                    let montage_fb = render_diff_montage(&actual_fb, &ref_fb, &report, &cfg)?;
+                    let p = Path::new(mpath);
+                    if let Some(parent) = p.parent() {
+                        if !parent.as_os_str().is_empty() {
+                            let _ = fs::create_dir_all(parent);
+                        }
+                    }
+                    montage_fb.save_png(p)?;
+                    Some(mpath.to_string())
+                } else {
+                    None
+                };
+
+                Ok(json!({
+                    "global": report.global,
+                    "worst_controls": report.control_stats,
+                    "clusters": report.clusters,
+                    "excluded_masks": report.excluded_masks,
+                    "threshold": report.threshold,
+                    "montage_path": saved_montage,
+                }))
+            }
+            other => Err(CoreError::UnknownOp(other.to_string())),
+        }
+    }
+}
+
+fn compute_gui_data(phys_w: u32, phys_h: u32, gui_scale: Option<f32>, platform: i32) -> GuiData {
+    match gui_scale {
+        Some(s) if s.is_finite() && s > 0.0 => GuiData::new(phys_w, phys_h, s),
+        _ => {
+            if platform == 0 {
+                GuiData::auto_desktop(phys_w, phys_h, 0)
+            } else {
+                GuiData::auto_mobile(phys_w, phys_h, 326.0, 0)
+            }
+        }
+    }
+}
+
+fn dump_control_json(tree: &VisualTree, id: ControlId) -> Value {
+    let Some(c) = tree.get(id) else {
+        return Value::Null;
+    };
+    let children: Vec<Value> = c
+        .children
+        .iter()
+        .map(|&cid| dump_control_json(tree, cid))
+        .collect();
+    let mut obj = serde_json::Map::new();
+    obj.insert("path".to_string(), json!(tree.get_path(id)));
+    obj.insert("name".to_string(), json!(c.name));
+    obj.insert("type".to_string(), json!(c.control_type));
+    obj.insert("pos".to_string(), json!(c.position));
+    obj.insert("global_pos".to_string(), json!(c.cached_global_pos));
+    obj.insert("size".to_string(), json!(c.size));
+    obj.insert("visible".to_string(), json!(c.visible_self));
+    obj.insert("visible_tree".to_string(), json!(c.is_effectively_visible()));
+    obj.insert("enabled".to_string(), json!(c.is_effectively_enabled()));
+    obj.insert("alpha".to_string(), json!(c.alpha));
+    obj.insert("layer".to_string(), json!(c.layer));
+    obj.insert("clips_children".to_string(), json!(c.clips_children));
+    obj.insert("lock_size".to_string(), json!(c.lock_size_by_modsdk));
+    obj.insert("lock_pos".to_string(), json!(c.lock_pos_by_modsdk));
+    if let Some(ref tc) = c.text {
+        obj.insert("text".to_string(), json!(tc.resolved_text));
+    }
+    if let Some(ref sp) = c.sprite {
+        obj.insert("texture".to_string(), json!(sp.texture));
+    }
+    obj.insert("children".to_string(), Value::Array(children));
+    Value::Object(obj)
+}
+
+// ============================================================================
+// JSON Request Argument Extractors
+// ============================================================================
+
+fn req_str<'a>(req: &'a Value, key: &str) -> Result<&'a str, CoreError> {
+    req.get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| CoreError::InvalidArg(format!("missing string field '{}'", key)))
+}
+
+fn req_bool(req: &Value, key: &str) -> Result<bool, CoreError> {
+    req.get(key)
+        .and_then(Value::as_bool)
+        .ok_or_else(|| CoreError::InvalidArg(format!("missing bool field '{}'", key)))
+}
+
+fn req_i32(req: &Value, key: &str) -> Result<i32, CoreError> {
+    req.get(key)
+        .and_then(Value::as_i64)
+        .map(|v| v as i32)
+        .ok_or_else(|| CoreError::InvalidArg(format!("missing i32 field '{}'", key)))
+}
+
+fn req_u32(req: &Value, key: &str) -> Result<u32, CoreError> {
+    req.get(key)
+        .and_then(Value::as_u64)
+        .map(|v| v as u32)
+        .ok_or_else(|| CoreError::InvalidArg(format!("missing u32 field '{}'", key)))
+}
+
+fn req_f32(req: &Value, key: &str) -> Result<f32, CoreError> {
+    req.get(key)
+        .and_then(Value::as_f64)
+        .map(|v| v as f32)
+        .ok_or_else(|| CoreError::InvalidArg(format!("missing f32 field '{}'", key)))
+}
+
+fn req_vec2(req: &Value, key: &str) -> Result<[f32; 2], CoreError> {
+    let arr = req
+        .get(key)
+        .and_then(Value::as_array)
+        .filter(|a| a.len() >= 2)
+        .ok_or_else(|| CoreError::InvalidArg(format!("missing [f32; 2] field '{}'", key)))?;
+    Ok([
+        arr[0].as_f64().unwrap_or(0.0) as f32,
+        arr[1].as_f64().unwrap_or(0.0) as f32,
+    ])
+}
+
+fn req_rgb3(req: &Value, key: &str) -> Result<[f32; 3], CoreError> {
+    let arr = req
+        .get(key)
+        .and_then(Value::as_array)
+        .filter(|a| a.len() >= 3)
+        .ok_or_else(|| CoreError::InvalidArg(format!("missing [f32; 3] field '{}'", key)))?;
+    Ok([
+        arr[0].as_f64().unwrap_or(1.0) as f32,
+        arr[1].as_f64().unwrap_or(1.0) as f32,
+        arr[2].as_f64().unwrap_or(1.0) as f32,
+    ])
+}

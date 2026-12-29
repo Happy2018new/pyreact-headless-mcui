@@ -1,0 +1,13 @@
+[package]
+name = "mcui-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+mcui-json = { path = "../mcui-json" }
+mcui-font = { path = "../mcui-font" }
+mcui-render = { path = "../mcui-render" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+indexmap.workspace = true

@@ -1,0 +1,494 @@
+//! Bridges live `VisualTree`s into `mcui_render::DisplayList`, `ControlBbox`es,
+//! and `ExcludedRect`s in exact Bedrock NetEase 3.11 paint order (`spec_04` §2–§6).
+
+use std::collections::HashMap;
+
+use mcui_font::{Color, FontEngine, GlyphPixels, TextLayoutParams};
+use mcui_json::{ResourcePackStack, TextureSidecar};
+use mcui_render::{
+    ControlBbox, DisplayList, GlyphQuadCmd, GuiData, NineSliceMode, PlaceholderDrawCmd,
+    SpriteDrawCmd, SpriteMaterial, TextureId, TextureStore,
+};
+
+use crate::control::{ControlId, VisualTree};
+
+/// Cached resolved texture lookup result.
+#[derive(Debug, Clone)]
+pub struct CachedTextureEntry {
+    pub texture_id: TextureId,
+    pub sidecar: Option<TextureSidecar>,
+    pub dims: [u32; 2],
+}
+
+/// Texture lookup cache backed by `ResourcePackStack` and `TextureStore`.
+#[derive(Debug, Default)]
+pub struct TextureCache {
+    by_logical_path: HashMap<String, Option<CachedTextureEntry>>,
+}
+
+impl TextureCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn clear(&mut self) {
+        self.by_logical_path.clear();
+    }
+
+    pub fn resolve_and_load(
+        &mut self,
+        logical_path: &str,
+        packs: &ResourcePackStack,
+        store: &mut TextureStore,
+    ) -> Option<&CachedTextureEntry> {
+        if logical_path.is_empty() {
+            return None;
+        }
+        if !self.by_logical_path.contains_key(logical_path) {
+            let loaded = packs.resolve_texture(logical_path).and_then(|res| {
+                let id = store.get_or_load(&res.image_path).ok()?;
+                let dims = store
+                    .get(id)
+                    .map(|img| [img.width, img.height])
+                    .unwrap_or([0, 0]);
+                Some(CachedTextureEntry {
+                    texture_id: id,
+                    sidecar: res.sidecar,
+                    dims,
+                })
+            });
+            self.by_logical_path.insert(logical_path.to_string(), loaded);
+        }
+        self.by_logical_path.get(logical_path).and_then(Option::as_ref)
+    }
+}
+
+/// Output summary from building a frame's `DisplayList`.
+#[derive(Debug, Clone, Default)]
+pub struct BuildDisplayListStats {
+    pub sprite_cmds: usize,
+    pub glyph_cmds: usize,
+    pub placeholder_cmds: usize,
+}
+
+#[derive(Debug, Clone)]
+struct CollectedItem {
+    screen_idx: usize,
+    effective_layer: i32,
+    dfs_order: usize,
+    control_id: ControlId,
+    control_uid: u64,
+    control_path: String,
+    gpos: [f32; 2],
+    size: [f32; 2],
+    parent_prop_alpha: f32,
+    scissor: Option<[f32; 4]>,
+}
+
+/// Intersect two logical `[x, y, w, h]` scissor rectangles.
+#[inline]
+fn intersect_rect(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    let x0 = a[0].max(b[0]);
+    let y0 = a[1].max(b[1]);
+    let x1 = (a[0] + a[2]).min(b[0] + b[2]);
+    let y1 = (a[1] + a[3]).min(b[1] + b[3]);
+    [x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0)]
+}
+
+/// Exact Bedrock control-level clip culling (`sub_749B2D0`, `0x749b2d0`).
+#[inline]
+fn is_culled_by_scissor(gpos: [f32; 2], size: [f32; 2], scissor: [f32; 4]) -> bool {
+    if scissor[2] < 1.0_f32 || scissor[3] < 1.0_f32 {
+        return true;
+    }
+    let clip_min_x = scissor[0].round() as i32;
+    let clip_min_y = scissor[1].round() as i32;
+    let clip_w = scissor[2].round() as i32;
+    let clip_h = scissor[3].round() as i32;
+    if clip_w * clip_h == 0 {
+        return false;
+    }
+    let clip_max_x = clip_min_x + clip_w;
+    let clip_max_y = clip_min_y + clip_h;
+
+    let ctrl_min_x = gpos[0].round() as i32;
+    let ctrl_min_y = gpos[1].round() as i32;
+    let ctrl_max_x = ctrl_min_x + (size[0].round() as i32);
+    let ctrl_max_y = ctrl_min_y + (size[1].round() as i32);
+
+    ctrl_min_x > clip_max_x
+        || ctrl_min_y > clip_max_y
+        || clip_min_x > ctrl_max_x
+        || clip_min_y > ctrl_max_y
+}
+
+fn logical_rect_to_phys_bbox(
+    gpos: [f32; 2],
+    size: [f32; 2],
+    scissor: Option<[f32; 4]>,
+    gui_data: &GuiData,
+) -> Option<[u32; 4]> {
+    if size[0] <= 0.0 || size[1] <= 0.0 {
+        return None;
+    }
+    let gs = gui_data.gui_scale;
+    let mut x0 = ((gpos[0] * gs - 0.5_f32).ceil() as i32).clamp(0, gui_data.phys_w as i32);
+    let mut y0 = ((gpos[1] * gs - 0.5_f32).ceil() as i32).clamp(0, gui_data.phys_h as i32);
+    let mut x1 =
+        (((gpos[0] + size[0]) * gs - 0.5_f32).ceil() as i32).clamp(0, gui_data.phys_w as i32);
+    let mut y1 =
+        (((gpos[1] + size[1]) * gs - 0.5_f32).ceil() as i32).clamp(0, gui_data.phys_h as i32);
+    if let Some(sc) = scissor {
+        let [sx0, sy0, sx1, sy1] = gui_data.scissor_to_phys_bounds(sc)?;
+        x0 = x0.max(sx0);
+        y0 = y0.max(sy0);
+        x1 = x1.min(sx1);
+        y1 = y1.min(sy1);
+    }
+    if x1 <= x0 || y1 <= y0 {
+        return None;
+    }
+    Some([x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32])
+}
+
+/// Build a complete `DisplayList` and per-control `ControlBbox` list from ordered visible screens.
+#[allow(clippy::too_many_arguments)]
+pub fn build_display_list(
+    screens: &mut [&mut VisualTree],
+    packs: &ResourcePackStack,
+    texture_cache: &mut TextureCache,
+    textures: &mut TextureStore,
+    font_engine: Option<&FontEngine>,
+    gui_data: &GuiData,
+    draw_placeholders: bool,
+) -> (DisplayList, Vec<ControlBbox>, BuildDisplayListStats) {
+    let mut display_list = DisplayList::new();
+    let mut bboxes = Vec::new();
+    let mut stats = BuildDisplayListStats::default();
+
+    for (screen_idx, tree) in screens.iter_mut().enumerate() {
+        if !tree.visible {
+            continue;
+        }
+        tree.recompute_all_global_positions();
+
+        let mut items: Vec<CollectedItem> = Vec::new();
+        let mut dfs_order = 0usize;
+
+        // Iterative pre-order DFS propagating (layer, propagated_alpha, scissor)
+        struct Frame {
+            id: ControlId,
+            parent_layer: i32,
+            parent_prop_alpha: f32,
+            inherited_scissor: Option<[f32; 4]>,
+        }
+
+        let mut stack = vec![Frame {
+            id: tree.root,
+            parent_layer: 0,
+            parent_prop_alpha: 1.0_f32,
+            inherited_scissor: None,
+        }];
+
+        while let Some(frame) = stack.pop() {
+            let Some(c) = tree.get(frame.id) else {
+                continue;
+            };
+            if !c.visible_self {
+                continue;
+            }
+            let eff_layer = frame.parent_layer.saturating_add(c.layer);
+            let eff_scissor = if c.allow_clipping {
+                frame.inherited_scissor
+            } else {
+                None
+            };
+            let gpos = c.cached_global_pos;
+            let size = c.size;
+            let ctrl_path = tree.get_path(frame.id);
+
+            if let Some(rect_phys) = logical_rect_to_phys_bbox(gpos, size, eff_scissor, gui_data) {
+                bboxes.push(ControlBbox {
+                    control_id: c.uid,
+                    control_path: ctrl_path.clone(),
+                    rect_phys,
+                });
+            }
+
+            let is_renderable =
+                c.sprite.is_some() || c.text.is_some() || c.custom_render.is_some();
+            if is_renderable {
+                items.push(CollectedItem {
+                    screen_idx,
+                    effective_layer: eff_layer,
+                    dfs_order,
+                    control_id: frame.id,
+                    control_uid: c.uid,
+                    control_path: ctrl_path,
+                    gpos,
+                    size,
+                    parent_prop_alpha: frame.parent_prop_alpha,
+                    scissor: eff_scissor,
+                });
+            }
+            dfs_order += 1;
+
+            let child_prop_alpha = if c.propagate_alpha {
+                frame.parent_prop_alpha * c.alpha
+            } else {
+                frame.parent_prop_alpha
+            };
+            let child_scissor = if c.clips_children {
+                let my_clip = [
+                    gpos[0] + c.clip_offset[0],
+                    gpos[1] + c.clip_offset[1],
+                    size[0],
+                    size[1],
+                ];
+                match eff_scissor {
+                    Some(prev) => Some(intersect_rect(prev, my_clip)),
+                    None => Some(my_clip),
+                }
+            } else {
+                eff_scissor
+            };
+
+            for &ch in c.children.iter().rev() {
+                stack.push(Frame {
+                    id: ch,
+                    parent_layer: eff_layer,
+                    parent_prop_alpha: child_prop_alpha,
+                    inherited_scissor: child_scissor,
+                });
+            }
+        }
+
+        // Exact Bedrock paint order: ascending `(effective_layer, dfs_order)`
+        items.sort_by(|a, b| {
+            a.screen_idx
+                .cmp(&b.screen_idx)
+                .then_with(|| a.effective_layer.cmp(&b.effective_layer))
+                .then_with(|| a.dfs_order.cmp(&b.dfs_order))
+        });
+
+        for item in items {
+            if let Some(sc) = item.scissor {
+                if is_culled_by_scissor(item.gpos, item.size, sc) {
+                    continue;
+                }
+            }
+
+            // 1. SpriteComponent
+            let sprite_opt = tree
+                .get(item.control_id)
+                .and_then(|c| c.sprite.clone().map(|sp| (sp, c.alpha)));
+            if let Some((sp, ctrl_alpha)) = sprite_opt {
+                // Standard sprites multiply `ctrl_alpha * parent_prop_alpha` (verified on NetEase 3.11
+                // `atomic_09` `prop_alpha_parent/prop_child`); NetEase `is_new_nine_slice` (`oldNineSlice`)
+                // uses its own explicit `ctrl_alpha` directly (verified on `fuzz_seed_1` `pnl_002/img_005`).
+                let base_a = if sp.is_new_nine_slice && (ctrl_alpha - 1.0_f32).abs() > 1e-6 {
+                    ctrl_alpha
+                } else {
+                    ctrl_alpha * item.parent_prop_alpha
+                };
+                let eff_alpha = (sp.color[3] * base_a).clamp(0.0, 1.0);
+                if eff_alpha > 0.0 && item.size[0] > 0.0 && item.size[1] > 0.0 {
+                    let cached = texture_cache
+                        .resolve_and_load(&sp.texture, packs, textures)
+                        .cloned();
+
+                    // Update cached texture dimensions on SpriteComponent for flip_book
+                    if let Some(ref entry) = cached {
+                        if let Some(s_mut) = tree
+                            .get_mut(item.control_id)
+                            .and_then(|c| c.sprite.as_mut())
+                        {
+                            s_mut.loaded_tex_dims = entry.dims;
+                        }
+                    }
+
+                    // If texture string is non-empty and missing on disk, allow `white_bg` fallback to solid white;
+                    // skip truly missing non-white textures (preventing unintended solid boxes).
+                    let (tex_id, skip_missing) = match (&cached, sp.texture.as_str()) {
+                        (Some(e), _) => (Some(e.texture_id), false),
+                        (None, "") => (None, false),
+                        (None, p) if p.ends_with("white_bg") || p.ends_with("White") => {
+                            (None, false)
+                        }
+                        (None, _) => (None, true),
+                    };
+
+                    if !skip_missing {
+                        let sidecar = cached.as_ref().and_then(|e| e.sidecar.as_ref());
+                        let nineslice = if sp.is_new_nine_slice {
+                            NineSliceMode::NetEaseOld {
+                                top: sp.nine_slice_top,
+                                bottom: sp.nine_slice_bottom,
+                                left: sp.nine_slice_left,
+                                right: sp.nine_slice_right,
+                            }
+                        } else if sp.has_explicit_nineslice {
+                            NineSliceMode::Bedrock {
+                                slices_ltrb: sp.nineslice_size,
+                                base_size: sidecar.and_then(|s| s.base_size),
+                                tiled: sidecar.is_some_and(|s| s.tiled),
+                            }
+                        } else if let Some(sc) = sidecar {
+                            if let Some(slices) = sc.nineslice_size {
+                                NineSliceMode::Bedrock {
+                                    slices_ltrb: slices,
+                                    base_size: sc.base_size,
+                                    tiled: sc.tiled,
+                                }
+                            } else {
+                                NineSliceMode::None
+                            }
+                        } else {
+                            NineSliceMode::None
+                        };
+
+                        let cmd = SpriteDrawCmd {
+                            control_id: item.control_uid,
+                            control_path: item.control_path.clone(),
+                            layer: item.effective_layer,
+                            pos: item.gpos,
+                            size: item.size,
+                            texture_id: tex_id,
+                            uv: sp.uv,
+                            uv_size: sp.uv_size,
+                            color: [sp.color[0], sp.color[1], sp.color[2], eff_alpha],
+                            material: SpriteMaterial::from_flags(sp.grayscale, sp.bilinear),
+                            nineslice,
+                            clip_direction: sp.clip_direction,
+                            clip_ratio: sp.clip_ratio,
+                            clip_pixelperfect: sp.clip_pixelperfect,
+                            fill: sp.fill,
+                            keep_ratio: sp.keep_ratio,
+                            tiled: sp.tiled,
+                            tiled_scale: sp.tiled_scale,
+                            pixel_perfect: sp.pixel_perfect,
+                            color_corrected: sp.color_corrected,
+                            rotate_angle_deg: sp.rotate_angle,
+                            rotate_pivot: sp.rotate_pivot,
+                            scissor: item.scissor,
+                        };
+                        display_list.push_sprite(cmd);
+                        stats.sprite_cmds += 1;
+                    }
+                }
+            }
+
+            // 2. CustomRenderComponent (`ItemRenderer`, `PaperDoll`, etc.)
+            let custom_opt = tree
+                .get(item.control_id)
+                .and_then(|c| c.custom_render.as_ref().map(|cr| cr.renderer.clone()));
+            if let Some(renderer) = custom_opt {
+                if item.size[0] > 0.0 && item.size[1] > 0.0 {
+                    let ph = PlaceholderDrawCmd {
+                        control_id: item.control_uid,
+                        control_path: item.control_path.clone(),
+                        layer: item.effective_layer,
+                        renderer,
+                        pos: item.gpos,
+                        size: item.size,
+                        scissor: item.scissor,
+                        debug_tint: if draw_placeholders {
+                            Some([0.2, 0.75, 0.95, 0.35])
+                        } else {
+                            None
+                        },
+                    };
+                    display_list.push_placeholder(ph);
+                    stats.placeholder_cmds += 1;
+                }
+            }
+
+            // 3. TextComponent (`spec_04` §6.2)
+            let text_opt = tree.get(item.control_id).and_then(|c| {
+                let tc = c.text.as_ref()?;
+                Some((tc.clone(), c.alpha, c.is_effectively_enabled()))
+            });
+            if let (Some((tc, ctrl_alpha, is_enabled)), Some(fe)) = (text_opt, font_engine) {
+                let text_str = if !tc.wrapped_text.is_empty() {
+                    tc.wrapped_text.as_str()
+                } else {
+                    tc.resolved_text.as_str()
+                };
+                if !text_str.is_empty() {
+                    // Enabled uses `color * ctrl_alpha * parent_prop_alpha`;
+                    // Locked uses `locked_color * locked_alpha * parent_prop_alpha` (critical for OreUI display_text!).
+                    let base_color = if is_enabled {
+                        Color::new(
+                            tc.color[0],
+                            tc.color[1],
+                            tc.color[2],
+                            (tc.color[3] * ctrl_alpha * item.parent_prop_alpha).clamp(0.0, 1.0),
+                        )
+                    } else {
+                        Color::new(
+                            tc.locked_color[0],
+                            tc.locked_color[1],
+                            tc.locked_color[2],
+                            (tc.locked_color[3] * tc.locked_alpha * item.parent_prop_alpha)
+                                .clamp(0.0, 1.0),
+                        )
+                    };
+
+                    if base_color.a > 0.0 {
+                        let params = TextLayoutParams {
+                            font_name: &tc.font_type,
+                            backup_font_name: tc.backup_font_type.as_deref(),
+                            text: text_str,
+                            rect: [
+                                item.gpos[0],
+                                item.gpos[1],
+                                item.gpos[0] + item.size[0],
+                                item.gpos[1] + item.size[1],
+                            ],
+                            font_size: tc.font_size,
+                            font_scale_factor: tc.font_scale_factor,
+                            line_padding: tc.line_padding,
+                            alignment: tc.alignment,
+                            base_color,
+                            reset_color: Color::TRANSPARENT,
+                            shadow: tc.shadow,
+                            shadow_offset: tc.shadow_offset,
+                            show_color_symbol: tc.show_color_symbol,
+                            gui_scale: gui_data.gui_scale,
+                        };
+                        let layout = fe.layout_glyphs(&params);
+                        for pg in layout.glyphs {
+                            if pg.bitmap.width == 0 || pg.bitmap.height == 0 {
+                                continue;
+                            }
+                            let (is_rgba, pixels) = match &pg.bitmap.pixels {
+                                GlyphPixels::Alpha8(v) => (false, v.clone()),
+                                GlyphPixels::Rgba8(v) => (true, v.clone()),
+                            };
+                            let cmd = GlyphQuadCmd {
+                                control_id: item.control_uid,
+                                control_path: item.control_path.clone(),
+                                layer: item.effective_layer,
+                                pos: [pg.x, pg.y],
+                                size: [pg.w, pg.h],
+                                italic_shear_px: pg.italic_shear_x,
+                                color: [pg.color.r, pg.color.g, pg.color.b, pg.color.a],
+                                glyph_w: pg.bitmap.width,
+                                glyph_h: pg.bitmap.height,
+                                is_rgba,
+                                pixels,
+                                bilinear: !pg.nearest_filter,
+                                local_uv: pg.bitmap.local_uv,
+                                scissor: item.scissor,
+                            };
+                            display_list.push_glyph(cmd);
+                            stats.glyph_cmds += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    (display_list, bboxes, stats)
+}

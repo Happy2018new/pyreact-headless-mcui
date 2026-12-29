@@ -21,8 +21,8 @@ pub use diff::{
 pub use display_list::{
     flush_text_draw_origin, text_shadow_color, text_shadow_offset, ClipDirection, DisplayList,
     ExcludedRect, GlyphQuadCmd, NineSliceMode, PlaceholderDrawCmd, RenderBatch, SpriteDrawCmd,
-    SpriteMaterial, TiledMode, FLUSH_TEXT_TOP_OFFSET, TEXT_SHADOW_COLOR_TINT,
-    TEXT_SHADOW_OFFSET_BASE, TEXT_SHADOW_UNICODE_MULT,
+    SpriteMaterial, TiledMode, FLUSH_TEXT_TOP_OFFSET, OVERLAY_LAYER_THRESHOLD,
+    TEXT_SHADOW_COLOR_TINT, TEXT_SHADOW_OFFSET_BASE, TEXT_SHADOW_UNICODE_MULT,
 };
 pub use error::RenderError;
 pub use gui_data::{
@@ -30,9 +30,11 @@ pub use gui_data::{
     GUI_SCALE_MOBILE_MIN, GUI_SCALE_TABLE,
 };
 pub use rasterizer::{
-    apply_clip, apply_fill, apply_keep_ratio, compute_display_list_dirty_rect,
-    compute_rotate_matrix, explain_pixel, rasterize, rasterize_into, rasterize_into_region,
-    Framebuffer, PixelHit, PixelHitKind,
+    apply_clip, apply_fill, apply_keep_ratio, compute_batches_dirty_rect,
+    compute_display_list_dirty_rect, compute_rotate_matrix, display_list_has_overlay,
+    explain_pixel, find_overlay_batch_split, rasterize, rasterize_batches_into,
+    rasterize_batches_into_region, rasterize_into, rasterize_into_region, Framebuffer, PixelHit,
+    PixelHitKind,
 };
 pub use texture::{
     apply_sprite_material_tint, rgb_to_grayscale_luma, TextureId, TextureImage, TextureStore,

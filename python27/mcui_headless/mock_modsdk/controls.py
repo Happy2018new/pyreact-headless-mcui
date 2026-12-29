@@ -85,7 +85,7 @@ class BaseUIControl(object):
             if cached is not None:
                 self._cached_type_name = cached
                 return cached
-        ctrl_type = self._call("get_control_type")
+        ctrl_type = self._bridge.get_control_type(self._screen_id, self._path)
         if ctrl_type is None:
             return None
         norm_type = to_utf8_str(ctrl_type).lower()
@@ -143,19 +143,17 @@ class BaseUIControl(object):
     def GetVisible(self):
         return self._bridge.get_visible(self._screen_id, self._path)
 
-    def SetLayer(self, layer, syncRefresh=True, forceUpdate=True):
-        return bool(
-            self._call(
-                "set_layer",
-                layer=int(layer),
-                sync_refresh=bool(syncRefresh),
-                force_update=bool(forceUpdate),
-            )
+    def SetLayer(self, layer, syncRefresh=True, forceUpdate=False):
+        return self._bridge.set_layer(
+            self._screen_id,
+            self._path,
+            int(layer),
+            bool(syncRefresh),
+            bool(forceUpdate),
         )
 
     def GetLayer(self):
-        val = self._call("get_layer")
-        return int(val) if val is not None else 0
+        return self._bridge.get_layer(self._screen_id, self._path)
 
     # ---- Geometry & layout ----
 
@@ -190,14 +188,14 @@ class BaseUIControl(object):
             "relativeValue": rel,
             "absoluteValue": abs_val,
         }
-        return bool(
-            self._call(
-                "set_full_size",
-                axis=axis_str,
-                follow_type=follow_type,
-                relative_value=rel,
-                absolute_value=abs_val,
-            )
+        return self._bridge.set_full_size(
+            self._screen_id,
+            self._path,
+            axis_str,
+            follow_type,
+            rel,
+            abs_val,
+            fit,
         )
 
     def GetFullSize(self, axis):
@@ -215,17 +213,19 @@ class BaseUIControl(object):
         }
 
     def SetMaxSize(self, size):
-        vec = _to_vec2(size)
-        self._screen._max_size_cache[self._path] = (vec[0], vec[1])
-        return bool(self._call("set_max_size", size=vec))
+        fw = float(size[0])
+        fh = float(size[1])
+        self._screen._max_size_cache[self._path] = (fw, fh)
+        return self._bridge.set_max_size(self._screen_id, self._path, fw, fh)
 
     def GetMaxSize(self):
         return self._screen._max_size_cache.get(self._path, (0.0, 0.0))
 
     def SetMinSize(self, size):
-        vec = _to_vec2(size)
-        self._screen._min_size_cache[self._path] = (vec[0], vec[1])
-        return bool(self._call("set_min_size", size=vec))
+        fw = float(size[0])
+        fh = float(size[1])
+        self._screen._min_size_cache[self._path] = (fw, fh)
+        return self._bridge.set_min_size(self._screen_id, self._path, fw, fh)
 
     def GetMinSize(self):
         return self._screen._min_size_cache.get(self._path, (0.0, 0.0))
@@ -254,14 +254,8 @@ class BaseUIControl(object):
             "relativeValue": rel,
             "absoluteValue": abs_val,
         }
-        return bool(
-            self._call(
-                "set_full_position",
-                axis=axis_str,
-                follow_type=follow_type,
-                relative_value=rel,
-                absolute_value=abs_val,
-            )
+        return self._bridge.set_full_position(
+            self._screen_id, self._path, axis_str, follow_type, rel, abs_val
         )
 
     def GetFullPosition(self, axis):
@@ -281,18 +275,26 @@ class BaseUIControl(object):
         return self._bridge.get_global_position(self._screen_id, self._path)
 
     def SetAnchorFrom(self, anchor):
-        return bool(self._call("set_anchor_from", anchor=to_utf8_str(anchor)))
+        return self._bridge.set_anchor_from(
+            self._screen_id, self._path, to_utf8_str(anchor)
+        )
 
     def SetAnchorTo(self, anchor):
-        return bool(self._call("set_anchor_to", anchor=to_utf8_str(anchor)))
+        return self._bridge.set_anchor_to(
+            self._screen_id, self._path, to_utf8_str(anchor)
+        )
 
     # ---- Clipping, alpha, touch, property bag ----
 
     def SetClipChildren(self, clips):
-        return bool(self._call("set_clip_children", clips=bool(clips)))
+        return self._bridge.set_clip_children(
+            self._screen_id, self._path, bool(clips)
+        )
 
     def SetClipOffset(self, offset):
-        return bool(self._call("set_clip_offset", offset=_to_vec2(offset)))
+        return self._bridge.set_clip_offset(
+            self._screen_id, self._path, float(offset[0]), float(offset[1])
+        )
 
     def SetAlpha(self, alpha):
         return self._bridge.set_alpha(
@@ -300,11 +302,12 @@ class BaseUIControl(object):
         )
 
     def GetAlpha(self):
-        val = self._call("get_alpha")
-        return float(val) if val is not None else 1.0
+        return self._bridge.get_alpha(self._screen_id, self._path)
 
     def SetTouchEnable(self, enabled):
-        return bool(self._call("set_touch_enable", enabled=bool(enabled)))
+        return self._bridge.set_touch_enable(
+            self._screen_id, self._path, bool(enabled)
+        )
 
     def GetPropertyBag(self):
         bag = self._call("get_property_bag")
@@ -424,37 +427,47 @@ class LabelUIControl(BaseUIControl):
 
     def SetText(self, text, syncSize=False):
         t = "" if text is None else to_utf8_str(text)
-        return self._call("set_text", text=t, sync_size=bool(syncSize))
+        return self._bridge.set_text(
+            self._screen_id, self._path, t, bool(syncSize)
+        )
 
     def GetText(self):
         val = self._call("get_text")
         return "" if val is None else to_utf8_str(val)
 
     def SetTextColor(self, color):
-        return bool(self._call("set_text_color", color=_to_rgb3(color)))
+        return self._bridge.set_text_color(
+            self._screen_id,
+            self._path,
+            float(color[0]),
+            float(color[1]),
+            float(color[2]),
+        )
 
     def SetTextFontSize(self, scale):
-        return bool(self._call("set_text_font_size", scale=float(scale)))
+        return self._bridge.set_text_font_size(
+            self._screen_id, self._path, float(scale)
+        )
 
     def SetTextLinePadding(self, padding):
-        return bool(
-            self._call("set_text_line_padding", padding=float(padding))
+        return self._bridge.set_text_line_padding(
+            self._screen_id, self._path, float(padding)
         )
 
     def SetTextAlignment(self, alignment):
-        return bool(
-            self._call("set_text_alignment", alignment=to_utf8_str(alignment))
+        return self._bridge.set_text_alignment(
+            self._screen_id, self._path, to_utf8_str(alignment)
         )
 
     def EnableTextShadow(self):
-        return bool(self._call("set_text_shadow", enabled=True))
+        return self._bridge.set_text_shadow(self._screen_id, self._path, True)
 
     def DisableTextShadow(self):
-        return bool(self._call("set_text_shadow", enabled=False))
+        return self._bridge.set_text_shadow(self._screen_id, self._path, False)
 
     def SetTextFont(self, fontType):
-        return bool(
-            self._call("set_text_font", font_type=to_utf8_str(fontType))
+        return self._bridge.set_text_font(
+            self._screen_id, self._path, to_utf8_str(fontType)
         )
 
 
@@ -462,52 +475,69 @@ class ImageUIControl(BaseUIControl):
     """Emulates NetEase ModSDK ``ImageUIControl``."""
 
     def SetSprite(self, texturePath):
-        return bool(
-            self._call("set_sprite", texture=to_utf8_str(texturePath))
+        return self._bridge.set_sprite(
+            self._screen_id, self._path, to_utf8_str(texturePath)
         )
 
     def SetSpriteColor(self, color):
-        return bool(self._call("set_sprite_color", color=_to_rgb3(color)))
+        return self._bridge.set_sprite_color(
+            self._screen_id,
+            self._path,
+            float(color[0]),
+            float(color[1]),
+            float(color[2]),
+        )
 
     def SetSpriteUV(self, uv):
-        return bool(self._call("set_sprite_uv", uv=_to_vec2(uv)))
+        return self._bridge.set_sprite_uv(
+            self._screen_id, self._path, float(uv[0]), float(uv[1])
+        )
 
     def SetSpriteUVSize(self, uvSize):
-        return bool(self._call("set_sprite_uv_size", uv_size=_to_vec2(uvSize)))
+        return self._bridge.set_sprite_uv_size(
+            self._screen_id, self._path, float(uvSize[0]), float(uvSize[1])
+        )
 
     def SetRotatePivot(self, pivot):
-        return bool(self._call("set_rotate_pivot", pivot=_to_vec2(pivot)))
+        return self._bridge.set_rotate_pivot(
+            self._screen_id, self._path, float(pivot[0]), float(pivot[1])
+        )
 
     def Rotate(self, deltaDeg):
         """Incremental rotation in degrees (matches ModSDK ``ImageUIControl.Rotate``)."""
-        return bool(self._call("rotate_sprite", delta_deg=float(deltaDeg)))
+        return self._bridge.rotate_sprite(
+            self._screen_id, self._path, float(deltaDeg)
+        )
 
     def SetRotateAngle(self, angleDeg):
         """Absolute rotation in degrees."""
-        return bool(self._call("set_rotate_angle", angle_deg=float(angleDeg)))
+        return self._bridge.set_rotate_angle(
+            self._screen_id, self._path, float(angleDeg)
+        )
 
     def SetSpriteGray(self, gray):
-        return bool(self._call("set_sprite_gray", gray=bool(gray)))
+        return self._bridge.set_sprite_gray(
+            self._screen_id, self._path, bool(gray)
+        )
 
     def SetSpriteClipRatio(self, ratio):
-        return bool(self._call("set_sprite_clip_ratio", ratio=float(ratio)))
+        return self._bridge.set_sprite_clip_ratio(
+            self._screen_id, self._path, float(ratio)
+        )
 
     def SetClipDirection(self, direction):
-        return bool(
-            self._call("set_clip_direction", direction=to_utf8_str(direction))
+        return self._bridge.set_clip_direction(
+            self._screen_id, self._path, to_utf8_str(direction)
         )
 
     def SetImageAdaptionType(self, adaptionType, nineSliceData=None):
         """Set image adaption mode; ``nineSliceData`` is in ModSDK ``(L, R, T, B)`` order."""
-        kwargs = {"adaption_type": to_utf8_str(adaptionType)}
-        if nineSliceData is not None:
-            kwargs["nine_slice_data"] = [
-                float(nineSliceData[0]),
-                float(nineSliceData[1]),
-                float(nineSliceData[2]),
-                float(nineSliceData[3]),
-            ]
-        return bool(self._call("set_image_adaption_type", **kwargs))
+        return self._bridge.set_image_adaption_type(
+            self._screen_id,
+            self._path,
+            to_utf8_str(adaptionType),
+            nineSliceData,
+        )
 
 
 class ButtonUIControl(BaseUIControl):
@@ -517,7 +547,9 @@ class ButtonUIControl(BaseUIControl):
         is_swallow = True
         if isinstance(params, dict) and "isSwallow" in params:
             is_swallow = bool(params["isSwallow"])
-        return bool(self._call("add_touch_event_params", is_swallow=is_swallow))
+        return self._bridge.add_touch_event_params(
+            self._screen_id, self._path, is_swallow
+        )
 
     def AddHoverEventParams(self):
         return True
@@ -584,29 +616,32 @@ class SliderUIControl(BaseUIControl):
     """Emulates NetEase ModSDK ``SliderUIControl``."""
 
     def SetSliderValue(self, value):
-        return bool(self._call("set_slider_value", value=float(value)))
+        return self._bridge.set_slider_value(
+            self._screen_id, self._path, float(value)
+        )
 
     def GetSliderValue(self):
-        val = self._call("get_slider_value")
-        return float(val) if val is not None else 0.0
+        return self._bridge.get_slider_value(self._screen_id, self._path)
 
 
 class ScrollViewUIControl(BaseUIControl):
     """Emulates NetEase ModSDK ``ScrollViewUIControl``."""
 
     def SetScrollViewPos(self, pos):
-        return bool(self._call("set_scroll_pos", pos=float(pos)))
+        return self._bridge.set_scroll_pos(
+            self._screen_id, self._path, float(pos)
+        )
 
     def GetScrollViewPos(self):
-        val = self._call("get_scroll_pos")
-        return float(val) if val is not None else 0.0
+        return self._bridge.get_scroll_pos(self._screen_id, self._path)
 
     def SetScrollViewPercentValue(self, percent):
-        return bool(self._call("set_scroll_percent", percent=float(percent)))
+        return self._bridge.set_scroll_percent(
+            self._screen_id, self._path, float(percent)
+        )
 
     def GetScrollViewPercentValue(self):
-        val = self._call("get_scroll_percent")
-        return float(val) if val is not None else 0.0
+        return self._bridge.get_scroll_percent(self._screen_id, self._path)
 
     def GetScrollViewContentPath(self):
         val = self._call("get_scroll_content_path")
@@ -623,10 +658,12 @@ class ToggleUIControl(BaseUIControl):
     """Emulates NetEase ModSDK ``ToggleUIControl``."""
 
     def SetToggleState(self, checked):
-        return bool(self._call("set_toggle_state", checked=bool(checked)))
+        return self._bridge.set_toggle_state(
+            self._screen_id, self._path, bool(checked)
+        )
 
     def GetToggleState(self):
-        return bool(self._call("get_toggle_state"))
+        return self._bridge.get_toggle_state(self._screen_id, self._path)
 
 
 class GridUIControl(BaseUIControl):

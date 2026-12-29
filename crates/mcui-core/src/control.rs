@@ -1667,13 +1667,21 @@ impl VisualTree {
             return false;
         };
         if resize_children {
+            let target_layout = LayoutAxisPair::pixels(size[0], size[1]);
+            let mut changed = false;
             if let Some(l) = &mut c.layout {
-                l.size = LayoutAxisPair::pixels(size[0], size[1]);
+                if l.size != target_layout {
+                    l.size = target_layout;
+                    changed = true;
+                }
             }
-            if !c.lock_size_by_modsdk {
+            if !c.lock_size_by_modsdk && c.size != size {
                 c.size = size;
+                changed = true;
             }
-            self.mark_dirty(Self::DIRTY_LAYOUT);
+            if changed {
+                self.mark_dirty(Self::DIRTY_LAYOUT);
+            }
         } else {
             c.lock_size_by_modsdk = false;
             c.size = size;

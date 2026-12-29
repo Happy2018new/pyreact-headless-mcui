@@ -10,8 +10,8 @@ use image::{ImageFormat, RgbaImage};
 use serde::{Deserialize, Serialize};
 
 use crate::display_list::{
-    ClipDirection, DisplayList, GlyphQuadCmd, NineSliceMode, PlaceholderDrawCmd, SpriteDrawCmd,
-    TiledMode,
+    ClipDirection, DisplayList, GlyphQuadCmd, NineSliceMode, PlaceholderDrawCmd, RenderBatch,
+    SpriteDrawCmd, TiledMode,
 };
 use crate::error::RenderError;
 use crate::gui_data::{floor_to_i32, GuiData};
@@ -75,9 +75,7 @@ impl Framebuffer {
 
     /// Clear every pixel to `rgba`.
     pub fn clear(&mut self, rgba: [u8; 4]) {
-        for chunk in self.pixels.chunks_exact_mut(4) {
-            chunk.copy_from_slice(&rgba);
-        }
+        fill_rgba_slice(&mut self.pixels, rgba);
     }
 
     /// Clear only the physical rectangle `[rx..rx+rw, ry..ry+rh]` (clamped to bounds) to `rgba`.
@@ -94,9 +92,7 @@ impl Framebuffer {
         let row_x1 = x1 * 4;
         for y in y0..y1 {
             let row_off = y * stride;
-            for chunk in self.pixels[row_off + row_x0..row_off + row_x1].chunks_exact_mut(4) {
-                chunk.copy_from_slice(&rgba);
-            }
+            fill_rgba_slice(&mut self.pixels[row_off + row_x0..row_off + row_x1], rgba);
         }
     }
 
@@ -220,6 +216,21 @@ impl Framebuffer {
 #[inline]
 fn f32_to_u8(v: f32) -> u8 {
     (v.clamp(0.0_f32, 1.0_f32) * 255.0_f32 + 0.5_f32) as u8
+}
+
+#[inline]
+fn fill_rgba_slice(dst: &mut [u8], rgba: [u8; 4]) {
+    let rgba4 = [
+        rgba[0], rgba[1], rgba[2], rgba[3], rgba[0], rgba[1], rgba[2], rgba[3], rgba[0], rgba[1],
+        rgba[2], rgba[3], rgba[0], rgba[1], rgba[2], rgba[3],
+    ];
+    let mut chunks = dst.chunks_exact_mut(16);
+    for c in &mut chunks {
+        c.copy_from_slice(&rgba4);
+    }
+    for px in chunks.into_remainder().chunks_exact_mut(4) {
+        px.copy_from_slice(&rgba);
+    }
 }
 
 /// Classification of a draw command reported by [`explain_pixel`].
@@ -1352,28 +1363,28 @@ impl<'a> BandTarget<'a> {
             let rgba = [f32_to_u8(src[0]), f32_to_u8(src[1]), f32_to_u8(src[2]), 255];
             for py in py_start..py_end {
                 let row_off = ((py - self.y_offset) as usize) * stride;
-                for px_bytes in self.pixels[row_off + x0..row_off + x1].chunks_exact_mut(4) {
-                    px_bytes.copy_from_slice(&rgba);
-                }
+                fill_rgba_slice(&mut self.pixels[row_off + x0..row_off + x1], rgba);
             }
             return;
         }
-        const INV_255: f32 = 1.0_f32 / 255.0_f32;
+        // Tight Q16 fixed-point integer alpha blend: exact for opaque/0.5/0.0 and <= 1 LSB
+        // everywhere else while allowing LLVM to auto-vectorize across pixels.
+        let r_clamped = src[0].clamp(0.0_f32, 1.0_f32);
+        let g_clamped = src[1].clamp(0.0_f32, 1.0_f32);
+        let b_clamped = src[2].clamp(0.0_f32, 1.0_f32);
         let inv_a = 1.0_f32 - src_a;
-        let sr = src[0] * src_a;
-        let sg = src[1] * src_a;
-        let sb = src[2] * src_a;
+        let inv_a_q16 = (inv_a * 65536.0_f32 + 0.5_f32) as u32;
+        let sr_q16 = (r_clamped * src_a * 255.0_f32 * 65536.0_f32 + 32768.0_f32) as u32;
+        let sg_q16 = (g_clamped * src_a * 255.0_f32 * 65536.0_f32 + 32768.0_f32) as u32;
+        let sb_q16 = (b_clamped * src_a * 255.0_f32 * 65536.0_f32 + 32768.0_f32) as u32;
+        let sa_q16 = (src_a * 255.0_f32 * 65536.0_f32 + 32768.0_f32) as u32;
         for py in py_start..py_end {
             let row_off = ((py - self.y_offset) as usize) * stride;
             for px_bytes in self.pixels[row_off + x0..row_off + x1].chunks_exact_mut(4) {
-                let dst_r = (px_bytes[0] as f32) * INV_255;
-                let dst_g = (px_bytes[1] as f32) * INV_255;
-                let dst_b = (px_bytes[2] as f32) * INV_255;
-                let dst_a = (px_bytes[3] as f32) * INV_255;
-                px_bytes[0] = f32_to_u8(sr + dst_r * inv_a);
-                px_bytes[1] = f32_to_u8(sg + dst_g * inv_a);
-                px_bytes[2] = f32_to_u8(sb + dst_b * inv_a);
-                px_bytes[3] = f32_to_u8(src_a + dst_a * inv_a);
+                px_bytes[0] = (((px_bytes[0] as u32) * inv_a_q16 + sr_q16) >> 16).min(255) as u8;
+                px_bytes[1] = (((px_bytes[1] as u32) * inv_a_q16 + sg_q16) >> 16).min(255) as u8;
+                px_bytes[2] = (((px_bytes[2] as u32) * inv_a_q16 + sb_q16) >> 16).min(255) as u8;
+                px_bytes[3] = (((px_bytes[3] as u32) * inv_a_q16 + sa_q16) >> 16).min(255) as u8;
             }
         }
     }
@@ -1482,6 +1493,121 @@ fn rasterize_aligned_quad<F>(
             let u = (u0_64 + tx * du_64) as f32;
             let src = sample_fn(u, v);
             fb.blend_pixel(px, py, src);
+        }
+    }
+}
+
+/// Fast bit-exact nearest-neighbor axis-aligned textured sprite rasterizer.
+///
+/// Hoists row sampling & texel row slicing outside the inner pixel loop, immediately skips
+/// `alpha == 0` texels (massive win for atlas glyph quads), and copies untinted opaque texels
+/// directly with zero per-pixel bounds checks.
+#[allow(clippy::too_many_arguments)]
+fn rasterize_aligned_nearest_sprite(
+    fb: &mut BandTarget<'_>,
+    tex: &TextureImage,
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    u0: f32,
+    v0: f32,
+    u1: f32,
+    v1: f32,
+    clip: [i32; 4],
+    eff_color: [f32; 4],
+    grayscale: bool,
+) {
+    let w = x1 - x0;
+    let h = y1 - y0;
+    if w <= 0.0 || h <= 0.0 || tex.width == 0 || tex.height == 0 {
+        return;
+    }
+    let px_start = ((x0 - 0.5_f32).ceil() as i32).max(clip[0]);
+    let px_end = ((x1 - 0.5_f32).ceil() as i32).min(clip[2]);
+    let py_start = ((y0 - 0.5_f32).ceil() as i32).max(clip[1]);
+    let py_end = ((y1 - 0.5_f32).ceil() as i32).min(clip[3]);
+    if px_start >= px_end || py_start >= py_end {
+        return;
+    }
+
+    const INV_255: f32 = 1.0_f32 / 255.0_f32;
+    let x0_64 = x0 as f64;
+    let y0_64 = y0 as f64;
+    let w64 = (x1 as f64) - x0_64;
+    let h64 = (y1 as f64) - y0_64;
+    let u0_64 = u0 as f64;
+    let v0_64 = v0 as f64;
+    let du_64 = (u1 as f64) - u0_64;
+    let dv_64 = (v1 as f64) - v0_64;
+
+    let tex_w = tex.width;
+    let tex_h = tex.height;
+    let tex_w_f = tex_w as f32;
+    let tex_h_f = tex_h as f32;
+    let max_tx = (tex_w - 1) as i64;
+    let max_ty = (tex_h - 1) as i64;
+    let tex_stride = (tex_w as usize) * 4;
+    let dst_stride = (fb.width as usize) * 4;
+
+    let untinted_opaque = !grayscale
+        && eff_color[0] == 1.0_f32
+        && eff_color[1] == 1.0_f32
+        && eff_color[2] == 1.0_f32
+        && eff_color[3] >= 1.0_f32;
+
+    for py in py_start..py_end {
+        let ty = ((py as f64) + 0.5_f64 - y0_64) / h64;
+        let v = (v0_64 + ty * dv_64) as f32;
+        let tex_y = ((v * tex_h_f).floor() as i64).clamp(0, max_ty) as usize;
+        let tex_row = &tex.pixels[tex_y * tex_stride..(tex_y + 1) * tex_stride];
+        let dst_row_off = ((py - fb.y_offset) as usize) * dst_stride;
+        let dst_row = &mut fb.pixels[dst_row_off..dst_row_off + dst_stride];
+
+        for px in px_start..px_end {
+            let tx_norm = ((px as f64) + 0.5_f64 - x0_64) / w64;
+            let u = (u0_64 + tx_norm * du_64) as f32;
+            let tex_x = ((u * tex_w_f).floor() as i64).clamp(0, max_tx) as usize;
+            let tidx = tex_x * 4;
+            let ta = tex_row[tidx + 3];
+            if ta == 0 {
+                continue;
+            }
+            let didx = (px as usize) * 4;
+            if untinted_opaque && ta == 255 {
+                dst_row[didx] = tex_row[tidx];
+                dst_row[didx + 1] = tex_row[tidx + 1];
+                dst_row[didx + 2] = tex_row[tidx + 2];
+                dst_row[didx + 3] = 255;
+                continue;
+            }
+            let diffuse = [
+                (tex_row[tidx] as f32) * INV_255,
+                (tex_row[tidx + 1] as f32) * INV_255,
+                (tex_row[tidx + 2] as f32) * INV_255,
+                (ta as f32) * INV_255,
+            ];
+            let src = apply_sprite_material_tint(diffuse, eff_color, grayscale);
+            let src_a = src[3].clamp(0.0_f32, 1.0_f32);
+            if src_a <= 0.0_f32 {
+                continue;
+            }
+            if src_a >= 1.0_f32 {
+                dst_row[didx] = f32_to_u8(src[0]);
+                dst_row[didx + 1] = f32_to_u8(src[1]);
+                dst_row[didx + 2] = f32_to_u8(src[2]);
+                dst_row[didx + 3] = 255;
+            } else {
+                let inv_a = 1.0_f32 - src_a;
+                let dst_r = (dst_row[didx] as f32) * INV_255;
+                let dst_g = (dst_row[didx + 1] as f32) * INV_255;
+                let dst_b = (dst_row[didx + 2] as f32) * INV_255;
+                let dst_a = (dst_row[didx + 3] as f32) * INV_255;
+                dst_row[didx] = f32_to_u8(src[0] * src_a + dst_r * inv_a);
+                dst_row[didx + 1] = f32_to_u8(src[1] * src_a + dst_g * inv_a);
+                dst_row[didx + 2] = f32_to_u8(src[2] * src_a + dst_b * inv_a);
+                dst_row[didx + 3] = f32_to_u8(src_a + dst_a * inv_a);
+            }
         }
     }
 }
@@ -1756,14 +1882,14 @@ enum FlatCmd<'a> {
     },
 }
 
-fn flatten_display_list<'a>(
-    display_list: &'a DisplayList,
+fn flatten_batches<'a>(
+    batches: &'a [RenderBatch],
     gui_data: &GuiData,
     fb_w: u32,
     fb_h: u32,
 ) -> Vec<FlatCmd<'a>> {
     let mut out = Vec::new();
-    for batch in &display_list.batches {
+    for batch in batches {
         if batch.is_empty() || batch.is_degenerate_scissor() || batch.alpha <= 0.0_f32 {
             continue;
         }
@@ -2030,18 +2156,29 @@ pub fn compute_display_list_dirty_rect(
     textures: &TextureStore,
     gui_data: &GuiData,
 ) -> Option<[u32; 4]> {
+    compute_batches_dirty_rect(&old_dl.batches, &new_dl.batches, textures, gui_data)
+}
+
+/// Compute a conservative, bit-exact physical dirty rectangle `[rx, ry, rw, rh]` between two
+/// [`RenderBatch`] slices (used for both full display lists and incremental backdrop snapshots).
+pub fn compute_batches_dirty_rect(
+    old_batches: &[RenderBatch],
+    new_batches: &[RenderBatch],
+    textures: &TextureStore,
+    gui_data: &GuiData,
+) -> Option<[u32; 4]> {
     let fb_w = gui_data.phys_w;
     let fb_h = gui_data.phys_h;
     if fb_w == 0 || fb_h == 0 {
         return None;
     }
-    // Zero-allocation fast path when both batch vectors are structurally identical.
-    if old_dl.batches == new_dl.batches {
+    // Zero-allocation fast path when both batch slices are structurally identical.
+    if old_batches == new_batches {
         return None;
     }
 
-    let old_cmds = flatten_display_list(old_dl, gui_data, fb_w, fb_h);
-    let new_cmds = flatten_display_list(new_dl, gui_data, fb_w, fb_h);
+    let old_cmds = flatten_batches(old_batches, gui_data, fb_w, fb_h);
+    let new_cmds = flatten_batches(new_batches, gui_data, fb_w, fb_h);
 
     let old_len = old_cmds.len();
     let new_len = new_cmds.len();
@@ -2168,6 +2305,9 @@ pub fn compute_display_list_dirty_rect(
 /// Pre-expanded sprite entry so horizontal band workers skip per-band quad expansion.
 struct PreparedSprite<'a> {
     tex: Option<&'a TextureImage>,
+    /// If `Some(rgba)`, every texel of `tex` (or lack of `tex`) evaluates to this exact solid
+    /// tinted RGBA color, bypassing per-pixel texture sampling completely!
+    uniform_solid: Option<[f32; 4]>,
     eff_color: [f32; 4],
     bilinear: bool,
     grayscale: bool,
@@ -2184,7 +2324,7 @@ struct PreparedBatch<'a> {
 }
 
 fn prepare_batches<'a>(
-    display_list: &'a DisplayList,
+    batches: &'a [RenderBatch],
     textures: &'a TextureStore,
     gui_data: &GuiData,
     fb_w: u32,
@@ -2192,9 +2332,9 @@ fn prepare_batches<'a>(
     region_clip: Option<[i32; 4]>,
 ) -> Vec<PreparedBatch<'a>> {
     let gs = gui_data.gui_scale;
-    let mut out = Vec::with_capacity(display_list.batches.len());
+    let mut out = Vec::with_capacity(batches.len());
 
-    for batch in &display_list.batches {
+    for batch in batches {
         if batch.is_empty() || batch.is_degenerate_scissor() || batch.alpha <= 0.0_f32 {
             continue;
         }
@@ -2224,6 +2364,34 @@ fn prepare_batches<'a>(
             ) else {
                 continue;
             };
+            let tex = cmd.texture_id.and_then(|id| textures.get(id));
+            let grayscale = cmd.material.is_grayscale();
+            let uniform_solid = match tex {
+                None => Some(apply_sprite_material_tint(
+                    [1.0, 1.0, 1.0, 1.0],
+                    eff_color,
+                    grayscale,
+                )),
+                Some(t) => t.uniform_rgba.map(|px| {
+                    const INV_255: f32 = 1.0_f32 / 255.0_f32;
+                    apply_sprite_material_tint(
+                        [
+                            (px[0] as f32) * INV_255,
+                            (px[1] as f32) * INV_255,
+                            (px[2] as f32) * INV_255,
+                            (px[3] as f32) * INV_255,
+                        ],
+                        eff_color,
+                        grayscale,
+                    )
+                }),
+            };
+            // Skip fully transparent uniform sprites (e.g. OreTouchShield `transparent` textures).
+            if let Some(solid) = uniform_solid {
+                if solid[3] <= 0.0_f32 {
+                    continue;
+                }
+            }
             // Fast conservative reject before quad expansion when rasterizing a sub-region.
             if region_clip.is_some()
                 && (!cmd.rotate_angle_deg.is_finite() || cmd.rotate_angle_deg == 0.0_f32)
@@ -2256,7 +2424,6 @@ fn prepare_batches<'a>(
                     continue;
                 }
             }
-            let tex = cmd.texture_id.and_then(|id| textures.get(id));
             let quads = expand_sprite_quads(cmd, tex, gui_data);
             if quads.is_empty() {
                 continue;
@@ -2316,9 +2483,10 @@ fn prepare_batches<'a>(
             }
             pb.sprites.push(PreparedSprite {
                 tex,
+                uniform_solid,
                 eff_color,
                 bilinear: cmd.material.is_bilinear(),
-                grayscale: cmd.material.is_grayscale(),
+                grayscale,
                 clip,
                 quads,
                 min_y,
@@ -2425,9 +2593,7 @@ fn rasterize_prepared_band(
             if clip[1] >= clip[3] {
                 continue;
             }
-            if sp.tex.is_none() {
-                let solid =
-                    apply_sprite_material_tint([1.0, 1.0, 1.0, 1.0], sp.eff_color, sp.grayscale);
+            if let Some(solid) = sp.uniform_solid {
                 for q in &sp.quads {
                     if q.rot.is_none() {
                         let x0 = q.x * gs;
@@ -2457,6 +2623,26 @@ fn rasterize_prepared_band(
                             || (((y0 - 0.5_f32).ceil() as i32) >= clip[3])
                         {
                             continue;
+                        }
+                        if !sp.bilinear {
+                            if let Some(tex) = sp.tex {
+                                rasterize_aligned_nearest_sprite(
+                                    target,
+                                    tex,
+                                    q.x * gs,
+                                    y0,
+                                    (q.x + q.w) * gs,
+                                    y1,
+                                    q.u0,
+                                    q.v0,
+                                    q.u1,
+                                    q.v1,
+                                    clip,
+                                    sp.eff_color,
+                                    sp.grayscale,
+                                );
+                                continue;
+                            }
                         }
                         rasterize_aligned_quad(
                             target,
@@ -2549,6 +2735,131 @@ fn rasterize_prepared_band(
     }
 }
 
+/// Check whether a `DisplayList` contains any visible command at `layer >= layer_threshold`.
+pub fn display_list_has_overlay(display_list: &DisplayList, layer_threshold: i32) -> bool {
+    for batch in &display_list.batches {
+        if batch.is_empty() || batch.is_degenerate_scissor() || batch.alpha <= 0.0_f32 {
+            continue;
+        }
+        if batch.sprites.iter().any(|s| s.layer >= layer_threshold)
+            || batch
+                .placeholders
+                .iter()
+                .any(|p| p.layer >= layer_threshold)
+            || batch.glyphs.iter().any(|g| g.layer >= layer_threshold)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Find a clean batch split index `split_idx` such that every non-empty batch in
+/// `batches[..split_idx]` contains ONLY commands with `layer < layer_threshold` and every
+/// non-empty batch in `batches[split_idx..]` contains ONLY commands with `layer >= layer_threshold`.
+///
+/// Returns `None` if there are no overlay commands, no backdrop commands, or if low/high layers
+/// are interleaved across or within batches (guaranteeing 100% paint-order safety).
+pub fn find_overlay_batch_split(batches: &[RenderBatch], layer_threshold: i32) -> Option<usize> {
+    let mut split_idx: Option<usize> = None;
+    let mut has_any_low = false;
+
+    for (i, batch) in batches.iter().enumerate() {
+        if batch.is_empty() || batch.is_degenerate_scissor() || batch.alpha <= 0.0_f32 {
+            continue;
+        }
+        let mut batch_low = false;
+        let mut batch_high = false;
+        for s in &batch.sprites {
+            if s.layer >= layer_threshold {
+                batch_high = true;
+            } else {
+                batch_low = true;
+            }
+            if batch_low && batch_high {
+                return None;
+            }
+        }
+        for p in &batch.placeholders {
+            if p.layer >= layer_threshold {
+                batch_high = true;
+            } else {
+                batch_low = true;
+            }
+            if batch_low && batch_high {
+                return None;
+            }
+        }
+        for g in &batch.glyphs {
+            if g.layer >= layer_threshold {
+                batch_high = true;
+            } else {
+                batch_low = true;
+            }
+            if batch_low && batch_high {
+                return None;
+            }
+        }
+
+        if split_idx.is_none() {
+            if batch_high {
+                split_idx = Some(i);
+            } else if batch_low {
+                has_any_low = true;
+            }
+        } else if batch_low {
+            // Interleaved low-layer batch after an overlay batch -> cannot split safely.
+            return None;
+        }
+    }
+
+    match split_idx {
+        Some(idx) if has_any_low && idx > 0 => Some(idx),
+        _ => None,
+    }
+}
+
+/// Rasterize an arbitrary slice of [`RenderBatch`]es into an existing [`Framebuffer`].
+///
+/// Used by the layer-split backdrop snapshot cache to rasterize the `layer < 500` prefix and
+/// `layer >= 500` overlay suffix independently with zero `DisplayList` cloning.
+pub fn rasterize_batches_into(
+    batches: &[RenderBatch],
+    textures: &TextureStore,
+    gui_data: &GuiData,
+    fb: &mut Framebuffer,
+) {
+    rasterize_batches_into_region_inner(batches, textures, gui_data, fb, None);
+}
+
+/// Rasterize only the physical sub-rectangle `region = [rx, ry, rw, rh]` of an arbitrary slice
+/// of [`RenderBatch`]es into an existing [`Framebuffer`].
+pub fn rasterize_batches_into_region(
+    batches: &[RenderBatch],
+    textures: &TextureStore,
+    gui_data: &GuiData,
+    fb: &mut Framebuffer,
+    region: [u32; 4],
+) {
+    if fb.width == 0 || fb.height == 0 {
+        return;
+    }
+    let rx0 = region[0].min(fb.width) as i32;
+    let ry0 = region[1].min(fb.height) as i32;
+    let rx1 = region[0].saturating_add(region[2]).min(fb.width) as i32;
+    let ry1 = region[1].saturating_add(region[3]).min(fb.height) as i32;
+    if rx0 >= rx1 || ry0 >= ry1 {
+        return;
+    }
+    rasterize_batches_into_region_inner(
+        batches,
+        textures,
+        gui_data,
+        fb,
+        Some([rx0, ry0, rx1, ry1]),
+    );
+}
+
 /// Rasterize an entire [`DisplayList`] into a freshly allocated opaque-black [`Framebuffer`].
 pub fn rasterize(
     display_list: &DisplayList,
@@ -2570,7 +2881,7 @@ pub fn rasterize_into(
     gui_data: &GuiData,
     fb: &mut Framebuffer,
 ) {
-    rasterize_into_region_inner(display_list, textures, gui_data, fb, None);
+    rasterize_batches_into_region_inner(&display_list.batches, textures, gui_data, fb, None);
 }
 
 /// Rasterize only the physical sub-rectangle `region = [rx, ry, rw, rh]` of [`DisplayList`]
@@ -2595,8 +2906,8 @@ pub fn rasterize_into_region(
     if rx0 >= rx1 || ry0 >= ry1 {
         return;
     }
-    rasterize_into_region_inner(
-        display_list,
+    rasterize_batches_into_region_inner(
+        &display_list.batches,
         textures,
         gui_data,
         fb,
@@ -2604,14 +2915,14 @@ pub fn rasterize_into_region(
     );
 }
 
-fn rasterize_into_region_inner(
-    display_list: &DisplayList,
+fn rasterize_batches_into_region_inner(
+    batches: &[RenderBatch],
     textures: &TextureStore,
     gui_data: &GuiData,
     fb: &mut Framebuffer,
     region_clip: Option<[i32; 4]>,
 ) {
-    if fb.width == 0 || fb.height == 0 {
+    if fb.width == 0 || fb.height == 0 || batches.is_empty() {
         return;
     }
     let (ry0, ry1, rw, rh) = match region_clip {
@@ -2622,24 +2933,17 @@ fn rasterize_into_region_inner(
         return;
     }
 
-    let prepared = prepare_batches(
-        display_list,
-        textures,
-        gui_data,
-        fb.width,
-        fb.height,
-        region_clip,
-    );
+    let prepared = prepare_batches(batches, textures, gui_data, fb.width, fb.height, region_clip);
     if prepared.is_empty() {
         return;
     }
 
     let region_pixels = rw.saturating_mul(rh);
-    let num_threads = if region_pixels >= 120_000 {
+    let num_threads = if rh >= 256 && region_pixels >= 120_000 {
         std::thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(4)
-            .min(16)
+            .min(4)
             .min(rh)
     } else {
         1

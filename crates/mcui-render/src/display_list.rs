@@ -6,6 +6,10 @@ use serde::{Deserialize, Serialize};
 use crate::gui_data::GuiData;
 use crate::texture::TextureId;
 
+/// Layer threshold separating base UI (`layer < 500`) from overlay portals
+/// (Dropdown=500, Tooltip=520, Drawer=800, Modal=1000+, Toast=2000) for backdrop snapshot caching.
+pub const OVERLAY_LAYER_THRESHOLD: i32 = 500;
+
 /// Critical `+1.0f` GUI-unit vertical top inset applied in `UIRenderContext::flushText` (`0x8afc140`).
 pub const FLUSH_TEXT_TOP_OFFSET: f32 = 1.0_f32;
 
@@ -577,15 +581,20 @@ impl DisplayList {
         self.excluded_masks.push(rect);
     }
 
-    /// Push a `SpriteDrawCmd`, appending to the last batch if its scissor matches and
+    /// Push a `SpriteDrawCmd`, appending to the last batch if its scissor matches,
+    /// its overlay layer side (`layer >= OVERLAY_LAYER_THRESHOLD`) matches, and
     /// no placeholders or glyphs have been queued yet (preserving strict paint order).
     pub fn push_sprite(&mut self, cmd: SpriteDrawCmd) {
+        let is_overlay = cmd.layer >= OVERLAY_LAYER_THRESHOLD;
         let can_append = self.batches.last().is_some_and(|b| {
             b.scissor == cmd.scissor
                 && b.tint_color == [1.0, 1.0, 1.0, 1.0]
                 && b.alpha == 1.0
                 && b.placeholders.is_empty()
                 && b.glyphs.is_empty()
+                && b.sprites
+                    .last()
+                    .is_none_or(|prev| (prev.layer >= OVERLAY_LAYER_THRESHOLD) == is_overlay)
         });
         if can_append {
             self.batches.last_mut().unwrap().sprites.push(cmd);
@@ -596,13 +605,26 @@ impl DisplayList {
         }
     }
 
-    /// Push a `PlaceholderDrawCmd`, preserving strict paint order with respect to glyphs and scissors.
+    /// Push a `PlaceholderDrawCmd`, preserving strict paint order with respect to glyphs,
+    /// scissors, and the overlay layer split boundary.
     pub fn push_placeholder(&mut self, cmd: PlaceholderDrawCmd) {
+        let is_overlay = cmd.layer >= OVERLAY_LAYER_THRESHOLD;
         let can_append = self.batches.last().is_some_and(|b| {
+            let batch_overlay_ok = b
+                .placeholders
+                .last()
+                .map(|p| (p.layer >= OVERLAY_LAYER_THRESHOLD) == is_overlay)
+                .or_else(|| {
+                    b.sprites
+                        .last()
+                        .map(|s| (s.layer >= OVERLAY_LAYER_THRESHOLD) == is_overlay)
+                })
+                .unwrap_or(true);
             b.scissor == cmd.scissor
                 && b.tint_color == [1.0, 1.0, 1.0, 1.0]
                 && b.alpha == 1.0
                 && b.glyphs.is_empty()
+                && batch_overlay_ok
         });
         if can_append {
             self.batches.last_mut().unwrap().placeholders.push(cmd);
@@ -613,12 +635,29 @@ impl DisplayList {
         }
     }
 
-    /// Push a `GlyphQuadCmd`, appending to the last batch if its scissor matches.
+    /// Push a `GlyphQuadCmd`, appending to the last batch if its scissor and overlay side match.
     pub fn push_glyph(&mut self, cmd: GlyphQuadCmd) {
+        let is_overlay = cmd.layer >= OVERLAY_LAYER_THRESHOLD;
         let can_append = self.batches.last().is_some_and(|b| {
+            let batch_overlay_ok = b
+                .glyphs
+                .last()
+                .map(|g| (g.layer >= OVERLAY_LAYER_THRESHOLD) == is_overlay)
+                .or_else(|| {
+                    b.placeholders
+                        .last()
+                        .map(|p| (p.layer >= OVERLAY_LAYER_THRESHOLD) == is_overlay)
+                })
+                .or_else(|| {
+                    b.sprites
+                        .last()
+                        .map(|s| (s.layer >= OVERLAY_LAYER_THRESHOLD) == is_overlay)
+                })
+                .unwrap_or(true);
             b.scissor == cmd.scissor
                 && b.tint_color == [1.0, 1.0, 1.0, 1.0]
                 && b.alpha == 1.0
+                && batch_overlay_ok
         });
         if can_append {
             self.batches.last_mut().unwrap().glyphs.push(cmd);

@@ -1151,4 +1151,128 @@ mod tests {
         assert_eq!(comps[0]["control_path"], json!("/panel_b"));
         let _ = std::fs::remove_file(&tmp_ref);
     }
+
+    #[test]
+    fn test_render_rgba_fast_overlay_backdrop_snapshot_cache() {
+        let ui = r#"{
+            "namespace": "ovl",
+            "scr": {
+                "type": "screen",
+                "controls": [
+                    {
+                        "base_bg": {
+                            "type": "image",
+                            "texture": "",
+                            "color": [0.15, 0.25, 0.35, 1.0],
+                            "size": [320, 180],
+                            "layer": 4,
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left"
+                        }
+                    },
+                    {
+                        "base_card": {
+                            "type": "image",
+                            "texture": "",
+                            "color": [0.8, 0.3, 0.2, 1.0],
+                            "size": [100, 80],
+                            "layer": 16,
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "offset": [20, 30]
+                        }
+                    },
+                    {
+                        "drawer_scrim": {
+                            "type": "image",
+                            "texture": "",
+                            "color": [0.0, 0.0, 0.0, 1.0],
+                            "alpha": 0.0,
+                            "visible": false,
+                            "size": [320, 180],
+                            "layer": 802,
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left"
+                        }
+                    },
+                    {
+                        "drawer_box": {
+                            "type": "image",
+                            "texture": "",
+                            "color": [0.22, 0.23, 0.24, 1.0],
+                            "visible": false,
+                            "size": [120, 180],
+                            "layer": 806,
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "offset": [320, 0]
+                        }
+                    }
+                ]
+            }
+        }"#;
+        let mut eng = engine_with_ui(ui, "ovl.scr");
+        let bg = [16, 18, 20, 255];
+
+        let assert_matches_full = |e: &mut UiEngine, label: &str| {
+            let actual = e.last_framebuffer.as_ref().unwrap().pixels.clone();
+            let (dl, _, _, _) = e.build_current_display_list(false);
+            let mut ref_fb = mcui_render::Framebuffer::with_clear_color(e.gui_data.phys_w, e.gui_data.phys_h, bg);
+            mcui_render::rasterize_into(&dl, &e.textures, &e.gui_data, &mut ref_fb);
+            assert_eq!(actual, ref_fb.pixels, "mismatch at step: {}", label);
+        };
+
+        // Frame 0: idle screen without overlays -> full render
+        let m0 = eng.render_rgba_fast(false, bg, false);
+        assert_eq!(m0.dirty, 2);
+        assert_eq!(eng.backdrop_cache_hits, 0);
+        assert_matches_full(&mut eng, "frame 0 idle");
+
+        // Open drawer: Frame 1 promotes Frame 0 framebuffer into backdrop snapshot (hit #1!)
+        assert!(eng.fast_set_visible("main", "/drawer_scrim", true, false));
+        assert!(eng.fast_set_visible("main", "/drawer_box", true, false));
+        assert!(eng.fast_set_alpha("main", "/drawer_scrim", 0.2));
+        assert!(eng.fast_set_position("main", "/drawer_box", 280.0, 0.0));
+        let m1 = eng.render_rgba_fast(false, bg, false);
+        assert_eq!(m1.dirty, 2);
+        assert_eq!(eng.backdrop_cache_hits, 1);
+        assert_matches_full(&mut eng, "drawer frame 1");
+
+        // Frames 2..4: animate scrim alpha & drawer slide -> every frame hits backdrop cache!
+        for (idx, (alpha, x)) in [(0.45_f32, 240.0_f32), (0.65, 210.0), (0.70, 200.0)]
+            .into_iter()
+            .enumerate()
+        {
+            assert!(eng.fast_set_alpha("main", "/drawer_scrim", alpha));
+            assert!(eng.fast_set_position("main", "/drawer_box", x, 0.0));
+            let m = eng.render_rgba_fast(false, bg, false);
+            assert_eq!(m.dirty, 2);
+            assert_eq!(eng.backdrop_cache_hits, (idx as u64) + 2);
+            assert_matches_full(&mut eng, &format!("drawer anim {}", idx));
+        }
+
+        // Mutate a backdrop (layer < 500) control while overlay is open -> cache misses & rebuilds accurately!
+        let hits_before_bg_change = eng.backdrop_cache_hits;
+        assert!(eng.fast_set_sprite_color("main", "/base_card", 0.1, 0.9, 0.1));
+        assert!(eng.fast_set_alpha("main", "/drawer_scrim", 0.5));
+        let m_bg = eng.render_rgba_fast(false, bg, false);
+        assert_eq!(m_bg.dirty, 2);
+        assert_eq!(eng.backdrop_cache_hits, hits_before_bg_change);
+        assert_matches_full(&mut eng, "backdrop mutated under overlay");
+
+        // Next overlay tick hits the newly rebuilt backdrop snapshot!
+        assert!(eng.fast_set_alpha("main", "/drawer_scrim", 0.3));
+        let m_after = eng.render_rgba_fast(false, bg, false);
+        assert_eq!(m_after.dirty, 2);
+        assert_eq!(eng.backdrop_cache_hits, hits_before_bg_change + 1);
+        assert_matches_full(&mut eng, "next tick after rebuild");
+
+        // Close drawer completely -> zero-rasterization memcpy from backdrop snapshot!
+        assert!(eng.fast_set_visible("main", "/drawer_scrim", false, false));
+        assert!(eng.fast_set_visible("main", "/drawer_box", false, false));
+        let m_close = eng.render_rgba_fast(false, bg, false);
+        assert_eq!(m_close.dirty, 2);
+        assert_eq!(eng.backdrop_cache_hits, hits_before_bg_change + 2);
+        assert_matches_full(&mut eng, "drawer closed");
+    }
 }

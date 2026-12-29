@@ -1561,6 +1561,107 @@ class TestMockModSDKLifecycle(unittest.TestCase):
             self.assertTrue(nb.set_visible("s0", "/box", False, False))
             self.assertFalse(nb.get_visible("s0", "/box"))
 
+    def test_zero_json_direct_c_abi_and_backdrop_cache_on_real_dll(self):
+        """Verify all new zero-JSON direct C ABI symbols bypass bridge.call & match semantics."""
+        with NativeBridge(config={"phys_width": 320, "phys_height": 180, "gui_scale": 2.0}) as nb:
+            ui_json = (
+                '{"namespace":"zjson","scr":{"type":"screen","controls":['
+                '{"root":{"type":"panel","size":[160,90],"controls":['
+                '{"bg":{"type":"image","texture":"","color":[0.2,0.3,0.4,1.0],"size":[160,90],"layer":4,"anchor_from":"top_left","anchor_to":"top_left"}},'
+                '{"img_t":{"type":"image","texture":"","size":[20,20],"layer":10,"anchor_from":"top_left","anchor_to":"top_left"}},'
+                '{"lbl_t":{"type":"label","text":"a","size":[40,10],"layer":12,"anchor_from":"top_left","anchor_to":"top_left"}},'
+                '{"btn_t":{"type":"button","size":[30,15],"layer":12}},'
+                '{"sld_t":{"type":"slider","size":[60,10],"layer":12}},'
+                '{"tog_t":{"type":"toggle","size":[20,10],"layer":12}},'
+                '{"scrim":{"type":"image","texture":"","color":[0.0,0.0,0.0,1.0],"alpha":0.0,"visible":false,"size":[160,90],"layer":802,"anchor_from":"top_left","anchor_to":"top_left"}},'
+                '{"drawer":{"type":"image","texture":"","color":[0.2,0.2,0.2,1.0],"visible":false,"size":[60,90],"layer":806,"anchor_from":"top_left","anchor_to":"top_left","offset":[160,0]}}'
+                ']}}]}}'
+            )
+            nb.call("register_ui_animations", json_str=ui_json, overwrite=True)
+            nb.call("create_screen", screen_id="s0", screen_def="zjson.scr", is_hud=False, push=True)
+
+            # Intercept bridge.call: NONE of the direct C ABI methods below may invoke JSON-RPC!
+            rpc_calls = []
+            orig_call = nb.call
+
+            def _trap_call(op, **kwargs):
+                rpc_calls.append(op)
+                return orig_call(op, **kwargs)
+
+            nb.call = _trap_call
+            try:
+                self.assertTrue(nb.control_exists("s0", "/root/img_t"))
+                self.assertFalse(nb.control_exists("s0", "/root/img_c"))
+                self.assertTrue(nb.clone_control("s0", "/root/img_t", "/root", "img_c", False, False))
+                self.assertTrue(nb.get_child_by_name("s0", "/root", "img_c"))
+                self.assertEqual(nb.get_control_type("s0", "/root/img_c"), "image")
+
+                self.assertTrue(nb.set_layer("s0", "/root/img_c", 25, False, False))
+                self.assertEqual(nb.get_layer("s0", "/root/img_c"), 25)
+                self.assertTrue(nb.set_alpha("s0", "/root/img_c", 0.75))
+                self.assertAlmostEqual(nb.get_alpha("s0", "/root/img_c"), 0.75, places=5)
+                self.assertTrue(nb.set_sprite("s0", "/root/img_c", "textures/ui/white_bg"))
+                self.assertTrue(nb.set_sprite_color("s0", "/root/img_c", 0.5, 0.6, 0.7))
+                self.assertTrue(nb.set_sprite_uv("s0", "/root/img_c", 1.0, 2.0))
+                self.assertTrue(nb.set_sprite_uv_size("s0", "/root/img_c", 8.0, 8.0))
+                self.assertTrue(nb.set_sprite_gray("s0", "/root/img_c", True))
+                self.assertTrue(nb.set_sprite_clip_ratio("s0", "/root/img_c", 0.25))
+                self.assertTrue(nb.set_clip_direction("s0", "/root/img_c", "left"))
+                self.assertTrue(nb.rotate_sprite("s0", "/root/img_c", 10.0))
+                self.assertTrue(nb.set_rotate_angle("s0", "/root/img_c", 30.0))
+                self.assertTrue(nb.set_rotate_pivot("s0", "/root/img_c", 0.5, 0.5))
+                self.assertTrue(nb.set_image_adaption_type("s0", "/root/img_c", "originNineSlice", (2, 2, 2, 2)))
+                self.assertTrue(nb.set_clip_children("s0", "/root/img_c", True))
+                self.assertTrue(nb.set_clip_offset("s0", "/root/img_c", 1.0, 1.0))
+                self.assertTrue(nb.set_max_size("s0", "/root/img_c", 100.0, 50.0))
+                self.assertTrue(nb.set_min_size("s0", "/root/img_c", 5.0, 5.0))
+                self.assertTrue(nb.set_full_size("s0", "/root/img_c", "x", "parent", 0.5, 0.0, False))
+                self.assertTrue(nb.set_full_position("s0", "/root/img_c", "x", "parent", 0.1, 2.0))
+                self.assertTrue(nb.set_anchor_from("s0", "/root/img_c", "top_left"))
+                self.assertTrue(nb.set_anchor_to("s0", "/root/img_c", "top_left"))
+
+                res_txt = nb.set_text("s0", "/root/lbl_t", u"中文测试", True)
+                self.assertIn("size", res_txt)
+                self.assertGreater(res_txt["size"][0], 0.0)
+                self.assertTrue(nb.set_text_color("s0", "/root/lbl_t", 1.0, 0.5, 0.25))
+                self.assertTrue(nb.set_text_font_size("s0", "/root/lbl_t", 1.5))
+                self.assertTrue(nb.set_text_line_padding("s0", "/root/lbl_t", 2.0))
+                self.assertTrue(nb.set_text_alignment("s0", "/root/lbl_t", "center"))
+                self.assertTrue(nb.set_text_shadow("s0", "/root/lbl_t", True))
+                self.assertTrue(nb.set_text_font("s0", "/root/lbl_t", "smooth"))
+
+                self.assertTrue(nb.add_touch_event_params("s0", "/root/btn_t", True))
+                self.assertTrue(nb.set_touch_enable("s0", "/root/btn_t", False))
+                self.assertTrue(nb.set_slider_value("s0", "/root/sld_t", 0.6))
+                self.assertAlmostEqual(nb.get_slider_value("s0", "/root/sld_t"), 0.6, places=5)
+                self.assertTrue(nb.set_toggle_state("s0", "/root/tog_t", True))
+                self.assertTrue(nb.get_toggle_state("s0", "/root/tog_t"))
+                self.assertEqual(nb.update_screen("s0", True), {"events": []})
+                self.assertTrue(nb.remove_child("s0", "/root", "img_c"))
+                self.assertFalse(nb.control_exists("s0", "/root/img_c"))
+
+                # Exercise overlay scrim + drawer slide with backdrop snapshot cache
+                bg = (24, 25, 27, 255)
+                f0 = nb.render_rgba_fast(False, bg, False)
+                self.assertEqual(f0["dirty"], 2)
+                nb.set_visible("s0", "/root/scrim", True, False)
+                nb.set_visible("s0", "/root/drawer", True, False)
+                for alpha, dx in ((0.2, 140.0), (0.5, 115.0), (0.7, 100.0)):
+                    nb.set_alpha("s0", "/root/scrim", alpha)
+                    nb.set_position("s0", "/root/drawer", dx, 0.0)
+                    f_cached = nb.render_rgba_fast(False, bg, False)
+                    f_full = nb.render_rgba_fast(False, bg, True)
+                    self.assertEqual(f_cached["dirty"], 2)
+                    self.assertEqual(f_cached["rgba"], f_full["rgba"])
+                nb.set_visible("s0", "/root/scrim", False, False)
+                nb.set_visible("s0", "/root/drawer", False, False)
+                f_closed = nb.render_rgba_fast(False, bg, False)
+                self.assertEqual(f_closed["rgba"], f0["rgba"])
+            finally:
+                nb.call = orig_call
+
+            self.assertEqual(rpc_calls, [], "Expected 0 JSON-RPC calls, got: %r" % (rpc_calls,))
+
 
 if __name__ == "__main__":
     unittest.main()

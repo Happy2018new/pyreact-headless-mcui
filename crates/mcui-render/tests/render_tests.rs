@@ -1,12 +1,13 @@
 //! Comprehensive white-box verification tests for `mcui-render`.
 
 use mcui_render::{
-    compute_diff, compute_display_list_dirty_rect, explain_pixel, flush_text_draw_origin,
-    rasterize, rasterize_into, rasterize_into_region, render_diff_montage, text_shadow_color,
+    compute_diff, compute_display_list_dirty_rect, display_list_has_overlay, explain_pixel,
+    find_overlay_batch_split, flush_text_draw_origin, rasterize, rasterize_batches_into,
+    rasterize_into, rasterize_into_region, render_diff_montage, text_shadow_color,
     text_shadow_offset, ClipDirection, ControlBbox, DiffConfig, DisplayList, ExcludedRect,
     Framebuffer, GlyphQuadCmd, GuiData, NineSliceMode, PixelHitKind, PlaceholderDrawCmd,
     RenderBatch, SpriteDrawCmd, SpriteMaterial, TextureImage, TextureStore, TiledMode, WrapMode,
-    GUI_SCALE_MOBILE_MIN, GUI_SCALE_TABLE,
+    GUI_SCALE_MOBILE_MIN, GUI_SCALE_TABLE, OVERLAY_LAYER_THRESHOLD,
 };
 
 fn approx_eq(a: f32, b: f32, eps: f32) -> bool {
@@ -1312,4 +1313,129 @@ fn test_dirty_rect_region_rasterize_bit_exact_with_full() {
     rasterize_into(&dl1, &store, &gui, &mut fb_full);
 
     assert_eq!(fb_inc.pixels, fb_full.pixels);
+}
+
+#[test]
+fn test_uniform_texture_fast_path_and_overlay_layer_split() {
+    let mut store = TextureStore::new();
+    let white_id = store.insert(TextureImage::solid(4, 4, [255, 255, 255, 255], "ui/white_bg"));
+    let trans_id = store.insert(TextureImage::solid(4, 4, [0, 0, 0, 0], "ui/transparent"));
+    assert_eq!(store.get(white_id).unwrap().uniform_rgba, Some([255, 255, 255, 255]));
+    assert_eq!(store.get(trans_id).unwrap().uniform_rgba, Some([0, 0, 0, 0]));
+
+    let non_uniform = make_quadrant_texture(4, 4);
+    assert_eq!(non_uniform.uniform_rgba, None);
+    let quad_id = store.insert(non_uniform);
+
+    let gui = GuiData::new(200, 120, 2.0);
+    let bg = [49, 50, 51, 255];
+
+    let mut dl = DisplayList::new();
+    // Base UI (layer < 500)
+    dl.push_sprite(SpriteDrawCmd {
+        control_id: 1,
+        control_path: "/base_bg".into(),
+        layer: 4,
+        pos: [0.0, 0.0],
+        size: [100.0, 60.0],
+        texture_id: Some(quad_id),
+        ..Default::default()
+    });
+    dl.push_sprite(SpriteDrawCmd {
+        control_id: 2,
+        control_path: "/base_card".into(),
+        layer: 16,
+        pos: [10.0, 10.0],
+        size: [40.0, 30.0],
+        texture_id: Some(white_id),
+        color: [0.25, 0.5, 0.75, 0.8],
+        ..Default::default()
+    });
+    // Overlay UI (layer >= 500): scrim + transparent shield + drawer box
+    dl.push_sprite(SpriteDrawCmd {
+        control_id: 3,
+        control_path: "/drawer_scrim".into(),
+        layer: 802,
+        pos: [0.0, 0.0],
+        size: [100.0, 60.0],
+        texture_id: Some(white_id),
+        color: [0.0, 0.0, 0.0, 0.7],
+        ..Default::default()
+    });
+    dl.push_sprite(SpriteDrawCmd {
+        control_id: 4,
+        control_path: "/touch_shield".into(),
+        layer: 805,
+        pos: [0.0, 0.0],
+        size: [60.0, 60.0],
+        texture_id: Some(trans_id),
+        color: [1.0, 1.0, 1.0, 1.0],
+        ..Default::default()
+    });
+    dl.push_sprite(SpriteDrawCmd {
+        control_id: 5,
+        control_path: "/drawer_box".into(),
+        layer: 806,
+        pos: [60.0, 0.0],
+        size: [40.0, 60.0],
+        texture_id: Some(white_id),
+        color: [0.19, 0.2, 0.21, 1.0],
+        ..Default::default()
+    });
+
+    assert!(display_list_has_overlay(&dl, OVERLAY_LAYER_THRESHOLD));
+    let split = find_overlay_batch_split(&dl.batches, OVERLAY_LAYER_THRESHOLD)
+        .expect("expected clean layer < 500 / >= 500 split");
+    assert!(split > 0 && split < dl.batches.len());
+
+    // Split rasterize MUST match full rasterize bit-for-bit!
+    let mut fb_full = Framebuffer::with_clear_color(gui.phys_w, gui.phys_h, bg);
+    rasterize_into(&dl, &store, &gui, &mut fb_full);
+
+    let mut fb_split = Framebuffer::with_clear_color(gui.phys_w, gui.phys_h, bg);
+    rasterize_batches_into(&dl.batches[..split], &store, &gui, &mut fb_split);
+    rasterize_batches_into(&dl.batches[split..], &store, &gui, &mut fb_split);
+
+    assert_eq!(fb_full.pixels, fb_split.pixels);
+
+    // Interleaved low layer after high layer MUST return None (safe fallback)
+    let mut dl_interleaved = dl.clone();
+    dl_interleaved.push_sprite(SpriteDrawCmd {
+        control_id: 6,
+        control_path: "/late_low".into(),
+        layer: 10,
+        pos: [0.0, 0.0],
+        size: [10.0, 10.0],
+        ..Default::default()
+    });
+    assert_eq!(
+        find_overlay_batch_split(&dl_interleaved.batches, OVERLAY_LAYER_THRESHOLD),
+        None
+    );
+
+    // Verify integer Q16 alpha blend matches float reference within <= 1 LSB across alphas
+    for &alpha in &[0.0_f32, 0.12, 0.35, 0.5, 0.7, 0.88, 1.0] {
+        let mut dl_a = DisplayList::new();
+        dl_a.push_sprite(SpriteDrawCmd::solid([0.3, 0.6, 0.9, 1.0], [0.0, 0.0], [10.0, 10.0]));
+        dl_a.push_sprite(SpriteDrawCmd::solid([0.2, 0.1, 0.8, alpha], [0.0, 0.0], [10.0, 10.0]));
+        let fb_a = rasterize(&dl_a, &store, &GuiData::new(10, 10, 1.0));
+        let got = fb_a.get_pixel(5, 5);
+        let mut fb_ref = Framebuffer::new(10, 10);
+        fb_ref.blend_pixel(5, 5, [0.3, 0.6, 0.9, 1.0]);
+        fb_ref.blend_pixel(5, 5, [0.2, 0.1, 0.8, alpha]);
+        let exp = fb_ref.get_pixel(5, 5);
+        for c in 0..4 {
+            assert!(
+                (got[c] as i32 - exp[c] as i32).abs() <= 1,
+                "alpha={} ch={} got={} exp={}",
+                alpha,
+                c,
+                got[c],
+                exp[c]
+            );
+        }
+        if alpha == 0.0 || alpha == 0.5 || alpha == 1.0 {
+            assert_eq!(got, exp, "alpha={} must be bit-exact", alpha);
+        }
+    }
 }

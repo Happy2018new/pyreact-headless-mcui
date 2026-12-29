@@ -120,14 +120,61 @@ class NativeBridge(object):
         self._fn_engine_call = None
 
         # Fast hot-path typed helpers
+        self._type_buf = ctypes.create_string_buffer(64)
+        self._fn_control_exists = None
+        self._fn_get_child_by_name = None
+        self._fn_get_control_type = None
+        self._fn_clone_control = None
+        self._fn_remove_control = None
+        self._fn_remove_child = None
+        self._fn_update_screen = None
         self._fn_set_position = None
         self._fn_set_size = None
         self._fn_set_alpha = None
+        self._fn_get_alpha = None
         self._fn_set_visible = None
+        self._fn_set_layer = None
+        self._fn_get_layer = None
         self._fn_get_size = None
         self._fn_get_position = None
         self._fn_get_visible = None
         self._fn_get_global_position = None
+        self._fn_set_touch_enable = None
+        self._fn_set_clip_children = None
+        self._fn_set_clip_offset = None
+        self._fn_set_max_size = None
+        self._fn_set_min_size = None
+        self._fn_set_full_size = None
+        self._fn_set_full_position = None
+        self._fn_set_anchor_from = None
+        self._fn_set_anchor_to = None
+        self._fn_set_sprite = None
+        self._fn_set_sprite_color = None
+        self._fn_set_sprite_uv = None
+        self._fn_set_sprite_uv_size = None
+        self._fn_set_sprite_gray = None
+        self._fn_set_sprite_clip_ratio = None
+        self._fn_set_clip_direction = None
+        self._fn_rotate_sprite = None
+        self._fn_set_rotate_angle = None
+        self._fn_set_rotate_pivot = None
+        self._fn_set_image_adaption_type = None
+        self._fn_set_text = None
+        self._fn_set_text_color = None
+        self._fn_set_text_font_size = None
+        self._fn_set_text_line_padding = None
+        self._fn_set_text_alignment = None
+        self._fn_set_text_shadow = None
+        self._fn_set_text_font = None
+        self._fn_add_touch_event_params = None
+        self._fn_set_slider_value = None
+        self._fn_get_slider_value = None
+        self._fn_set_scroll_pos = None
+        self._fn_get_scroll_pos = None
+        self._fn_set_scroll_percent = None
+        self._fn_get_scroll_percent = None
+        self._fn_set_toggle_state = None
+        self._fn_get_toggle_state = None
         self._fn_render_rgba_fast = None
 
         if self._transport is None:
@@ -163,7 +210,8 @@ class NativeBridge(object):
         c_float_p = ctypes.POINTER(c_float)
         c_uint32_p = ctypes.POINTER(c_uint32)
         c_int32_p = ctypes.POINTER(c_int32)
-        c_size_t_p = ctypes.POINTER(ctypes.c_size_t)
+        c_size_t = ctypes.c_size_t
+        c_size_t_p = ctypes.POINTER(c_size_t)
 
         # Core C ABI symbols (docs/FFI_PROTOCOL.md Section 1)
         self._fn_version = _bind_optional(dll, "mcui_version", [], c_char_p)
@@ -182,7 +230,40 @@ class NativeBridge(object):
             dll, "mcui_engine_call", [c_void_p, c_char_p], c_void_p
         )
 
-        # Optional fast hot-path typed helpers
+        # Optional fast hot-path typed helpers (zero-JSON direct C ABI)
+        self._fn_control_exists = _bind_optional(
+            dll, "mcui_control_exists", [c_void_p, c_char_p, c_char_p], c_int32
+        )
+        self._fn_get_child_by_name = _bind_optional(
+            dll,
+            "mcui_get_child_by_name",
+            [c_void_p, c_char_p, c_char_p, c_char_p],
+            c_int32,
+        )
+        self._fn_get_control_type = _bind_optional(
+            dll,
+            "mcui_get_control_type",
+            [c_void_p, c_char_p, c_char_p, c_char_p, c_size_t],
+            c_int32,
+        )
+        self._fn_clone_control = _bind_optional(
+            dll,
+            "mcui_clone_control",
+            [c_void_p, c_char_p, c_char_p, c_char_p, c_char_p, c_int32, c_int32],
+            c_int32,
+        )
+        self._fn_remove_control = _bind_optional(
+            dll, "mcui_remove_control", [c_void_p, c_char_p, c_char_p], c_int32
+        )
+        self._fn_remove_child = _bind_optional(
+            dll,
+            "mcui_remove_child",
+            [c_void_p, c_char_p, c_char_p, c_char_p],
+            c_int32,
+        )
+        self._fn_update_screen = _bind_optional(
+            dll, "mcui_update_screen", [c_void_p, c_char_p, c_int32], c_int32
+        )
         self._fn_set_position = _bind_optional(
             dll,
             "mcui_set_position",
@@ -201,10 +282,28 @@ class NativeBridge(object):
             [c_void_p, c_char_p, c_char_p, c_float],
             c_int32,
         )
+        self._fn_get_alpha = _bind_optional(
+            dll,
+            "mcui_get_alpha",
+            [c_void_p, c_char_p, c_char_p, c_float_p],
+            c_int32,
+        )
         self._fn_set_visible = _bind_optional(
             dll,
             "mcui_set_visible",
             [c_void_p, c_char_p, c_char_p, c_int32, c_int32],
+            c_int32,
+        )
+        self._fn_set_layer = _bind_optional(
+            dll,
+            "mcui_set_layer",
+            [c_void_p, c_char_p, c_char_p, c_int32, c_int32, c_int32],
+            c_int32,
+        )
+        self._fn_get_layer = _bind_optional(
+            dll,
+            "mcui_get_layer",
+            [c_void_p, c_char_p, c_char_p, c_int32_p],
             c_int32,
         )
         self._fn_get_size = _bind_optional(
@@ -229,6 +328,249 @@ class NativeBridge(object):
             dll,
             "mcui_get_global_position",
             [c_void_p, c_char_p, c_char_p, c_float_p, c_float_p],
+            c_int32,
+        )
+        self._fn_set_touch_enable = _bind_optional(
+            dll,
+            "mcui_set_touch_enable",
+            [c_void_p, c_char_p, c_char_p, c_int32],
+            c_int32,
+        )
+        self._fn_set_clip_children = _bind_optional(
+            dll,
+            "mcui_set_clip_children",
+            [c_void_p, c_char_p, c_char_p, c_int32],
+            c_int32,
+        )
+        self._fn_set_clip_offset = _bind_optional(
+            dll,
+            "mcui_set_clip_offset",
+            [c_void_p, c_char_p, c_char_p, c_float, c_float],
+            c_int32,
+        )
+        self._fn_set_max_size = _bind_optional(
+            dll,
+            "mcui_set_max_size",
+            [c_void_p, c_char_p, c_char_p, c_float, c_float],
+            c_int32,
+        )
+        self._fn_set_min_size = _bind_optional(
+            dll,
+            "mcui_set_min_size",
+            [c_void_p, c_char_p, c_char_p, c_float, c_float],
+            c_int32,
+        )
+        self._fn_set_full_size = _bind_optional(
+            dll,
+            "mcui_set_full_size",
+            [
+                c_void_p,
+                c_char_p,
+                c_char_p,
+                c_char_p,
+                c_char_p,
+                c_float,
+                c_float,
+                c_int32,
+            ],
+            c_int32,
+        )
+        self._fn_set_full_position = _bind_optional(
+            dll,
+            "mcui_set_full_position",
+            [c_void_p, c_char_p, c_char_p, c_char_p, c_char_p, c_float, c_float],
+            c_int32,
+        )
+        self._fn_set_anchor_from = _bind_optional(
+            dll,
+            "mcui_set_anchor_from",
+            [c_void_p, c_char_p, c_char_p, c_char_p],
+            c_int32,
+        )
+        self._fn_set_anchor_to = _bind_optional(
+            dll,
+            "mcui_set_anchor_to",
+            [c_void_p, c_char_p, c_char_p, c_char_p],
+            c_int32,
+        )
+        self._fn_set_sprite = _bind_optional(
+            dll,
+            "mcui_set_sprite",
+            [c_void_p, c_char_p, c_char_p, c_char_p],
+            c_int32,
+        )
+        self._fn_set_sprite_color = _bind_optional(
+            dll,
+            "mcui_set_sprite_color",
+            [c_void_p, c_char_p, c_char_p, c_float, c_float, c_float],
+            c_int32,
+        )
+        self._fn_set_sprite_uv = _bind_optional(
+            dll,
+            "mcui_set_sprite_uv",
+            [c_void_p, c_char_p, c_char_p, c_float, c_float],
+            c_int32,
+        )
+        self._fn_set_sprite_uv_size = _bind_optional(
+            dll,
+            "mcui_set_sprite_uv_size",
+            [c_void_p, c_char_p, c_char_p, c_float, c_float],
+            c_int32,
+        )
+        self._fn_set_sprite_gray = _bind_optional(
+            dll,
+            "mcui_set_sprite_gray",
+            [c_void_p, c_char_p, c_char_p, c_int32],
+            c_int32,
+        )
+        self._fn_set_sprite_clip_ratio = _bind_optional(
+            dll,
+            "mcui_set_sprite_clip_ratio",
+            [c_void_p, c_char_p, c_char_p, c_float],
+            c_int32,
+        )
+        self._fn_set_clip_direction = _bind_optional(
+            dll,
+            "mcui_set_clip_direction",
+            [c_void_p, c_char_p, c_char_p, c_char_p],
+            c_int32,
+        )
+        self._fn_rotate_sprite = _bind_optional(
+            dll,
+            "mcui_rotate_sprite",
+            [c_void_p, c_char_p, c_char_p, c_float],
+            c_int32,
+        )
+        self._fn_set_rotate_angle = _bind_optional(
+            dll,
+            "mcui_set_rotate_angle",
+            [c_void_p, c_char_p, c_char_p, c_float],
+            c_int32,
+        )
+        self._fn_set_rotate_pivot = _bind_optional(
+            dll,
+            "mcui_set_rotate_pivot",
+            [c_void_p, c_char_p, c_char_p, c_float, c_float],
+            c_int32,
+        )
+        self._fn_set_image_adaption_type = _bind_optional(
+            dll,
+            "mcui_set_image_adaption_type",
+            [
+                c_void_p,
+                c_char_p,
+                c_char_p,
+                c_char_p,
+                c_int32,
+                c_float,
+                c_float,
+                c_float,
+                c_float,
+            ],
+            c_int32,
+        )
+        self._fn_set_text = _bind_optional(
+            dll,
+            "mcui_set_text",
+            [
+                c_void_p,
+                c_char_p,
+                c_char_p,
+                c_char_p,
+                c_int32,
+                c_float_p,
+                c_float_p,
+            ],
+            c_int32,
+        )
+        self._fn_set_text_color = _bind_optional(
+            dll,
+            "mcui_set_text_color",
+            [c_void_p, c_char_p, c_char_p, c_float, c_float, c_float],
+            c_int32,
+        )
+        self._fn_set_text_font_size = _bind_optional(
+            dll,
+            "mcui_set_text_font_size",
+            [c_void_p, c_char_p, c_char_p, c_float],
+            c_int32,
+        )
+        self._fn_set_text_line_padding = _bind_optional(
+            dll,
+            "mcui_set_text_line_padding",
+            [c_void_p, c_char_p, c_char_p, c_float],
+            c_int32,
+        )
+        self._fn_set_text_alignment = _bind_optional(
+            dll,
+            "mcui_set_text_alignment",
+            [c_void_p, c_char_p, c_char_p, c_char_p],
+            c_int32,
+        )
+        self._fn_set_text_shadow = _bind_optional(
+            dll,
+            "mcui_set_text_shadow",
+            [c_void_p, c_char_p, c_char_p, c_int32],
+            c_int32,
+        )
+        self._fn_set_text_font = _bind_optional(
+            dll,
+            "mcui_set_text_font",
+            [c_void_p, c_char_p, c_char_p, c_char_p],
+            c_int32,
+        )
+        self._fn_add_touch_event_params = _bind_optional(
+            dll,
+            "mcui_add_touch_event_params",
+            [c_void_p, c_char_p, c_char_p, c_int32],
+            c_int32,
+        )
+        self._fn_set_slider_value = _bind_optional(
+            dll,
+            "mcui_set_slider_value",
+            [c_void_p, c_char_p, c_char_p, c_float],
+            c_int32,
+        )
+        self._fn_get_slider_value = _bind_optional(
+            dll,
+            "mcui_get_slider_value",
+            [c_void_p, c_char_p, c_char_p, c_float_p],
+            c_int32,
+        )
+        self._fn_set_scroll_pos = _bind_optional(
+            dll,
+            "mcui_set_scroll_pos",
+            [c_void_p, c_char_p, c_char_p, c_float],
+            c_int32,
+        )
+        self._fn_get_scroll_pos = _bind_optional(
+            dll,
+            "mcui_get_scroll_pos",
+            [c_void_p, c_char_p, c_char_p, c_float_p],
+            c_int32,
+        )
+        self._fn_set_scroll_percent = _bind_optional(
+            dll,
+            "mcui_set_scroll_percent",
+            [c_void_p, c_char_p, c_char_p, c_float],
+            c_int32,
+        )
+        self._fn_get_scroll_percent = _bind_optional(
+            dll,
+            "mcui_get_scroll_percent",
+            [c_void_p, c_char_p, c_char_p, c_float_p],
+            c_int32,
+        )
+        self._fn_set_toggle_state = _bind_optional(
+            dll,
+            "mcui_set_toggle_state",
+            [c_void_p, c_char_p, c_char_p, c_int32],
+            c_int32,
+        )
+        self._fn_get_toggle_state = _bind_optional(
+            dll,
+            "mcui_get_toggle_state",
+            [c_void_p, c_char_p, c_char_p, c_int32_p],
             c_int32,
         )
         self._fn_render_rgba_fast = _bind_optional(
@@ -440,6 +782,116 @@ class NativeBridge(object):
 
     # ---- Fast hot-path typed helpers with transparent JSON-RPC fallback ----
 
+    def control_exists(self, screen_id, path):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_control_exists is not None
+        ):
+            return bool(self._fn_control_exists(self._handle, sid, p) == 1)
+        return bool(self.call("has_control", screen_id=sid, path=p))
+
+    def get_child_by_name(self, screen_id, parent_path, child_name):
+        sid = to_utf8_str(screen_id)
+        pp = to_utf8_str(parent_path)
+        cn = to_utf8_str(child_name)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_get_child_by_name is not None
+        ):
+            return bool(self._fn_get_child_by_name(self._handle, sid, pp, cn) == 1)
+        full = "/" + cn if pp == "/" else pp + "/" + cn
+        return bool(self.call("has_control", screen_id=sid, path=full))
+
+    def get_control_type(self, screen_id, path):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_get_control_type is not None
+        ):
+            n = self._fn_get_control_type(
+                self._handle, sid, p, self._type_buf, len(self._type_buf)
+            )
+            if n < 0:
+                return None
+            return self._type_buf.raw[:n]
+        return self.call("get_control_type", screen_id=sid, path=p)
+
+    def clone_control(self, screen_id, template_path, parent_path, new_name,
+                      sync_refresh=False, force_update=False):
+        sid = to_utf8_str(screen_id)
+        tp = to_utf8_str(template_path)
+        pp = to_utf8_str(parent_path)
+        nn = to_utf8_str(new_name)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_clone_control is not None
+        ):
+            res = self._fn_clone_control(
+                self._handle,
+                sid,
+                tp,
+                pp,
+                nn,
+                1 if sync_refresh else 0,
+                1 if force_update else 0,
+            )
+            return bool(res == 1)
+        return bool(
+            self.call(
+                "clone_control",
+                screen_id=sid,
+                template_path=tp,
+                parent_path=pp,
+                new_name=nn,
+                sync_refresh=bool(sync_refresh),
+                force_update=bool(force_update),
+            )
+        )
+
+    def remove_control(self, screen_id, path):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_remove_control is not None
+        ):
+            return bool(self._fn_remove_control(self._handle, sid, p) == 1)
+        return bool(self.call("remove_control", screen_id=sid, path=p))
+
+    def remove_child(self, screen_id, parent_path, child_name):
+        sid = to_utf8_str(screen_id)
+        pp = to_utf8_str(parent_path)
+        cn = to_utf8_str(child_name)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_remove_child is not None
+        ):
+            return bool(self._fn_remove_child(self._handle, sid, pp, cn) == 1)
+        full = "/" + cn if pp == "/" else pp + "/" + cn
+        return bool(self.call("remove_control", screen_id=sid, path=full))
+
+    def update_screen(self, screen_id, force_update=True):
+        sid = to_utf8_str(screen_id)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_update_screen is not None
+        ):
+            self._fn_update_screen(self._handle, sid, 1 if force_update else 0)
+            return {"events": []}
+        return self.call(
+            "update_screen", screen_id=sid, force_update=bool(force_update)
+        )
+
     def set_position(self, screen_id, path, x, y):
         sid = to_utf8_str(screen_id)
         p = to_utf8_str(path)
@@ -593,6 +1045,722 @@ class NativeBridge(object):
         if data and len(data) >= 2:
             return (float(data[0]), float(data[1]))
         return (0.0, 0.0)
+
+    def get_alpha(self, screen_id, path):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_get_alpha is not None
+        ):
+            out_a = ctypes.c_float(1.0)
+            res = self._fn_get_alpha(self._handle, sid, p, ctypes.byref(out_a))
+            return float(out_a.value) if res == 1 else 1.0
+        val = self.call("get_alpha", screen_id=sid, path=p)
+        return float(val) if val is not None else 1.0
+
+    def set_layer(self, screen_id, path, layer, sync_refresh=False,
+                  force_update=False):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        li = int(layer)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_set_layer is not None
+        ):
+            res = self._fn_set_layer(
+                self._handle,
+                sid,
+                p,
+                li,
+                1 if sync_refresh else 0,
+                1 if force_update else 0,
+            )
+            return bool(res == 1)
+        return bool(
+            self.call(
+                "set_layer",
+                screen_id=sid,
+                path=p,
+                layer=li,
+                sync_refresh=bool(sync_refresh),
+                force_update=bool(force_update),
+            )
+        )
+
+    def get_layer(self, screen_id, path):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_get_layer is not None
+        ):
+            out_l = ctypes.c_int32(0)
+            res = self._fn_get_layer(self._handle, sid, p, ctypes.byref(out_l))
+            return int(out_l.value) if res == 1 else 0
+        val = self.call("get_layer", screen_id=sid, path=p)
+        return int(val) if val is not None else 0
+
+    def set_touch_enable(self, screen_id, path, enabled):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_set_touch_enable is not None
+        ):
+            res = self._fn_set_touch_enable(
+                self._handle, sid, p, 1 if enabled else 0
+            )
+            return bool(res == 1)
+        return bool(
+            self.call(
+                "set_touch_enable",
+                screen_id=sid,
+                path=p,
+                enabled=bool(enabled),
+            )
+        )
+
+    def set_clip_children(self, screen_id, path, clips):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_set_clip_children is not None
+        ):
+            res = self._fn_set_clip_children(
+                self._handle, sid, p, 1 if clips else 0
+            )
+            return bool(res == 1)
+        return bool(
+            self.call(
+                "set_clip_children", screen_id=sid, path=p, clips=bool(clips)
+            )
+        )
+
+    def set_clip_offset(self, screen_id, path, x, y):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        fx = float(x)
+        fy = float(y)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_set_clip_offset is not None
+        ):
+            return bool(
+                self._fn_set_clip_offset(self._handle, sid, p, fx, fy) == 1
+            )
+        return bool(
+            self.call("set_clip_offset", screen_id=sid, path=p, offset=[fx, fy])
+        )
+
+    def set_max_size(self, screen_id, path, w, h):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        fw = float(w)
+        fh = float(h)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_set_max_size is not None
+        ):
+            return bool(self._fn_set_max_size(self._handle, sid, p, fw, fh) == 1)
+        return bool(
+            self.call("set_max_size", screen_id=sid, path=p, size=[fw, fh])
+        )
+
+    def set_min_size(self, screen_id, path, w, h):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        fw = float(w)
+        fh = float(h)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_set_min_size is not None
+        ):
+            return bool(self._fn_set_min_size(self._handle, sid, p, fw, fh) == 1)
+        return bool(
+            self.call("set_min_size", screen_id=sid, path=p, size=[fw, fh])
+        )
+
+    def set_full_size(self, screen_id, path, axis, follow_type,
+                      relative_value, absolute_value, fit=False):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        ax = to_utf8_str(axis)
+        ft = to_utf8_str(follow_type)
+        rel = float(relative_value)
+        abs_v = float(absolute_value)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_set_full_size is not None
+        ):
+            res = self._fn_set_full_size(
+                self._handle, sid, p, ax, ft, rel, abs_v, 1 if fit else 0
+            )
+            return bool(res == 1)
+        return bool(
+            self.call(
+                "set_full_size",
+                screen_id=sid,
+                path=p,
+                axis=ax,
+                follow_type=ft,
+                relative_value=rel,
+                absolute_value=abs_v,
+            )
+        )
+
+    def set_full_position(self, screen_id, path, axis, follow_type,
+                          relative_value, absolute_value):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        ax = to_utf8_str(axis)
+        ft = to_utf8_str(follow_type)
+        rel = float(relative_value)
+        abs_v = float(absolute_value)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_set_full_position is not None
+        ):
+            res = self._fn_set_full_position(
+                self._handle, sid, p, ax, ft, rel, abs_v
+            )
+            return bool(res == 1)
+        return bool(
+            self.call(
+                "set_full_position",
+                screen_id=sid,
+                path=p,
+                axis=ax,
+                follow_type=ft,
+                relative_value=rel,
+                absolute_value=abs_v,
+            )
+        )
+
+    def set_anchor_from(self, screen_id, path, anchor):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        anc = to_utf8_str(anchor)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_set_anchor_from is not None
+        ):
+            return bool(self._fn_set_anchor_from(self._handle, sid, p, anc) == 1)
+        return bool(
+            self.call("set_anchor_from", screen_id=sid, path=p, anchor=anc)
+        )
+
+    def set_anchor_to(self, screen_id, path, anchor):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        anc = to_utf8_str(anchor)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_set_anchor_to is not None
+        ):
+            return bool(self._fn_set_anchor_to(self._handle, sid, p, anc) == 1)
+        return bool(
+            self.call("set_anchor_to", screen_id=sid, path=p, anchor=anc)
+        )
+
+    def set_sprite(self, screen_id, path, texture):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        tex = to_utf8_str(texture)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_set_sprite is not None
+        ):
+            return bool(self._fn_set_sprite(self._handle, sid, p, tex) == 1)
+        return bool(self.call("set_sprite", screen_id=sid, path=p, texture=tex))
+
+    def set_sprite_color(self, screen_id, path, r, g, b):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        fr = float(r)
+        fg = float(g)
+        fb = float(b)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_set_sprite_color is not None
+        ):
+            return bool(
+                self._fn_set_sprite_color(self._handle, sid, p, fr, fg, fb) == 1
+            )
+        return bool(
+            self.call(
+                "set_sprite_color", screen_id=sid, path=p, color=[fr, fg, fb]
+            )
+        )
+
+    def set_sprite_uv(self, screen_id, path, u, v):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        fu = float(u)
+        fv = float(v)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_set_sprite_uv is not None
+        ):
+            return bool(
+                self._fn_set_sprite_uv(self._handle, sid, p, fu, fv) == 1
+            )
+        return bool(self.call("set_sprite_uv", screen_id=sid, path=p, uv=[fu, fv]))
+
+    def set_sprite_uv_size(self, screen_id, path, uw, vh):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        fuw = float(uw)
+        fvh = float(vh)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_set_sprite_uv_size is not None
+        ):
+            return bool(
+                self._fn_set_sprite_uv_size(self._handle, sid, p, fuw, fvh) == 1
+            )
+        return bool(
+            self.call(
+                "set_sprite_uv_size", screen_id=sid, path=p, uv_size=[fuw, fvh]
+            )
+        )
+
+    def set_sprite_gray(self, screen_id, path, gray):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_set_sprite_gray is not None
+        ):
+            return bool(
+                self._fn_set_sprite_gray(self._handle, sid, p, 1 if gray else 0)
+                == 1
+            )
+        return bool(
+            self.call("set_sprite_gray", screen_id=sid, path=p, gray=bool(gray))
+        )
+
+    def set_sprite_clip_ratio(self, screen_id, path, ratio):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        fr = float(ratio)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_set_sprite_clip_ratio is not None
+        ):
+            return bool(
+                self._fn_set_sprite_clip_ratio(self._handle, sid, p, fr) == 1
+            )
+        return bool(
+            self.call("set_sprite_clip_ratio", screen_id=sid, path=p, ratio=fr)
+        )
+
+    def set_clip_direction(self, screen_id, path, direction):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        d = to_utf8_str(direction)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_set_clip_direction is not None
+        ):
+            return bool(
+                self._fn_set_clip_direction(self._handle, sid, p, d) == 1
+            )
+        return bool(
+            self.call("set_clip_direction", screen_id=sid, path=p, direction=d)
+        )
+
+    def rotate_sprite(self, screen_id, path, delta_deg):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        fd = float(delta_deg)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_rotate_sprite is not None
+        ):
+            return bool(self._fn_rotate_sprite(self._handle, sid, p, fd) == 1)
+        return bool(
+            self.call("rotate_sprite", screen_id=sid, path=p, delta_deg=fd)
+        )
+
+    def set_rotate_angle(self, screen_id, path, angle_deg):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        fa = float(angle_deg)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_set_rotate_angle is not None
+        ):
+            return bool(
+                self._fn_set_rotate_angle(self._handle, sid, p, fa) == 1
+            )
+        return bool(
+            self.call("set_rotate_angle", screen_id=sid, path=p, angle_deg=fa)
+        )
+
+    def set_rotate_pivot(self, screen_id, path, px, py):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        fx = float(px)
+        fy = float(py)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_set_rotate_pivot is not None
+        ):
+            return bool(
+                self._fn_set_rotate_pivot(self._handle, sid, p, fx, fy) == 1
+            )
+        return bool(
+            self.call("set_rotate_pivot", screen_id=sid, path=p, pivot=[fx, fy])
+        )
+
+    def set_image_adaption_type(self, screen_id, path, adaption_type,
+                                nine_slice_data=None):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        mode = to_utf8_str(adaption_type)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_set_image_adaption_type is not None
+        ):
+            if nine_slice_data is not None:
+                res = self._fn_set_image_adaption_type(
+                    self._handle,
+                    sid,
+                    p,
+                    mode,
+                    1,
+                    float(nine_slice_data[0]),
+                    float(nine_slice_data[1]),
+                    float(nine_slice_data[2]),
+                    float(nine_slice_data[3]),
+                )
+            else:
+                res = self._fn_set_image_adaption_type(
+                    self._handle, sid, p, mode, 0, 0.0, 0.0, 0.0, 0.0
+                )
+            return bool(res == 1)
+        kwargs = {"screen_id": sid, "path": p, "adaption_type": mode}
+        if nine_slice_data is not None:
+            kwargs["nine_slice_data"] = [
+                float(nine_slice_data[0]),
+                float(nine_slice_data[1]),
+                float(nine_slice_data[2]),
+                float(nine_slice_data[3]),
+            ]
+        return bool(self.call("set_image_adaption_type", **kwargs))
+
+    def set_text(self, screen_id, path, text, sync_size=False):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        t = "" if text is None else to_utf8_str(text)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_set_text is not None
+        ):
+            out_w = ctypes.c_float(0.0)
+            out_h = ctypes.c_float(0.0)
+            self._fn_set_text(
+                self._handle,
+                sid,
+                p,
+                t,
+                1 if sync_size else 0,
+                ctypes.byref(out_w),
+                ctypes.byref(out_h),
+            )
+            return {"size": [float(out_w.value), float(out_h.value)]}
+        return self.call(
+            "set_text",
+            screen_id=sid,
+            path=p,
+            text=t,
+            sync_size=bool(sync_size),
+        )
+
+    def set_text_color(self, screen_id, path, r, g, b):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        fr = float(r)
+        fg = float(g)
+        fb = float(b)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_set_text_color is not None
+        ):
+            return bool(
+                self._fn_set_text_color(self._handle, sid, p, fr, fg, fb) == 1
+            )
+        return bool(
+            self.call(
+                "set_text_color", screen_id=sid, path=p, color=[fr, fg, fb]
+            )
+        )
+
+    def set_text_font_size(self, screen_id, path, scale):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        fs = float(scale)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_set_text_font_size is not None
+        ):
+            return bool(
+                self._fn_set_text_font_size(self._handle, sid, p, fs) == 1
+            )
+        return bool(
+            self.call("set_text_font_size", screen_id=sid, path=p, scale=fs)
+        )
+
+    def set_text_line_padding(self, screen_id, path, padding):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        fp = float(padding)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_set_text_line_padding is not None
+        ):
+            return bool(
+                self._fn_set_text_line_padding(self._handle, sid, p, fp) == 1
+            )
+        return bool(
+            self.call(
+                "set_text_line_padding", screen_id=sid, path=p, padding=fp
+            )
+        )
+
+    def set_text_alignment(self, screen_id, path, alignment):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        al = to_utf8_str(alignment)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_set_text_alignment is not None
+        ):
+            return bool(
+                self._fn_set_text_alignment(self._handle, sid, p, al) == 1
+            )
+        return bool(
+            self.call("set_text_alignment", screen_id=sid, path=p, alignment=al)
+        )
+
+    def set_text_shadow(self, screen_id, path, enabled):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_set_text_shadow is not None
+        ):
+            return bool(
+                self._fn_set_text_shadow(
+                    self._handle, sid, p, 1 if enabled else 0
+                )
+                == 1
+            )
+        return bool(
+            self.call(
+                "set_text_shadow", screen_id=sid, path=p, enabled=bool(enabled)
+            )
+        )
+
+    def set_text_font(self, screen_id, path, font_type):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        ft = to_utf8_str(font_type)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_set_text_font is not None
+        ):
+            return bool(self._fn_set_text_font(self._handle, sid, p, ft) == 1)
+        return bool(
+            self.call("set_text_font", screen_id=sid, path=p, font_type=ft)
+        )
+
+    def add_touch_event_params(self, screen_id, path, is_swallow=True):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_add_touch_event_params is not None
+        ):
+            return bool(
+                self._fn_add_touch_event_params(
+                    self._handle, sid, p, 1 if is_swallow else 0
+                )
+                == 1
+            )
+        return bool(
+            self.call(
+                "add_touch_event_params",
+                screen_id=sid,
+                path=p,
+                is_swallow=bool(is_swallow),
+            )
+        )
+
+    def set_slider_value(self, screen_id, path, value):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        fv = float(value)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_set_slider_value is not None
+        ):
+            return bool(
+                self._fn_set_slider_value(self._handle, sid, p, fv) == 1
+            )
+        return bool(
+            self.call("set_slider_value", screen_id=sid, path=p, value=fv)
+        )
+
+    def get_slider_value(self, screen_id, path):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_get_slider_value is not None
+        ):
+            out_v = ctypes.c_float(0.0)
+            res = self._fn_get_slider_value(
+                self._handle, sid, p, ctypes.byref(out_v)
+            )
+            return float(out_v.value) if res == 1 else 0.0
+        val = self.call("get_slider_value", screen_id=sid, path=p)
+        return float(val) if val is not None else 0.0
+
+    def set_scroll_pos(self, screen_id, path, pos):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        fp = float(pos)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_set_scroll_pos is not None
+        ):
+            return bool(self._fn_set_scroll_pos(self._handle, sid, p, fp) == 1)
+        return bool(
+            self.call("set_scroll_pos", screen_id=sid, path=p, pos=fp)
+        )
+
+    def get_scroll_pos(self, screen_id, path):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_get_scroll_pos is not None
+        ):
+            out_v = ctypes.c_float(0.0)
+            res = self._fn_get_scroll_pos(
+                self._handle, sid, p, ctypes.byref(out_v)
+            )
+            return float(out_v.value) if res == 1 else 0.0
+        val = self.call("get_scroll_pos", screen_id=sid, path=p)
+        return float(val) if val is not None else 0.0
+
+    def set_scroll_percent(self, screen_id, path, percent):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        fp = float(percent)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_set_scroll_percent is not None
+        ):
+            return bool(
+                self._fn_set_scroll_percent(self._handle, sid, p, fp) == 1
+            )
+        return bool(
+            self.call("set_scroll_percent", screen_id=sid, path=p, percent=fp)
+        )
+
+    def get_scroll_percent(self, screen_id, path):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_get_scroll_percent is not None
+        ):
+            out_v = ctypes.c_float(0.0)
+            res = self._fn_get_scroll_percent(
+                self._handle, sid, p, ctypes.byref(out_v)
+            )
+            return float(out_v.value) if res == 1 else 0.0
+        val = self.call("get_scroll_percent", screen_id=sid, path=p)
+        return float(val) if val is not None else 0.0
+
+    def set_toggle_state(self, screen_id, path, checked):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_set_toggle_state is not None
+        ):
+            return bool(
+                self._fn_set_toggle_state(
+                    self._handle, sid, p, 1 if checked else 0
+                )
+                == 1
+            )
+        return bool(
+            self.call(
+                "set_toggle_state",
+                screen_id=sid,
+                path=p,
+                checked=bool(checked),
+            )
+        )
+
+    def get_toggle_state(self, screen_id, path):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_get_toggle_state is not None
+        ):
+            out_v = ctypes.c_int32(0)
+            res = self._fn_get_toggle_state(
+                self._handle, sid, p, ctypes.byref(out_v)
+            )
+            return bool(out_v.value != 0) if res == 1 else False
+        return bool(self.call("get_toggle_state", screen_id=sid, path=p))
 
     def render_rgba_fast(self, draw_placeholders=False, bg_rgba=None,
                          force_full=False):

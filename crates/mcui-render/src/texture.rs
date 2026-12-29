@@ -75,6 +75,20 @@ fn resolve_texel_coord(i: i64, dim: u32, wrap: WrapMode) -> u32 {
     }
 }
 
+/// Detect whether every pixel in an RGBA8 buffer has the exact same color.
+fn detect_uniform_rgba(pixels: &[u8]) -> Option<[u8; 4]> {
+    if pixels.len() < 4 || (pixels.len() & 3) != 0 {
+        return None;
+    }
+    let first = [pixels[0], pixels[1], pixels[2], pixels[3]];
+    for chunk in pixels[4..].chunks_exact(4) {
+        if chunk != first {
+            return None;
+        }
+    }
+    Some(first)
+}
+
 /// CPU-resident RGBA8 straight-alpha texture image.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextureImage {
@@ -86,6 +100,9 @@ pub struct TextureImage {
     pub pixels: Vec<u8>,
     /// Logical or filesystem source path (for diagnostics & `explain_pixel`).
     pub path: String,
+    /// If every texel in `pixels` shares the exact same RGBA8 color (e.g. `white_bg`,
+    /// `transparent`), stores that color so the rasterizer can take the solid-fill fast path.
+    pub uniform_rgba: Option<[u8; 4]>,
 }
 
 impl TextureImage {
@@ -107,11 +124,13 @@ impl TextureImage {
                 actual: pixels.len(),
             });
         }
+        let uniform_rgba = detect_uniform_rgba(&pixels);
         Ok(Self {
             width,
             height,
             pixels,
             path: path.into(),
+            uniform_rgba,
         })
     }
 
@@ -127,17 +146,21 @@ impl TextureImage {
             height,
             pixels,
             path: path.into(),
+            uniform_rgba: if count > 0 { Some(rgba) } else { None },
         }
     }
 
     /// Convert an `image::RgbaImage` into a `TextureImage`.
     pub fn from_rgba_image(img: RgbaImage, path: impl Into<String>) -> Self {
         let (width, height) = img.dimensions();
+        let pixels = img.into_raw();
+        let uniform_rgba = detect_uniform_rgba(&pixels);
         Self {
             width,
             height,
-            pixels: img.into_raw(),
+            pixels,
             path: path.into(),
+            uniform_rgba,
         }
     }
 

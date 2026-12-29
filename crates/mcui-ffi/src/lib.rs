@@ -342,6 +342,1256 @@ pub unsafe extern "C" fn mcui_get_global_position(
     res.unwrap_or(0)
 }
 
+/// Fast hot-path typed helper: `ScreenNode.GetBaseUIControl` existence check.
+///
+/// # Safety
+/// `handle`, `screen_id`, and `path` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_control_exists(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &*(handle as *const UiEngine);
+        i32::from(engine.fast_control_exists(sid, p))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: check whether `child_name` exists directly under `parent_path`.
+///
+/// # Safety
+/// `handle`, `screen_id`, `parent_path`, and `child_name` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_get_child_by_name(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    parent_path: *const c_char,
+    child_name: *const c_char,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(pp), Some(cname)) = (
+            cstr_to_str(screen_id),
+            cstr_to_str(parent_path),
+            cstr_to_str(child_name),
+        ) else {
+            return 0;
+        };
+        let engine = &*(handle as *const UiEngine);
+        i32::from(engine.fast_get_child_by_name(sid, pp, cname))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: copy control type UTF-8 string into caller buffer.
+/// Returns byte length `>= 0` (excluding NUL) on success, `-1` if control not found or error.
+///
+/// # Safety
+/// `handle`, `screen_id`, `path`, and `out_buf` (with capacity `buf_len`) must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_get_control_type(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    out_buf: *mut c_char,
+    buf_len: usize,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() || out_buf.is_null() || buf_len == 0 {
+            return -1;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return -1;
+        };
+        let engine = &*(handle as *const UiEngine);
+        let Some(ctype) = engine.fast_get_control_type(sid, p) else {
+            return -1;
+        };
+        let bytes = ctype.as_bytes();
+        let copy_len = bytes.len().min(buf_len - 1);
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf as *mut u8, copy_len);
+        *(out_buf.add(copy_len)) = 0;
+        copy_len as i32
+    }));
+    res.unwrap_or(-1)
+}
+
+/// Fast hot-path typed helper: `ScreenNode.Clone`.
+///
+/// # Safety
+/// `handle`, `screen_id`, `src_path`, `parent_path`, and `new_name` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_clone_control(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    src_path: *const c_char,
+    parent_path: *const c_char,
+    new_name: *const c_char,
+    sync_refresh: i32,
+    force_update: i32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(src), Some(par), Some(name)) = (
+            cstr_to_str(screen_id),
+            cstr_to_str(src_path),
+            cstr_to_str(parent_path),
+            cstr_to_str(new_name),
+        ) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_clone_control(
+            sid,
+            src,
+            par,
+            name,
+            sync_refresh != 0,
+            force_update != 0,
+        ))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `ScreenNode.RemoveChildControl` by full path.
+///
+/// # Safety
+/// `handle`, `screen_id`, and `path` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_remove_control(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_remove_control(sid, p))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: remove direct child `child_name` under `parent_path`.
+///
+/// # Safety
+/// `handle`, `screen_id`, `parent_path`, and `child_name` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_remove_child(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    parent_path: *const c_char,
+    child_name: *const c_char,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(par), Some(name)) = (
+            cstr_to_str(screen_id),
+            cstr_to_str(parent_path),
+            cstr_to_str(child_name),
+        ) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_remove_child(sid, par, name))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `ScreenNode.UpdateScreen(force_update)`.
+///
+/// # Safety
+/// `handle` and `screen_id` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_update_screen(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    sync_refresh: i32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let Some(sid) = cstr_to_str(screen_id) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_update_screen(sid, sync_refresh != 0))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `BaseUIControl.SetLayer(layer, sync_refresh, force_update)`.
+///
+/// # Safety
+/// `handle`, `screen_id`, and `path` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_set_layer(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    layer: i32,
+    sync_refresh: i32,
+    force_update: i32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_set_layer(sid, p, layer, sync_refresh != 0, force_update != 0))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `BaseUIControl.GetLayer()`.
+///
+/// # Safety
+/// `handle`, `screen_id`, `path`, and `out_layer` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_get_layer(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    out_layer: *mut i32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() || out_layer.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &*(handle as *const UiEngine);
+        if let Some(layer) = engine.fast_get_layer(sid, p) {
+            *out_layer = layer;
+            1
+        } else {
+            0
+        }
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `BaseUIControl.GetAlpha()`.
+///
+/// # Safety
+/// `handle`, `screen_id`, `path`, and `out_alpha` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_get_alpha(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    out_alpha: *mut f32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() || out_alpha.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &*(handle as *const UiEngine);
+        if let Some(a) = engine.fast_get_alpha(sid, p) {
+            *out_alpha = a;
+            1
+        } else {
+            0
+        }
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `BaseUIControl.SetTouchEnable(enabled)`.
+///
+/// # Safety
+/// `handle`, `screen_id`, and `path` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_set_touch_enable(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    enabled: i32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_set_touch_enable(sid, p, enabled != 0))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `BaseUIControl.SetClipChildren(clip)`.
+///
+/// # Safety
+/// `handle`, `screen_id`, and `path` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_set_clip_children(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    clip: i32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_set_clip_children(sid, p, clip != 0))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `BaseUIControl.SetClipOffset((x, y))`.
+///
+/// # Safety
+/// `handle`, `screen_id`, and `path` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_set_clip_offset(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    x: f32,
+    y: f32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_set_clip_offset(sid, p, x, y))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `BaseUIControl.SetMaxSize((w, h))`.
+///
+/// # Safety
+/// `handle`, `screen_id`, and `path` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_set_max_size(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    w: f32,
+    h: f32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_set_max_size(sid, p, w, h))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `BaseUIControl.SetMinSize((w, h))`.
+///
+/// # Safety
+/// `handle`, `screen_id`, and `path` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_set_min_size(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    w: f32,
+    h: f32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_set_min_size(sid, p, w, h))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `BaseUIControl.SetFullSize`.
+///
+/// # Safety
+/// `handle`, `screen_id`, `path`, `axis`, and `follow_type` must be valid pointers.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn mcui_set_full_size(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    axis: *const c_char,
+    follow_type: *const c_char,
+    relative_val: f32,
+    abs_val: f32,
+    fit: i32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p), Some(ax), Some(ft)) = (
+            cstr_to_str(screen_id),
+            cstr_to_str(path),
+            cstr_to_str(axis),
+            cstr_to_str(follow_type),
+        ) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_set_full_size(sid, p, ax, ft, relative_val, abs_val, fit != 0))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `BaseUIControl.SetFullPosition`.
+///
+/// # Safety
+/// `handle`, `screen_id`, `path`, `axis`, and `follow_type` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_set_full_position(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    axis: *const c_char,
+    follow_type: *const c_char,
+    relative_val: f32,
+    abs_val: f32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p), Some(ax), Some(ft)) = (
+            cstr_to_str(screen_id),
+            cstr_to_str(path),
+            cstr_to_str(axis),
+            cstr_to_str(follow_type),
+        ) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_set_full_position(sid, p, ax, ft, relative_val, abs_val))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `BaseUIControl.SetAnchorFrom(anchor)`.
+///
+/// # Safety
+/// `handle`, `screen_id`, `path`, and `anchor` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_set_anchor_from(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    anchor: *const c_char,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p), Some(anc)) = (
+            cstr_to_str(screen_id),
+            cstr_to_str(path),
+            cstr_to_str(anchor),
+        ) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_set_anchor_from(sid, p, anc))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `BaseUIControl.SetAnchorTo(anchor)`.
+///
+/// # Safety
+/// `handle`, `screen_id`, `path`, and `anchor` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_set_anchor_to(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    anchor: *const c_char,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p), Some(anc)) = (
+            cstr_to_str(screen_id),
+            cstr_to_str(path),
+            cstr_to_str(anchor),
+        ) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_set_anchor_to(sid, p, anc))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `ImageUIControl.SetSprite(texture_path)`.
+///
+/// # Safety
+/// `handle`, `screen_id`, `path`, and `texture_path` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_set_sprite(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    texture_path: *const c_char,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p), Some(tex)) = (
+            cstr_to_str(screen_id),
+            cstr_to_str(path),
+            cstr_to_str(texture_path),
+        ) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_set_sprite(sid, p, tex))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `ImageUIControl.SetSpriteColor((r, g, b))`.
+///
+/// # Safety
+/// `handle`, `screen_id`, and `path` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_set_sprite_color(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    r: f32,
+    g: f32,
+    b: f32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_set_sprite_color(sid, p, r, g, b))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `ImageUIControl.SetSpriteUV((u, v))`.
+///
+/// # Safety
+/// `handle`, `screen_id`, and `path` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_set_sprite_uv(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    u: f32,
+    v: f32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_set_sprite_uv(sid, p, u, v))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `ImageUIControl.SetSpriteUVSize((uw, vh))`.
+///
+/// # Safety
+/// `handle`, `screen_id`, and `path` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_set_sprite_uv_size(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    uw: f32,
+    vh: f32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_set_sprite_uv_size(sid, p, uw, vh))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `ImageUIControl.SetSpriteGray(gray)`.
+///
+/// # Safety
+/// `handle`, `screen_id`, and `path` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_set_sprite_gray(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    gray: i32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_set_sprite_gray(sid, p, gray != 0))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `ImageUIControl.SetSpriteClipRatio(ratio)`.
+///
+/// # Safety
+/// `handle`, `screen_id`, and `path` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_set_sprite_clip_ratio(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    ratio: f32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_set_sprite_clip_ratio(sid, p, ratio))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `ImageUIControl.SetClipDirection(direction)`.
+///
+/// # Safety
+/// `handle`, `screen_id`, `path`, and `direction` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_set_clip_direction(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    direction: *const c_char,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p), Some(dir)) = (
+            cstr_to_str(screen_id),
+            cstr_to_str(path),
+            cstr_to_str(direction),
+        ) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_set_clip_direction(sid, p, dir))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `ImageUIControl.Rotate(delta_deg)`.
+///
+/// # Safety
+/// `handle`, `screen_id`, and `path` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_rotate_sprite(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    delta_deg: f32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_rotate_sprite(sid, p, delta_deg))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `ImageUIControl.SetRotateAngle(angle_deg)`.
+///
+/// # Safety
+/// `handle`, `screen_id`, and `path` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_set_rotate_angle(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    angle_deg: f32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_set_rotate_angle(sid, p, angle_deg))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `ImageUIControl.SetRotatePivot((px, py))`.
+///
+/// # Safety
+/// `handle`, `screen_id`, and `path` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_set_rotate_pivot(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    px: f32,
+    py: f32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_set_rotate_pivot(sid, p, px, py))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `ImageUIControl.SetImageAdaptionType`.
+///
+/// # Safety
+/// `handle`, `screen_id`, `path`, and `adaption_type` must be valid pointers.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn mcui_set_image_adaption_type(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    adaption_type: *const c_char,
+    has_nine_slice: i32,
+    l: f32,
+    r: f32,
+    t: f32,
+    b: f32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p), Some(mode)) = (
+            cstr_to_str(screen_id),
+            cstr_to_str(path),
+            cstr_to_str(adaption_type),
+        ) else {
+            return 0;
+        };
+        let ns = if has_nine_slice != 0 {
+            Some([l, r, t, b])
+        } else {
+            None
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_set_image_adaption_type(sid, p, mode, ns))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `LabelUIControl.SetText(text, sync_size)`.
+/// Writes resulting logical size into optional non-null `out_w`, `out_h`.
+///
+/// # Safety
+/// `handle`, `screen_id`, `path`, and `text` must be valid pointers; `out_w`/`out_h` may be NULL.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_set_text(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    text: *const c_char,
+    sync_size: i32,
+    out_w: *mut f32,
+    out_h: *mut f32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p), Some(txt)) = (
+            cstr_to_str(screen_id),
+            cstr_to_str(path),
+            cstr_to_str(text),
+        ) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        if let Some([w, h]) = engine.fast_set_text(sid, p, txt, sync_size != 0) {
+            if !out_w.is_null() {
+                *out_w = w;
+            }
+            if !out_h.is_null() {
+                *out_h = h;
+            }
+            1
+        } else {
+            0
+        }
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `LabelUIControl.SetTextColor((r, g, b))`.
+///
+/// # Safety
+/// `handle`, `screen_id`, and `path` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_set_text_color(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    r: f32,
+    g: f32,
+    b: f32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_set_text_color(sid, p, r, g, b))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `LabelUIControl.SetTextFontSize(scale)`.
+///
+/// # Safety
+/// `handle`, `screen_id`, and `path` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_set_text_font_size(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    scale: f32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_set_text_font_size(sid, p, scale))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `LabelUIControl.SetTextLinePadding(padding)`.
+///
+/// # Safety
+/// `handle`, `screen_id`, and `path` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_set_text_line_padding(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    padding: f32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_set_text_line_padding(sid, p, padding))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `LabelUIControl.SetTextAlignment(alignment)`.
+///
+/// # Safety
+/// `handle`, `screen_id`, `path`, and `alignment` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_set_text_alignment(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    alignment: *const c_char,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p), Some(align)) = (
+            cstr_to_str(screen_id),
+            cstr_to_str(path),
+            cstr_to_str(alignment),
+        ) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_set_text_alignment(sid, p, align))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `LabelUIControl.EnableTextShadow` / `DisableTextShadow`.
+///
+/// # Safety
+/// `handle`, `screen_id`, and `path` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_set_text_shadow(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    enabled: i32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_set_text_shadow(sid, p, enabled != 0))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `LabelUIControl.SetTextFont(font_type)`.
+///
+/// # Safety
+/// `handle`, `screen_id`, `path`, and `font_type` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_set_text_font(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    font_type: *const c_char,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p), Some(ft)) = (
+            cstr_to_str(screen_id),
+            cstr_to_str(path),
+            cstr_to_str(font_type),
+        ) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_set_text_font(sid, p, ft))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `ButtonUIControl.AddTouchEventParams`.
+///
+/// # Safety
+/// `handle`, `screen_id`, and `path` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_add_touch_event_params(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    is_swallow: i32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_add_touch_event_params(sid, p, is_swallow != 0))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `SliderUIControl.SetSliderValue(value)`.
+///
+/// # Safety
+/// `handle`, `screen_id`, and `path` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_set_slider_value(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    value: f32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_set_slider_value(sid, p, value))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `SliderUIControl.GetSliderValue()`.
+///
+/// # Safety
+/// `handle`, `screen_id`, `path`, and `out_value` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_get_slider_value(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    out_value: *mut f32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() || out_value.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &*(handle as *const UiEngine);
+        if let Some(v) = engine.fast_get_slider_value(sid, p) {
+            *out_value = v;
+            1
+        } else {
+            0
+        }
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `ScrollViewUIControl.SetScrollViewPos(pos)`.
+///
+/// # Safety
+/// `handle`, `screen_id`, and `path` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_set_scroll_pos(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    pos: f32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_set_scroll_pos(sid, p, pos))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `ScrollViewUIControl.GetScrollViewPos()`.
+///
+/// # Safety
+/// `handle`, `screen_id`, `path`, and `out_pos` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_get_scroll_pos(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    out_pos: *mut f32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() || out_pos.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &*(handle as *const UiEngine);
+        if let Some(v) = engine.fast_get_scroll_pos(sid, p) {
+            *out_pos = v;
+            1
+        } else {
+            0
+        }
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `ScrollViewUIControl.SetScrollViewPercentValue(percent)`.
+///
+/// # Safety
+/// `handle`, `screen_id`, and `path` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_set_scroll_percent(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    percent: f32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_set_scroll_percent(sid, p, percent))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `ScrollViewUIControl.GetScrollViewPercentValue()`.
+///
+/// # Safety
+/// `handle`, `screen_id`, `path`, and `out_percent` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_get_scroll_percent(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    out_percent: *mut f32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() || out_percent.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &*(handle as *const UiEngine);
+        if let Some(v) = engine.fast_get_scroll_percent(sid, p) {
+            *out_percent = v;
+            1
+        } else {
+            0
+        }
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `ToggleUIControl.SetToggleState(checked)`.
+///
+/// # Safety
+/// `handle`, `screen_id`, and `path` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_set_toggle_state(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    checked: i32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_set_toggle_state(sid, p, checked != 0))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `ToggleUIControl.GetToggleState()`.
+///
+/// # Safety
+/// `handle`, `screen_id`, `path`, and `out_checked` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_get_toggle_state(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    out_checked: *mut i32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() || out_checked.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &*(handle as *const UiEngine);
+        if let Some(st) = engine.fast_get_toggle_state(sid, p) {
+            *out_checked = i32::from(st);
+            1
+        } else {
+            0
+        }
+    }));
+    res.unwrap_or(0)
+}
+
 /// Fast in-memory RGBA render with display-list fingerprinting and dirty-rect tracking.
 ///
 /// Returned pointer is borrowed from the engine's internal framebuffer or patch buffer and
@@ -503,6 +1753,134 @@ mod tests {
                 1
             );
             assert_eq!(vis, 0);
+
+            mcui_engine_free(handle);
+        }
+    }
+
+    #[test]
+    fn test_extended_zero_json_c_abi_symbols() {
+        unsafe {
+            let cfg =
+                CString::new(r#"{"phys_width":640,"phys_height":360,"gui_scale":2.0}"#).unwrap();
+            let handle = mcui_engine_new(cfg.as_ptr());
+            assert!(!handle.is_null());
+
+            let reg = CString::new(
+                r#"{"op":"register_ui_animations","json_str":"{\"namespace\":\"ext\",\"scr\":{\"type\":\"screen\",\"controls\":[{\"root\":{\"type\":\"panel\",\"size\":[320,180],\"controls\":[{\"img_t\":{\"type\":\"image\",\"size\":[20,20],\"texture\":\"\"}},{\"lbl_t\":{\"type\":\"label\",\"size\":[60,12],\"text\":\"hi\"}},{\"btn_t\":{\"type\":\"button\",\"size\":[40,20]}},{\"sld_t\":{\"type\":\"slider\",\"size\":[80,10]}},{\"tog_t\":{\"type\":\"toggle\",\"size\":[20,10]}}]}}]}}","overwrite":true}"#,
+            )
+            .unwrap();
+            mcui_free_string(mcui_engine_call(handle, reg.as_ptr()));
+            let create = CString::new(
+                r#"{"op":"create_screen","screen_id":"s0","screen_def":"ext.scr","is_hud":false,"push":true}"#,
+            )
+            .unwrap();
+            mcui_free_string(mcui_engine_call(handle, create.as_ptr()));
+
+            let sid = CString::new("s0").unwrap();
+            let root = CString::new("/root").unwrap();
+            let img_t = CString::new("/root/img_t").unwrap();
+            let cloned_name = CString::new("img_clone").unwrap();
+            let cloned_path = CString::new("/root/img_clone").unwrap();
+
+            assert_eq!(mcui_control_exists(handle, sid.as_ptr(), img_t.as_ptr()), 1);
+            assert_eq!(mcui_control_exists(handle, sid.as_ptr(), cloned_path.as_ptr()), 0);
+            assert_eq!(
+                mcui_clone_control(
+                    handle,
+                    sid.as_ptr(),
+                    img_t.as_ptr(),
+                    root.as_ptr(),
+                    cloned_name.as_ptr(),
+                    0,
+                    0
+                ),
+                1
+            );
+            assert_eq!(mcui_control_exists(handle, sid.as_ptr(), cloned_path.as_ptr()), 1);
+            assert_eq!(
+                mcui_get_child_by_name(handle, sid.as_ptr(), root.as_ptr(), cloned_name.as_ptr()),
+                1
+            );
+
+            let mut type_buf = [0i8; 64];
+            let tlen = mcui_get_control_type(
+                handle,
+                sid.as_ptr(),
+                cloned_path.as_ptr(),
+                type_buf.as_mut_ptr(),
+                type_buf.len(),
+            );
+            assert_eq!(tlen, 5);
+            assert_eq!(CStr::from_ptr(type_buf.as_ptr()).to_str().unwrap(), "image");
+
+            assert_eq!(mcui_set_layer(handle, sid.as_ptr(), cloned_path.as_ptr(), 42, 0, 0), 1);
+            let mut layer = 0i32;
+            assert_eq!(mcui_get_layer(handle, sid.as_ptr(), cloned_path.as_ptr(), &mut layer), 1);
+            assert_eq!(layer, 42);
+
+            let tex = CString::new("textures/ui/white_bg").unwrap();
+            let clip_dir = CString::new("left").unwrap();
+            let adapt = CString::new("originNineSlice").unwrap();
+            let axis_x = CString::new("x").unwrap();
+            let follow_parent = CString::new("parent").unwrap();
+            let anc_tl = CString::new("top_left").unwrap();
+            assert_eq!(mcui_set_sprite(handle, sid.as_ptr(), cloned_path.as_ptr(), tex.as_ptr()), 1);
+            assert_eq!(mcui_set_sprite_color(handle, sid.as_ptr(), cloned_path.as_ptr(), 0.2, 0.4, 0.6), 1);
+            assert_eq!(mcui_set_sprite_uv(handle, sid.as_ptr(), cloned_path.as_ptr(), 4.0, 8.0), 1);
+            assert_eq!(mcui_set_sprite_uv_size(handle, sid.as_ptr(), cloned_path.as_ptr(), 16.0, 16.0), 1);
+            assert_eq!(mcui_set_sprite_gray(handle, sid.as_ptr(), cloned_path.as_ptr(), 1), 1);
+            assert_eq!(mcui_set_sprite_clip_ratio(handle, sid.as_ptr(), cloned_path.as_ptr(), 0.25), 1);
+            assert_eq!(mcui_set_clip_direction(handle, sid.as_ptr(), cloned_path.as_ptr(), clip_dir.as_ptr()), 1);
+            assert_eq!(mcui_rotate_sprite(handle, sid.as_ptr(), cloned_path.as_ptr(), 15.0), 1);
+            assert_eq!(mcui_set_rotate_angle(handle, sid.as_ptr(), cloned_path.as_ptr(), 45.0), 1);
+            assert_eq!(mcui_set_rotate_pivot(handle, sid.as_ptr(), cloned_path.as_ptr(), 0.5, 0.5), 1);
+            assert_eq!(mcui_set_image_adaption_type(handle, sid.as_ptr(), cloned_path.as_ptr(), adapt.as_ptr(), 1, 2.0, 2.0, 3.0, 3.0), 1);
+            assert_eq!(mcui_set_clip_children(handle, sid.as_ptr(), cloned_path.as_ptr(), 1), 1);
+            assert_eq!(mcui_set_clip_offset(handle, sid.as_ptr(), cloned_path.as_ptr(), 1.0, 2.0), 1);
+            assert_eq!(mcui_set_max_size(handle, sid.as_ptr(), cloned_path.as_ptr(), 100.0, 50.0), 1);
+            assert_eq!(mcui_set_min_size(handle, sid.as_ptr(), cloned_path.as_ptr(), 10.0, 10.0), 1);
+            assert_eq!(mcui_set_full_size(handle, sid.as_ptr(), cloned_path.as_ptr(), axis_x.as_ptr(), follow_parent.as_ptr(), 0.5, -4.0, 0), 1);
+            assert_eq!(mcui_set_full_position(handle, sid.as_ptr(), cloned_path.as_ptr(), axis_x.as_ptr(), follow_parent.as_ptr(), 0.1, 2.0), 1);
+            assert_eq!(mcui_set_anchor_from(handle, sid.as_ptr(), cloned_path.as_ptr(), anc_tl.as_ptr()), 1);
+            assert_eq!(mcui_set_anchor_to(handle, sid.as_ptr(), cloned_path.as_ptr(), anc_tl.as_ptr()), 1);
+
+            let lbl = CString::new("/root/lbl_t").unwrap();
+            let txt = CString::new("hello").unwrap();
+            let align = CString::new("center").unwrap();
+            let font = CString::new("smooth").unwrap();
+            let (mut lw, mut lh) = (0.0f32, 0.0f32);
+            assert_eq!(mcui_set_text(handle, sid.as_ptr(), lbl.as_ptr(), txt.as_ptr(), 1, &mut lw, &mut lh), 1);
+            assert!(lw > 0.0 && lh > 0.0);
+            assert_eq!(mcui_set_text_color(handle, sid.as_ptr(), lbl.as_ptr(), 0.9, 0.8, 0.7), 1);
+            assert_eq!(mcui_set_text_font_size(handle, sid.as_ptr(), lbl.as_ptr(), 1.25), 1);
+            assert_eq!(mcui_set_text_line_padding(handle, sid.as_ptr(), lbl.as_ptr(), 2.0), 1);
+            assert_eq!(mcui_set_text_alignment(handle, sid.as_ptr(), lbl.as_ptr(), align.as_ptr()), 1);
+            assert_eq!(mcui_set_text_shadow(handle, sid.as_ptr(), lbl.as_ptr(), 1), 1);
+            assert_eq!(mcui_set_text_font(handle, sid.as_ptr(), lbl.as_ptr(), font.as_ptr()), 1);
+
+            let btn = CString::new("/root/btn_t").unwrap();
+            assert_eq!(mcui_add_touch_event_params(handle, sid.as_ptr(), btn.as_ptr(), 1), 1);
+            assert_eq!(mcui_set_touch_enable(handle, sid.as_ptr(), btn.as_ptr(), 0), 1);
+
+            let sld = CString::new("/root/sld_t").unwrap();
+            assert_eq!(mcui_set_slider_value(handle, sid.as_ptr(), sld.as_ptr(), 0.75), 1);
+            let mut sv = 0.0f32;
+            assert_eq!(mcui_get_slider_value(handle, sid.as_ptr(), sld.as_ptr(), &mut sv), 1);
+            assert!((sv - 0.75).abs() < 1e-5);
+
+            let tog = CString::new("/root/tog_t").unwrap();
+            assert_eq!(mcui_set_toggle_state(handle, sid.as_ptr(), tog.as_ptr(), 1), 1);
+            let mut tv = 0i32;
+            assert_eq!(mcui_get_toggle_state(handle, sid.as_ptr(), tog.as_ptr(), &mut tv), 1);
+            assert_eq!(tv, 1);
+
+            assert_eq!(mcui_update_screen(handle, sid.as_ptr(), 1), 1);
+            assert_eq!(
+                mcui_remove_child(handle, sid.as_ptr(), root.as_ptr(), cloned_name.as_ptr()),
+                1
+            );
+            assert_eq!(mcui_control_exists(handle, sid.as_ptr(), cloned_path.as_ptr()), 0);
 
             mcui_engine_free(handle);
         }

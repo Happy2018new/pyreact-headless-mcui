@@ -125,11 +125,7 @@ class ScreenNode(object):
         ctrl = self._control_cache.get(norm)
         if ctrl is not None:
             return ctrl
-        exists = bool(
-            self._bridge.call(
-                "has_control", screen_id=self._screen_id, path=norm
-            )
-        )
+        exists = self._bridge.control_exists(self._screen_id, norm)
         if not exists:
             return None
         ctrl = BaseUIControl(self, norm)
@@ -142,16 +138,13 @@ class ScreenNode(object):
             return False
         norm_parent = normalize_control_path(parentPath)
         name_str = to_utf8_str(newName)
-        ok = bool(
-            self._bridge.call(
-                "clone_control",
-                screen_id=self._screen_id,
-                template_path=normalize_control_path(templatePath),
-                parent_path=norm_parent,
-                new_name=name_str,
-                sync_refresh=bool(syncRefresh),
-                force_update=bool(forceUpdate),
-            )
+        ok = self._bridge.clone_control(
+            self._screen_id,
+            normalize_control_path(templatePath),
+            norm_parent,
+            name_str,
+            bool(syncRefresh),
+            bool(forceUpdate),
         )
         if ok:
             target_path = (
@@ -174,11 +167,7 @@ class ScreenNode(object):
         else:
             path = normalize_control_path(control)
         self._purge_subtree_caches(path)
-        return bool(
-            self._bridge.call(
-                "remove_control", screen_id=self._screen_id, path=path
-            )
-        )
+        return self._bridge.remove_control(self._screen_id, path)
 
     def _purge_subtree_caches(self, root_path):
         prefix = root_path + "/"
@@ -234,11 +223,7 @@ class ScreenNode(object):
     def UpdateScreen(self, forceUpdate=True):
         if self._bridge is None:
             return None
-        res = self._bridge.call(
-            "update_screen",
-            screen_id=self._screen_id,
-            force_update=bool(forceUpdate),
-        )
+        res = self._bridge.update_screen(self._screen_id, bool(forceUpdate))
         if isinstance(res, dict) and res.get("events") and self._context is not None:
             self._context.dispatch_native_events(res["events"])
         return res

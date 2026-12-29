@@ -933,7 +933,9 @@ pub fn sync_slider_visuals(tree: &mut VisualTree, id: ControlId) {
         )
     };
 
-    // Progress clip_ratio = 1.0 - normalized_value (`0x6f46d54`)
+    // Progress clip_ratio = 1.0 - normalized_value (`0x6f46d54`).
+    // Intentionally never modifies visibility on `slider_progress` / `slider_progress_hover`
+    // so invisible slider sensors keep their visual children hidden across input & SetSliderValue.
     let clip_ratio = (1.0_f32 - norm).clamp(0.0_f32, 1.0_f32);
     for pn in [&prog_n, &prog_hov_n] {
         if let Some(pid) = resolve_named_descendant(tree, id, pn) {
@@ -943,22 +945,34 @@ pub fn sync_slider_visuals(tree: &mut VisualTree, id: ControlId) {
         }
     }
 
-    // Hover bar swap
+    // Hover bar swap — preserve explicitly-hidden sensor bars (if both bars are already
+    // `visible == false`, never force either back to `visible == true`).
     let def_id = resolve_named_descendant(tree, id, &def_n);
     let hov_id = resolve_named_descendant(tree, id, &hov_n);
-    if def_id.is_some() && hov_id.is_some() {
-        tree.set_visible(def_id.unwrap(), !hovered && !dragging);
-        tree.set_visible(hov_id.unwrap(), hovered || dragging);
-    } else {
-        if let Some(bg) = resolve_named_descendant(tree, id, &bg_n) {
-            tree.set_visible(bg, !hovered);
+    if let (Some(did), Some(hid)) = (def_id, hov_id) {
+        let any_vis = tree.get(did).is_some_and(|c| c.visible_self)
+            || tree.get(hid).is_some_and(|c| c.visible_self);
+        if any_vis {
+            tree.set_visible(did, !hovered && !dragging);
+            tree.set_visible(hid, hovered || dragging);
         }
-        if let Some(bgh) = resolve_named_descendant(tree, id, &bg_hov_n) {
-            tree.set_visible(bgh, hovered);
+    } else {
+        let bg_id = resolve_named_descendant(tree, id, &bg_n);
+        let bgh_id = resolve_named_descendant(tree, id, &bg_hov_n);
+        let any_bg_vis = bg_id.is_some_and(|bid| tree.get(bid).is_some_and(|c| c.visible_self))
+            || bgh_id.is_some_and(|bid| tree.get(bid).is_some_and(|c| c.visible_self));
+        if any_bg_vis {
+            if let Some(bg) = bg_id {
+                tree.set_visible(bg, !hovered);
+            }
+            if let Some(bgh) = bgh_id {
+                tree.set_visible(bgh, hovered);
+            }
         }
     }
 
-    // Position `slider_box_control` centered at `(inverted ? 1 - norm : norm) * track_size` (`0x6f44584`)
+    // Position `slider_box_control` centered at `(inverted ? 1 - norm : norm) * track_size` (`0x6f44584`).
+    // Never alters `slider_box`'s own `visible_self` (and skips child-state visibility swaps when hidden).
     if let Some(box_id) = resolve_named_descendant(tree, id, &box_n) {
         let axis = if dir == 1 { 1usize } else { 0usize };
         let t = if inverted { 1.0_f32 - norm } else { norm };
@@ -979,7 +993,9 @@ pub fn sync_slider_visuals(tree: &mut VisualTree, id: ControlId) {
             sb.hovered = hovered;
             sb.indented = dragging;
         }
-        sync_slider_box_visuals(tree, box_id);
+        if tree.get(box_id).is_some_and(|c| c.visible_self) {
+            sync_slider_box_visuals(tree, box_id);
+        }
     }
 }
 
@@ -1001,6 +1017,14 @@ fn sync_slider_box_visuals(tree: &mut VisualTree, box_id: ControlId) {
     let hov_id = resolve_named_descendant(tree, box_id, &hov_n);
     let lck_id = resolve_named_descendant(tree, box_id, &lck_n);
     let ind_id = resolve_named_descendant(tree, box_id, &ind_n);
+    let state_ids = [def_id, hov_id, lck_id, ind_id];
+    let any_state_vis = state_ids
+        .into_iter()
+        .flatten()
+        .any(|cid| tree.get(cid).is_some_and(|c| c.visible_self));
+    if !any_state_vis {
+        return;
+    }
     let active = if locked {
         lck_id.or(def_id)
     } else if indented {
@@ -1010,7 +1034,7 @@ fn sync_slider_box_visuals(tree: &mut VisualTree, box_id: ControlId) {
     } else {
         def_id
     };
-    for cid in [def_id, hov_id, lck_id, ind_id].into_iter().flatten() {
+    for cid in state_ids.into_iter().flatten() {
         tree.set_visible(cid, Some(cid) == active);
     }
 }

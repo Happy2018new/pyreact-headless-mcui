@@ -1677,6 +1677,113 @@ pub unsafe extern "C" fn mcui_render_rgba_fast(
     }
 }
 
+/// Fast in-memory RGBA render with 64x64 tile-diff delta encoding over `last_sent_rgba`.
+///
+/// Returned pointer is borrowed from the engine's internal framebuffer (`mode == 2`) or
+/// `tile_pack_buf` (`mode == 3`) and stays valid until the next render/viewport/free call on
+/// `handle`. Caller MUST NOT free it.
+///
+/// `out_mode`: `0` = unchanged (`NULL`, `len=0`), `2` = full RGBA frame `(0,0,w,h)`,
+/// `3` = packed 64x64 tile-diff payload (`[u32_be count] + [u16_be tx, ty, tw, th, u8[tw*th*4]]*`),
+/// `-1` = error/panic.
+///
+/// # Safety
+/// `handle` must be a valid `UiEngine` pointer; non-null `out_*` pointers must be writable.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn mcui_render_rgba_tiles(
+    handle: *mut c_void,
+    draw_placeholders: i32,
+    bg_r: u8,
+    bg_g: u8,
+    bg_b: u8,
+    bg_a: u8,
+    force_full: i32,
+    out_w: *mut u32,
+    out_h: *mut u32,
+    out_mode: *mut i32,
+    out_dirty: *mut i32,
+    out_rx: *mut u32,
+    out_ry: *mut u32,
+    out_rw: *mut u32,
+    out_rh: *mut u32,
+    out_tile_count: *mut u32,
+    out_len: *mut usize,
+) -> *const u8 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            if !out_mode.is_null() {
+                *out_mode = -1;
+            }
+            if !out_dirty.is_null() {
+                *out_dirty = -1;
+            }
+            if !out_tile_count.is_null() {
+                *out_tile_count = 0;
+            }
+            if !out_len.is_null() {
+                *out_len = 0;
+            }
+            return std::ptr::null();
+        }
+        let engine = &mut *(handle as *mut UiEngine);
+        let meta = engine.render_rgba_tiles(
+            draw_placeholders != 0,
+            [bg_r, bg_g, bg_b, bg_a],
+            force_full != 0,
+        );
+        if !out_w.is_null() {
+            *out_w = meta.width;
+        }
+        if !out_h.is_null() {
+            *out_h = meta.height;
+        }
+        if !out_mode.is_null() {
+            *out_mode = meta.mode;
+        }
+        if !out_dirty.is_null() {
+            *out_dirty = meta.dirty;
+        }
+        if !out_rx.is_null() {
+            *out_rx = meta.rx;
+        }
+        if !out_ry.is_null() {
+            *out_ry = meta.ry;
+        }
+        if !out_rw.is_null() {
+            *out_rw = meta.rw;
+        }
+        if !out_rh.is_null() {
+            *out_rh = meta.rh;
+        }
+        if !out_tile_count.is_null() {
+            *out_tile_count = meta.tile_count;
+        }
+        if !out_len.is_null() {
+            *out_len = meta.len;
+        }
+        meta.ptr
+    }));
+    match res {
+        Ok(ptr) => ptr,
+        Err(_) => {
+            if !out_mode.is_null() {
+                *out_mode = -1;
+            }
+            if !out_dirty.is_null() {
+                *out_dirty = -1;
+            }
+            if !out_tile_count.is_null() {
+                *out_tile_count = 0;
+            }
+            if !out_len.is_null() {
+                *out_len = 0;
+            }
+            std::ptr::null()
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1950,6 +2057,107 @@ mod tests {
             assert_eq!((rx, ry, rw, rh), (0, 0, 640, 360));
             assert_eq!(len, 640 * 360 * 4);
             assert!(!p4.is_null());
+
+            mcui_engine_free(handle);
+        }
+    }
+
+    #[test]
+    fn test_render_rgba_tiles_ffi_bit_exact() {
+        unsafe {
+            let cfg = CString::new(r#"{"phys_width":640,"phys_height":360,"gui_scale":2.0}"#).unwrap();
+            let handle = mcui_engine_new(cfg.as_ptr());
+            assert!(!handle.is_null());
+
+            let reg = CString::new(
+                r#"{"op":"register_ui_animations","json_str":"{\"namespace\":\"tiles\",\"scr\":{\"type\":\"screen\",\"controls\":[{\"bg\":{\"type\":\"image\",\"texture\":\"\",\"color\":[0.1,0.12,0.14,1.0],\"size\":[320,180],\"anchor_from\":\"top_left\",\"anchor_to\":\"top_left\"}},{\"box\":{\"type\":\"image\",\"texture\":\"\",\"color\":[1.0,0.0,0.0,1.0],\"size\":[20,20],\"anchor_from\":\"top_left\",\"anchor_to\":\"top_left\",\"offset\":[10,10]}}]}}","overwrite":true}"#,
+            )
+            .unwrap();
+            mcui_free_string(mcui_engine_call(handle, reg.as_ptr()));
+            let create = CString::new(
+                r#"{"op":"create_screen","screen_id":"s0","screen_def":"tiles.scr","is_hud":false,"push":true}"#,
+            )
+            .unwrap();
+            mcui_free_string(mcui_engine_call(handle, create.as_ptr()));
+
+            let (mut w, mut h) = (0u32, 0u32);
+            let (mut mode, mut dirty) = (-1i32, -1i32);
+            let (mut rx, mut ry, mut rw, mut rh) = (0u32, 0u32, 0u32, 0u32);
+            let mut tile_count = 0u32;
+            let mut len = 0usize;
+
+            // 1. Initial render -> mode=2 (full frame)
+            let p1 = mcui_render_rgba_tiles(
+                handle, 0, 0, 0, 0, 255, 0,
+                &mut w, &mut h, &mut mode, &mut dirty, &mut rx, &mut ry, &mut rw, &mut rh,
+                &mut tile_count, &mut len,
+            );
+            assert_eq!(mode, 2);
+            assert_eq!(tile_count, 0);
+            assert_eq!((w, h, rx, ry, rw, rh), (640, 360, 0, 0, 640, 360));
+            assert_eq!(len, 640 * 360 * 4);
+            let mut canvas = std::slice::from_raw_parts(p1, len).to_vec();
+
+            // 2. Unchanged frame -> mode=0 (0 bytes)
+            let p2 = mcui_render_rgba_tiles(
+                handle, 0, 0, 0, 0, 255, 0,
+                &mut w, &mut h, &mut mode, &mut dirty, &mut rx, &mut ry, &mut rw, &mut rh,
+                &mut tile_count, &mut len,
+            );
+            assert_eq!(mode, 0);
+            assert_eq!(tile_count, 0);
+            assert_eq!(len, 0);
+            assert!(p2.is_null());
+
+            // 3. Move small box -> mode=3 (packed 64x64 tiles)
+            let sid = CString::new("s0").unwrap();
+            let path = CString::new("/box").unwrap();
+            assert_eq!(mcui_set_position(handle, sid.as_ptr(), path.as_ptr(), 45.0, 22.0), 1);
+            let p3 = mcui_render_rgba_tiles(
+                handle, 0, 0, 0, 0, 255, 0,
+                &mut w, &mut h, &mut mode, &mut dirty, &mut rx, &mut ry, &mut rw, &mut rh,
+                &mut tile_count, &mut len,
+            );
+            assert_eq!(mode, 3);
+            assert!(tile_count > 0);
+            assert!(len > 4 && len < 640 * 360 * 4);
+            assert!(!p3.is_null());
+
+            // Decode tile payload onto canvas and compare bit-exact vs force_full!
+            let payload = std::slice::from_raw_parts(p3, len);
+            let n_tiles = u32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]]);
+            assert_eq!(n_tiles, tile_count);
+            let mut off = 4usize;
+            for _ in 0..n_tiles {
+                let tx = u16::from_be_bytes([payload[off], payload[off + 1]]) as usize;
+                let ty = u16::from_be_bytes([payload[off + 2], payload[off + 3]]) as usize;
+                let tw = u16::from_be_bytes([payload[off + 4], payload[off + 5]]) as usize;
+                let th = u16::from_be_bytes([payload[off + 6], payload[off + 7]]) as usize;
+                off += 8;
+                let row_bytes = tw * 4;
+                for row in 0..th {
+                    let dst = ((ty + row) * (w as usize) + tx) * 4;
+                    canvas[dst..dst + row_bytes].copy_from_slice(&payload[off..off + row_bytes]);
+                    off += row_bytes;
+                }
+            }
+            assert_eq!(off, payload.len());
+
+            let p_ref = mcui_render_rgba_fast(
+                handle, 0, 0, 0, 0, 255, 1,
+                &mut w, &mut h, &mut dirty, &mut rx, &mut ry, &mut rw, &mut rh, &mut len,
+            );
+            let ref_rgba = std::slice::from_raw_parts(p_ref, len);
+            assert_eq!(canvas.as_slice(), ref_rgba);
+
+            // 4. NULL handle safety -> mode=-1
+            let p_null = mcui_render_rgba_tiles(
+                std::ptr::null_mut(), 0, 0, 0, 0, 255, 0,
+                &mut w, &mut h, &mut mode, &mut dirty, &mut rx, &mut ry, &mut rw, &mut rh,
+                &mut tile_count, &mut len,
+            );
+            assert!(p_null.is_null());
+            assert_eq!(mode, -1);
 
             mcui_engine_free(handle);
         }

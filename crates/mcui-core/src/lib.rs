@@ -50,7 +50,9 @@ pub use control::{
     GridComponent, GridItemComponent, SpriteComponent, StackPanelComponent, TextComponent,
     UiControl, VisualTree,
 };
-pub use engine::{EngineConfig, FastFrameMeta, PackStackFontProvider, ScreenInstance, UiEngine};
+pub use engine::{
+    EngineConfig, FastFrameMeta, PackStackFontProvider, ScreenInstance, TileFrameMeta, UiEngine,
+};
 pub use layout::{
     build_modsdk_full_axis, factory_create_control, factory_destroy_all_controls,
     factory_destroy_control, measure_text_control, parse_layout_axis_str, parse_layout_pair,
@@ -1274,5 +1276,527 @@ mod tests {
         assert_eq!(m_close.dirty, 2);
         assert_eq!(eng.backdrop_cache_hits, hits_before_bg_change + 2);
         assert_matches_full(&mut eng, "drawer closed");
+    }
+
+    #[test]
+    fn test_render_rgba_tiles_bit_exact_and_thresholds() {
+        let ui = r#"{
+            "namespace": "tiletest",
+            "scr": {
+                "type": "screen",
+                "controls": [
+                    {
+                        "bg": {
+                            "type": "image",
+                            "texture": "",
+                            "color": [0.12, 0.14, 0.16, 1.0],
+                            "keep_ratio": false,
+                            "size": [320, 180],
+                            "layer": 1,
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left"
+                        }
+                    },
+                    {
+                        "card": {
+                            "type": "image",
+                            "texture": "",
+                            "color": [0.85, 0.25, 0.2, 1.0],
+                            "keep_ratio": false,
+                            "size": [40, 30],
+                            "layer": 10,
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "offset": [10, 10]
+                        }
+                    },
+                    {
+                        "bottom_badge": {
+                            "type": "image",
+                            "texture": "",
+                            "color": [0.2, 0.75, 0.35, 1.0],
+                            "keep_ratio": false,
+                            "size": [30, 18],
+                            "layer": 12,
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "offset": [280, 162]
+                        }
+                    },
+                    {
+                        "scrim": {
+                            "type": "image",
+                            "texture": "",
+                            "color": [0.0, 0.0, 0.0, 1.0],
+                            "keep_ratio": false,
+                            "alpha": 0.5,
+                            "visible": false,
+                            "size": [320, 180],
+                            "layer": 802,
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left"
+                        }
+                    },
+                    {
+                        "drawer": {
+                            "type": "image",
+                            "texture": "",
+                            "color": [0.22, 0.23, 0.25, 1.0],
+                            "keep_ratio": false,
+                            "visible": false,
+                            "size": [80, 180],
+                            "layer": 806,
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "offset": [240, 0]
+                        }
+                    }
+                ]
+            }
+        }"#;
+        let bg = [16, 18, 20, 255];
+        let mut eng = engine_with_ui(ui, "tiletest.scr");
+
+        let apply_tiles = |canvas: &mut [u8], w: u32, payload: &[u8], expected_count: u32| {
+            let n = u32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]]);
+            assert_eq!(n, expected_count);
+            let mut off = 4usize;
+            for _ in 0..n {
+                let tx = u16::from_be_bytes([payload[off], payload[off + 1]]) as usize;
+                let ty = u16::from_be_bytes([payload[off + 2], payload[off + 3]]) as usize;
+                let tw = u16::from_be_bytes([payload[off + 4], payload[off + 5]]) as usize;
+                let th = u16::from_be_bytes([payload[off + 6], payload[off + 7]]) as usize;
+                off += 8;
+                let row_bytes = tw * 4;
+                for row in 0..th {
+                    let dst = ((ty + row) * (w as usize) + tx) * 4;
+                    canvas[dst..dst + row_bytes].copy_from_slice(&payload[off..off + row_bytes]);
+                    off += row_bytes;
+                }
+            }
+            assert_eq!(off, payload.len());
+        };
+
+        // 1. Initial frame -> mode=2 (full frame)
+        let m0 = eng.render_rgba_tiles(false, bg, false);
+        assert_eq!(m0.mode, 2);
+        assert_eq!(m0.tile_count, 0);
+        assert_eq!((m0.width, m0.height), (640, 360));
+        assert_eq!(m0.len, 640 * 360 * 4);
+        let mut canvas = unsafe { std::slice::from_raw_parts(m0.ptr, m0.len) }.to_vec();
+
+        // 2. Unchanged frame -> mode=0 (0 bytes)
+        let m_idle = eng.render_rgba_tiles(false, bg, false);
+        assert_eq!(m_idle.mode, 0);
+        assert_eq!(m_idle.tile_count, 0);
+        assert_eq!(m_idle.len, 0);
+        assert!(m_idle.ptr.is_null());
+
+        // 3. Small mutation (including bottom edge non-64-aligned tile y=320..360 -> th=40) -> mode=3
+        assert!(eng.fast_set_position("main", "/card", 60.0, 24.0));
+        assert!(eng.fast_set_sprite_color("main", "/bottom_badge", 0.95, 0.8, 0.1));
+        let m1 = eng.render_rgba_tiles(false, bg, false);
+        assert_eq!(m1.mode, 3);
+        assert!(m1.tile_count >= 2);
+        assert!(m1.len < 640 * 360 * 4);
+        let payload1 = unsafe { std::slice::from_raw_parts(m1.ptr, m1.len) }.to_vec();
+        apply_tiles(&mut canvas, m1.width, &payload1, m1.tile_count);
+
+        let ref1 = eng.render_rgba_fast(false, bg, true);
+        let ref1_bytes = unsafe { std::slice::from_raw_parts(ref1.ptr, ref1.len) }.to_vec();
+        assert_eq!(canvas, ref1_bytes, "mode=3 tile apply must be bit-exact vs force_full");
+
+        // 4. Overlay scrim + drawer slide -> exercises backdrop snapshot cache AND emits mode=3 tiles!
+        let hits_before = eng.backdrop_cache_hits;
+        assert!(eng.fast_set_visible("main", "/scrim", true, false));
+        assert!(eng.fast_set_visible("main", "/drawer", true, false));
+        assert!(eng.fast_set_position("main", "/drawer", 280.0, 0.0));
+        // Frame with full-screen scrim appearing changes 100% of pixels -> mode=2 full frame
+        let m_open = eng.render_rgba_tiles(false, bg, false);
+        assert_eq!(m_open.mode, 2);
+        canvas = unsafe { std::slice::from_raw_parts(m_open.ptr, m_open.len) }.to_vec();
+
+        // Next drawer slide tick at constant scrim alpha: hits backdrop snapshot cache AND
+        // only the drawer strip changes -> mode=3 tile-diff with small payload!
+        assert!(eng.fast_set_position("main", "/drawer", 240.0, 0.0));
+        let m_drw2 = eng.render_rgba_tiles(false, bg, false);
+        assert_eq!(m_drw2.mode, 3);
+        assert!(m_drw2.len < (640 * 360 * 4) / 2);
+        assert!(eng.backdrop_cache_hits > hits_before, "backdrop snapshot cache must stay active");
+        let payload_d2 = unsafe { std::slice::from_raw_parts(m_drw2.ptr, m_drw2.len) }.to_vec();
+        apply_tiles(&mut canvas, m_drw2.width, &payload_d2, m_drw2.tile_count);
+
+        let ref_drw2 = eng.render_rgba_fast(false, bg, true);
+        let ref_drw2_bytes = unsafe { std::slice::from_raw_parts(ref_drw2.ptr, ref_drw2.len) }.to_vec();
+        assert_eq!(canvas, ref_drw2_bytes, "overlay drawer tile apply must be bit-exact");
+
+        // Close overlay so step 5 tests >75% fallback cleanly on base layer
+        assert!(eng.fast_set_visible("main", "/scrim", false, false));
+        assert!(eng.fast_set_visible("main", "/drawer", false, false));
+        let m_close = eng.render_rgba_tiles(false, bg, false);
+        assert_eq!(m_close.mode, 2);
+
+        // 5. >75% screen pixel change (change full-screen /bg color) -> falls back to mode=2!
+        assert!(eng.fast_set_sprite_color("main", "/bg", 0.4, 0.5, 0.6));
+        let m_big = eng.render_rgba_tiles(false, bg, false);
+        assert_eq!(m_big.mode, 2);
+        assert_eq!(m_big.tile_count, 0);
+        assert_eq!(m_big.len, 640 * 360 * 4);
+        canvas = unsafe { std::slice::from_raw_parts(m_big.ptr, m_big.len) }.to_vec();
+
+        // 6. force_full=true -> always mode=2 even when unchanged
+        let m_force = eng.render_rgba_tiles(false, bg, true);
+        assert_eq!(m_force.mode, 2);
+        assert_eq!(m_force.len, 640 * 360 * 4);
+        assert_eq!(canvas, unsafe { std::slice::from_raw_parts(m_force.ptr, m_force.len) });
+
+        // 7. Resize clears last_sent_rgba -> mode=2 at new dimensions
+        eng.handle_rpc_value(&json!({
+            "op": "set_viewport", "phys_width": 320, "phys_height": 180, "gui_scale": 1.0
+        }))
+        .unwrap();
+        assert!(eng.last_sent_rgba.is_empty());
+        let m_res = eng.render_rgba_tiles(false, bg, false);
+        assert_eq!(m_res.mode, 2);
+        assert_eq!((m_res.width, m_res.height, m_res.len), (320, 180, 320 * 180 * 4));
+    }
+
+    #[test]
+    fn test_invisible_slider_sensor_preserves_hidden_children_and_emits_events() {
+        let ui = r#"{
+            "namespace": "slidertest",
+            "scr": {
+                "type": "screen",
+                "controls": [
+                    {
+                        "cont_sensor": {
+                            "type": "slider",
+                            "slider_name": "cont_sensor",
+                            "size": [100, 16],
+                            "offset": [20, 20],
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "slider_steps": 1,
+                            "controls": [
+                                {
+                                    "slider_box": {
+                                        "type": "slider_box",
+                                        "size": [16, 16],
+                                        "visible": false,
+                                        "controls": [
+                                            { "default": { "type": "image", "texture": "", "color": [1.0, 0.0, 0.0, 1.0], "size": [16, 16] } },
+                                            { "hover": { "type": "image", "texture": "", "color": [0.0, 1.0, 0.0, 1.0], "size": [16, 16] } },
+                                            { "indent": { "type": "image", "texture": "", "color": [0.0, 0.0, 1.0, 1.0], "size": [16, 16] } },
+                                            { "locked": { "type": "image", "texture": "", "color": [0.5, 0.5, 0.5, 1.0], "size": [16, 16] } }
+                                        ]
+                                    }
+                                },
+                                {
+                                    "slider_bar_default": {
+                                        "type": "panel",
+                                        "size": ["100%", 6],
+                                        "controls": [
+                                            { "slider_background": { "type": "image", "texture": "", "color": [0.3, 0.3, 0.3, 1.0], "size": ["100%", 6], "visible": false } },
+                                            { "slider_progress": { "type": "image", "texture": "", "color": [0.2, 0.8, 0.2, 1.0], "size": ["100%", 6], "clip_direction": "left", "visible": false } }
+                                        ]
+                                    }
+                                },
+                                {
+                                    "slider_bar_hover": {
+                                        "type": "panel",
+                                        "size": ["100%", 6],
+                                        "visible": false,
+                                        "controls": [
+                                            { "slider_background_hover": { "type": "image", "texture": "", "color": [0.4, 0.4, 0.4, 1.0], "size": ["100%", 6], "visible": false } },
+                                            { "slider_progress_hover": { "type": "image", "texture": "", "color": [0.3, 0.9, 0.3, 1.0], "size": ["100%", 6], "clip_direction": "left", "visible": false } }
+                                        ]
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    {
+                        "step_sensor": {
+                            "type": "slider",
+                            "slider_name": "step_sensor",
+                            "size": [100, 16],
+                            "offset": [20, 60],
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "slider_steps": 5,
+                            "controls": [
+                                {
+                                    "slider_box": {
+                                        "type": "slider_box",
+                                        "size": [12, 16],
+                                        "visible": false
+                                    }
+                                },
+                                {
+                                    "slider_bar_default": {
+                                        "type": "panel",
+                                        "size": ["100%", 6],
+                                        "visible": false,
+                                        "controls": [
+                                            { "slider_progress": { "type": "image", "texture": "", "color": [0.9, 0.2, 0.2, 1.0], "size": ["100%", 6], "visible": false } }
+                                        ]
+                                    }
+                                },
+                                {
+                                    "slider_bar_hover": {
+                                        "type": "panel",
+                                        "size": ["100%", 6],
+                                        "visible": false,
+                                        "controls": [
+                                            { "slider_progress_hover": { "type": "image", "texture": "", "color": [0.9, 0.5, 0.2, 1.0], "size": ["100%", 6], "visible": false } }
+                                        ]
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        }"#;
+        let mut eng = engine_with_ui(ui, "slidertest.scr");
+
+        let assert_hidden = |eng: &UiEngine, stage: &str| {
+            let tree = &eng.screens.get("main").unwrap().tree;
+            for p in [
+                "/cont_sensor/slider_box",
+                "/cont_sensor/slider_bar_default/slider_background",
+                "/cont_sensor/slider_bar_default/slider_progress",
+                "/cont_sensor/slider_bar_hover/slider_background_hover",
+                "/cont_sensor/slider_bar_hover/slider_progress_hover",
+                "/step_sensor/slider_box",
+                "/step_sensor/slider_bar_default",
+                "/step_sensor/slider_bar_default/slider_progress",
+                "/step_sensor/slider_bar_hover",
+                "/step_sensor/slider_bar_hover/slider_progress_hover",
+            ] {
+                let id = tree.get_by_path(p).unwrap_or_else(|| panic!("missing {}", p));
+                let c = tree.get(id).unwrap();
+                assert!(!c.visible_self, "{}: {} visible_self flipped to true!", stage, p);
+                assert!(
+                    !c.is_effectively_visible(),
+                    "{}: {} became effectively visible!",
+                    stage,
+                    p
+                );
+            }
+            // slider_box children must also remain effectively invisible
+            let box_def = tree.get_by_path("/cont_sensor/slider_box/default").unwrap();
+            assert!(!tree.get(box_def).unwrap().is_effectively_visible(), "{}: slider_box/default visible!", stage);
+        };
+
+        assert_hidden(&eng, "initial");
+
+        // 1. Continuous sensor (logical x in [20..120], y in [20..36]; phys @ 2x: x in [40..240], y in [40..72])
+        eng.handle_rpc_value(&json!({"op": "inject_pointer_move", "phys_x": 80.0, "phys_y": 56.0})).unwrap();
+        assert_hidden(&eng, "cont hover_in");
+
+        // mouse_down at logical x=40 => norm = (40 - 20) / 100 = 0.2
+        let dn = eng.handle_rpc_value(&json!({"op": "inject_pointer_down", "phys_x": 80.0, "phys_y": 56.0, "button": 0})).unwrap();
+        assert_eq!(dn["events"][0]["kind"], json!("slider_changed"));
+        assert!((dn["events"][0]["payload"]["value"].as_f64().unwrap() - 0.2).abs() < 1e-4);
+        assert_hidden(&eng, "cont mouse_down");
+
+        // drag to logical x=95 => norm = 0.75
+        let mv = eng.handle_rpc_value(&json!({"op": "inject_pointer_move", "phys_x": 190.0, "phys_y": 56.0})).unwrap();
+        assert_eq!(mv["events"][0]["kind"], json!("slider_changed"));
+        assert!((mv["events"][0]["payload"]["value"].as_f64().unwrap() - 0.75).abs() < 1e-4);
+        assert_hidden(&eng, "cont drag");
+
+        // mouse_up at logical x=110 => norm = 0.90
+        let up = eng.handle_rpc_value(&json!({"op": "inject_pointer_up", "phys_x": 220.0, "phys_y": 56.0, "button": 0})).unwrap();
+        assert_eq!(up["events"][0]["kind"], json!("slider_finished"));
+        assert!((up["events"][0]["payload"]["value"].as_f64().unwrap() - 0.9).abs() < 1e-4);
+        assert_hidden(&eng, "cont mouse_up");
+
+        // SetSliderValue via fast helper + RPC
+        assert!(eng.fast_set_slider_value("main", "/cont_sensor", 0.35));
+        assert!((eng.fast_get_slider_value("main", "/cont_sensor").unwrap() - 0.35).abs() < 1e-5);
+        assert_hidden(&eng, "cont SetSliderValue");
+
+        // 2. Stepped sensor (5 steps => indices 0..=4; logical x in [20..120], y in [60..76]; phys y=136)
+        eng.handle_rpc_value(&json!({"op": "inject_pointer_move", "phys_x": 90.0, "phys_y": 136.0})).unwrap();
+        assert_hidden(&eng, "step hover_in");
+
+        // mouse_down at logical x=45 => norm=0.25 => step 1
+        let s_dn = eng.handle_rpc_value(&json!({"op": "inject_pointer_down", "phys_x": 90.0, "phys_y": 136.0, "button": 0})).unwrap();
+        assert_eq!(s_dn["events"][0]["kind"], json!("slider_changed"));
+        assert_eq!(s_dn["events"][0]["payload"]["value"], json!(1.0));
+        assert_hidden(&eng, "step mouse_down");
+
+        // drag to logical x=95 => norm=0.75 => step 3
+        let s_mv = eng.handle_rpc_value(&json!({"op": "inject_pointer_move", "phys_x": 190.0, "phys_y": 136.0})).unwrap();
+        assert_eq!(s_mv["events"][0]["kind"], json!("slider_changed"));
+        assert_eq!(s_mv["events"][0]["payload"]["value"], json!(3.0));
+        assert_hidden(&eng, "step drag");
+
+        // mouse_up at logical x=120 => norm=1.0 => step 4
+        let s_up = eng.handle_rpc_value(&json!({"op": "inject_pointer_up", "phys_x": 240.0, "phys_y": 136.0, "button": 0})).unwrap();
+        assert_eq!(s_up["events"][0]["kind"], json!("slider_finished"));
+        assert_eq!(s_up["events"][0]["payload"]["value"], json!(4.0));
+        assert_hidden(&eng, "step mouse_up");
+
+        // Hover leave + SetSliderValue
+        eng.handle_rpc_value(&json!({"op": "inject_pointer_move", "phys_x": 0.0, "phys_y": 0.0})).unwrap();
+        assert!(eng.fast_set_slider_value("main", "/step_sensor", 2.0));
+        assert_eq!(eng.fast_get_slider_value("main", "/step_sensor"), Some(2.0));
+        assert_hidden(&eng, "step hover_out + SetSliderValue");
+
+        // Rendering the screen with only invisible slider sensors must produce 0 non-bg pixels!
+        let bg = [11u8, 22, 33, 255];
+        let meta = eng.render_rgba_fast(false, bg, true);
+        let pixels = unsafe { std::slice::from_raw_parts(meta.ptr, meta.len) };
+        assert!(
+            pixels.chunks_exact(4).all(|px| px == bg),
+            "invisible slider sensors must render 0 visible pixels"
+        );
+    }
+
+    #[test]
+    fn test_vanilla_toast_screen_snackbar_and_popup_rendering() {
+        let data_root = std::path::Path::new(
+            r"D:\MCStudioDownload\game\MinecraftPE_Netease\3.11.0.499929\data",
+        );
+        if !data_root.is_dir() {
+            return;
+        }
+
+        let cfg = EngineConfig {
+            game_data_root: Some(data_root.to_string_lossy().into_owned()),
+            phys_width: 1280,
+            phys_height: 720,
+            gui_scale: Some(2.0),
+            ..EngineConfig::default()
+        };
+        let mut eng = UiEngine::new(cfg).expect("init engine with vanilla packs");
+
+        // Verify `textures/ui/White` resolves to exact-case `vanilla_base/textures/ui/White.png` (2x2)
+        // with its `White.json` sidecar instead of NTFS-colliding with `vanilla/textures/ui/white.png`.
+        let white_res = eng
+            .packs
+            .resolve_texture("textures/ui/White")
+            .expect("resolve textures/ui/White");
+        assert_eq!(
+            white_res.image_path.file_name().and_then(|s| s.to_str()),
+            Some("White.png")
+        );
+        assert!(white_res.sidecar.is_some());
+
+        let probe_ui = r#"{
+            "namespace": "toast_probe",
+            "snackbar_scr": {
+                "type": "screen",
+                "controls": [
+                    {
+                        "sb@toast_screen.snackbar": {
+                            "$offset_anims": [],
+                            "$alpha_anims": [],
+                            "$background_alpha_anims": [],
+                            "anchor_from": "bottom_middle",
+                            "anchor_to": "bottom_middle",
+                            "offset": [0, -24]
+                        }
+                    }
+                ]
+            },
+            "popup_scr": {
+                "type": "screen",
+                "controls": [
+                    {
+                        "pp@toast_screen.popup": {
+                            "$popup_size": [160, 26],
+                            "$offset_anims": [],
+                            "$alpha_anims": [],
+                            "$toast_anchor_from": "top_middle",
+                            "$toast_anchor_to": "top_middle",
+                            "$toast_offset": [0, 10]
+                        }
+                    }
+                ]
+            }
+        }"#;
+        eng.registry.load_ui_str(probe_ui).expect("load toast probe ui");
+        eng.global_bindings
+            .insert("#toast_title".to_string(), json!("Copied to clipboard!"));
+        eng.global_bindings
+            .insert("#toast_subtitle".to_string(), json!("Achievement unlocked"));
+        eng.global_bindings
+            .insert("#toast_subtitle_visible".to_string(), json!(true));
+        eng.global_bindings
+            .insert("#text_padding_visible".to_string(), json!(false));
+        eng.global_bindings
+            .insert("#button_visible".to_string(), json!(false));
+        eng.global_bindings
+            .insert("#is_achievement".to_string(), json!(false));
+        eng.global_bindings
+            .insert("#toast_font_type".to_string(), json!("smooth"));
+
+        let bg = [20u8, 20, 20, 255];
+
+        // 1. Instantiate and render `toast_screen.snackbar`
+        eng.create_screen("sb", "toast_probe.snackbar_scr", false, true, None)
+            .expect("create snackbar screen");
+        let sb_bg_sz = eng
+            .fast_get_size("sb", "/sb/body/background")
+            .expect("snackbar background size");
+        assert!(sb_bg_sz[0] > 50.0 && (sb_bg_sz[1] - 12.0).abs() < 1e-4);
+
+        let m_sb = eng.render_rgba_fast(false, bg, true);
+        let px_sb = unsafe { std::slice::from_raw_parts(m_sb.ptr, m_sb.len) };
+        let mut charcoal_px = 0usize;
+        let mut shadow_px = 0usize;
+        let mut glyph_px = 0usize;
+        for px in px_sb.chunks_exact(4) {
+            if px == [31, 31, 31, 255] {
+                charcoal_px += 1;
+            } else if px == [0, 0, 0, 255] {
+                shadow_px += 1;
+            } else if px[0] > 35 && px[1] > 35 && px[2] > 35 {
+                glyph_px += 1;
+            }
+        }
+        assert!(
+            charcoal_px > 2500,
+            "snackbar charcoal [31,31,31] background must fill interior, got {} px",
+            charcoal_px
+        );
+        assert!(
+            shadow_px >= 600,
+            "snackbar bottom+right [0,0,0] drop shadow must render, got {} px",
+            shadow_px
+        );
+        assert!(
+            glyph_px >= 400,
+            "snackbar antialiased white title text glyphs must render, got {} px",
+            glyph_px
+        );
+
+        // 2. Instantiate and render `toast_screen.popup`
+        eng.remove_screen("sb");
+        eng.create_screen("pp", "toast_probe.popup_scr", false, true, None)
+            .expect("create popup screen");
+        assert_eq!(eng.fast_get_size("pp", "/pp"), Some([160.0, 26.0]));
+
+        let m_pp = eng.render_rgba_fast(false, bg, true);
+        let px_pp = unsafe { std::slice::from_raw_parts(m_pp.ptr, m_pp.len) };
+        let mut pp_fill_px = 0usize;
+        let mut pp_border_px = 0usize;
+        let mut pp_white_px = 0usize;
+        for px in px_pp.chunks_exact(4) {
+            if px == [33, 33, 33, 255] {
+                pp_fill_px += 1;
+            } else if px == [85, 85, 85, 255] {
+                pp_border_px += 1;
+            } else if px == [255, 255, 255, 255] {
+                pp_white_px += 1;
+            }
+        }
+        assert!(pp_fill_px > 10_000, "popup greyBorder fill pixels: {}", pp_fill_px);
+        assert!(pp_border_px > 2_000, "popup greyBorder bevel pixels: {}", pp_border_px);
+        assert!(pp_white_px > 200, "popup title white text pixels: {}", pp_white_px);
     }
 }

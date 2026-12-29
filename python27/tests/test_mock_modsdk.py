@@ -1662,6 +1662,116 @@ class TestMockModSDKLifecycle(unittest.TestCase):
 
             self.assertEqual(rpc_calls, [], "Expected 0 JSON-RPC calls, got: %r" % (rpc_calls,))
 
+    def test_render_rgba_tiles_bit_exact_and_byte_savings_on_real_dll(self):
+        """Verify 64x64 tile-diff payload produces 100% bit-exact RGBA on real DLL."""
+        import struct
+
+        def _apply_tiles(canvas_ba, width, payload, expected_count):
+            count = struct.unpack(">I", payload[:4])[0]
+            self.assertEqual(count, expected_count)
+            off = 4
+            for _ in range(count):
+                tx, ty, tw, th = struct.unpack(">HHHH", payload[off:off + 8])
+                off += 8
+                row_bytes = tw * 4
+                for row in range(th):
+                    dst = ((ty + row) * width + tx) * 4
+                    canvas_ba[dst:dst + row_bytes] = payload[off:off + row_bytes]
+                    off += row_bytes
+            self.assertEqual(off, len(payload))
+
+        bg = (24, 25, 27, 255)
+        cfg = {"phys_width": 1280, "phys_height": 720, "gui_scale": 2.0}
+        with HeadlessSession(config=cfg, auto_install=False) as sess:
+            ui_json = (
+                '{"namespace":"pytile","scr":{"type":"screen","controls":['
+                '{"root":{"type":"panel","size":[640,360],"controls":['
+                '{"bg":{"type":"image","texture":"","color":[0.12,0.14,0.16,1.0],"keep_ratio":false,"size":[640,360],"layer":1,"anchor_from":"top_left","anchor_to":"top_left"}},'
+                '{"scroll_pane":{"type":"panel","size":[220,260],"offset":[20,50],"clips_children":true,"layer":5,"anchor_from":"top_left","anchor_to":"top_left","controls":['
+                '{"card0":{"type":"image","texture":"","color":[0.3,0.5,0.7,1.0],"keep_ratio":false,"size":[200,48],"offset":[10,10],"layer":1,"anchor_from":"top_left","anchor_to":"top_left"}},'
+                '{"card1":{"type":"image","texture":"","color":[0.7,0.4,0.2,1.0],"keep_ratio":false,"size":[200,48],"offset":[10,70],"layer":1,"anchor_from":"top_left","anchor_to":"top_left"}}'
+                ']}},'
+                '{"drawer":{"type":"image","texture":"","color":[0.2,0.21,0.23,1.0],"keep_ratio":false,"visible":false,"size":[180,360],"layer":806,"anchor_from":"top_left","anchor_to":"top_left","offset":[640,0]}}'
+                ']}}]}}'
+            )
+            sess.bridge.call("register_ui_animations", json_str=ui_json, overwrite=True)
+            sess.bridge.call(
+                "create_screen",
+                screen_id="s0",
+                screen_def="pytile.scr",
+                is_hud=False,
+                push=True,
+            )
+
+            full_bytes = 1280 * 720 * 4
+
+            # 1. Frame 0 -> mode=2 (full frame)
+            r0 = sess.render_rgba_tiles(False, bg, False)
+            self.assertEqual(r0["mode"], 2)
+            self.assertEqual(r0["width"], 1280)
+            self.assertEqual(r0["height"], 720)
+            self.assertEqual(r0["tile_count"], 0)
+            self.assertEqual(len(r0["payload"]), full_bytes)
+            canvas = bytearray(r0["payload"])
+
+            # 2. Idle frame -> mode=0 (0 bytes)
+            r_idle = sess.render_rgba_tiles(False, bg, False)
+            self.assertEqual(r_idle["mode"], 0)
+            self.assertEqual(r_idle["tile_count"], 0)
+            self.assertEqual(r_idle["payload"], "")
+
+            # 3. Simulated scroll frame inside scroll_pane -> mode=3, 100% bit-exact
+            sess.bridge.set_position("s0", "/root/scroll_pane/card0", 10.0, 22.0)
+            sess.bridge.set_position("s0", "/root/scroll_pane/card1", 10.0, 82.0)
+            r_scroll = sess.render_rgba_tiles(False, bg, False)
+            self.assertEqual(r_scroll["mode"], 3)
+            self.assertGreater(r_scroll["tile_count"], 0)
+            self.assertLess(len(r_scroll["payload"]), full_bytes // 3)
+            _apply_tiles(canvas, 1280, r_scroll["payload"], r_scroll["tile_count"])
+            ref_scroll = sess.render_rgba_fast(False, bg, True)
+            self.assertEqual(str(canvas), ref_scroll["rgba"])
+
+            # 4. Simulated drawer slide frame -> mode=3, 100% bit-exact
+            sess.bridge.set_visible("s0", "/root/drawer", True, False)
+            sess.bridge.set_position("s0", "/root/drawer", 540.0, 0.0)
+            r_drw1 = sess.render_rgba_tiles(False, bg, False)
+            self.assertEqual(r_drw1["mode"], 3)
+            self.assertLess(len(r_drw1["payload"]), full_bytes // 3)
+            _apply_tiles(canvas, 1280, r_drw1["payload"], r_drw1["tile_count"])
+            ref_drw1 = sess.render_rgba_fast(False, bg, True)
+            self.assertEqual(str(canvas), ref_drw1["rgba"])
+
+            # Next drawer tick (only newly uncovered strip changes!) -> even smaller!
+            sess.bridge.set_position("s0", "/root/drawer", 460.0, 0.0)
+            r_drw2 = sess.render_rgba_tiles(False, bg, False)
+            self.assertEqual(r_drw2["mode"], 3)
+            self.assertLess(len(r_drw2["payload"]), full_bytes // 3)
+            _apply_tiles(canvas, 1280, r_drw2["payload"], r_drw2["tile_count"])
+            ref_drw2 = sess.render_rgba_fast(False, bg, True)
+            self.assertEqual(str(canvas), ref_drw2["rgba"])
+
+            # 5. Hide drawer + change full-screen /bg color (>75% pixels) -> mode=2 fallback
+            sess.bridge.set_visible("s0", "/root/drawer", False, False)
+            sess.bridge.set_sprite_color("s0", "/root/bg", 0.35, 0.45, 0.55)
+            r_full_fb = sess.render_rgba_tiles(False, bg, False)
+            self.assertEqual(r_full_fb["mode"], 2)
+            self.assertEqual(r_full_fb["tile_count"], 0)
+            self.assertEqual(len(r_full_fb["payload"]), full_bytes)
+            ref_full_fb = sess.render_rgba_fast(False, bg, True)
+            self.assertEqual(r_full_fb["payload"], ref_full_fb["rgba"])
+
+            # 6. force_full=True -> mode=2 even when unchanged
+            r_force = sess.render_rgba_tiles(False, bg, True)
+            self.assertEqual(r_force["mode"], 2)
+            self.assertEqual(len(r_force["payload"]), full_bytes)
+
+            # 7. Viewport resize -> mode=2 at new dimensions
+            sess.set_viewport(640, 360, gui_scale=1.0)
+            r_res = sess.render_rgba_tiles(False, bg, False)
+            self.assertEqual(r_res["mode"], 2)
+            self.assertEqual((r_res["width"], r_res["height"]), (640, 360))
+            self.assertEqual(len(r_res["payload"]), 640 * 360 * 4)
+
 
 if __name__ == "__main__":
     unittest.main()

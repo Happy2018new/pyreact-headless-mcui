@@ -176,6 +176,7 @@ class NativeBridge(object):
         self._fn_set_toggle_state = None
         self._fn_get_toggle_state = None
         self._fn_render_rgba_fast = None
+        self._fn_render_rgba_tiles = None
 
         if self._transport is None:
             self._load_dll(dll_path)
@@ -587,6 +588,30 @@ class NativeBridge(object):
                 c_uint32_p,
                 c_uint32_p,
                 c_int32_p,
+                c_uint32_p,
+                c_uint32_p,
+                c_uint32_p,
+                c_uint32_p,
+                c_size_t_p,
+            ],
+            c_void_p,
+        )
+        self._fn_render_rgba_tiles = _bind_optional(
+            dll,
+            "mcui_render_rgba_tiles",
+            [
+                c_void_p,
+                c_int32,
+                c_uint8,
+                c_uint8,
+                c_uint8,
+                c_uint8,
+                c_int32,
+                c_uint32_p,
+                c_uint32_p,
+                c_int32_p,
+                c_int32_p,
+                c_uint32_p,
                 c_uint32_p,
                 c_uint32_p,
                 c_uint32_p,
@@ -1841,4 +1866,91 @@ class NativeBridge(object):
                 int(out_rh.value),
             ),
             "rgba": rgba,
+        }
+
+    def render_rgba_tiles(self, draw_placeholders=False, bg_rgba=None,
+                          force_full=False):
+        """Fast in-memory RGBA render with 64x64 tile-diff delta encoding.
+
+        Returns ``{"mode": 0|2|3, "width": w, "height": h, "tile_count": n,
+        "payload": bytes, "dirty": dirty, "rect": (rx, ry, rw, rh)}``.
+        """
+        if bg_rgba is None:
+            r, g, b, a = 0, 0, 0, 255
+        else:
+            r = max(0, min(255, int(bg_rgba[0])))
+            g = max(0, min(255, int(bg_rgba[1])))
+            b = max(0, min(255, int(bg_rgba[2])))
+            a = max(0, min(255, int(bg_rgba[3]))) if len(bg_rgba) >= 4 else 255
+
+        if self._transport is not None:
+            return self.call(
+                "render_rgba_tiles",
+                draw_placeholders=bool(draw_placeholders),
+                bg_rgba=[r, g, b, a],
+                force_full=bool(force_full),
+            )
+
+        if self._closed or not self._handle:
+            raise NativeEngineError(
+                "Engine handle is not initialized or already closed",
+                op="render_rgba_tiles",
+            )
+        if self._fn_render_rgba_tiles is None:
+            raise NativeEngineError(
+                "Symbol mcui_render_rgba_tiles is not exported by DLL",
+                op="render_rgba_tiles",
+            )
+
+        out_w = ctypes.c_uint32(0)
+        out_h = ctypes.c_uint32(0)
+        out_mode = ctypes.c_int32(0)
+        out_dirty = ctypes.c_int32(0)
+        out_rx = ctypes.c_uint32(0)
+        out_ry = ctypes.c_uint32(0)
+        out_rw = ctypes.c_uint32(0)
+        out_rh = ctypes.c_uint32(0)
+        out_tile_count = ctypes.c_uint32(0)
+        out_len = ctypes.c_size_t(0)
+
+        ptr = self._fn_render_rgba_tiles(
+            self._handle,
+            1 if draw_placeholders else 0,
+            r,
+            g,
+            b,
+            a,
+            1 if force_full else 0,
+            ctypes.byref(out_w),
+            ctypes.byref(out_h),
+            ctypes.byref(out_mode),
+            ctypes.byref(out_dirty),
+            ctypes.byref(out_rx),
+            ctypes.byref(out_ry),
+            ctypes.byref(out_rw),
+            ctypes.byref(out_rh),
+            ctypes.byref(out_tile_count),
+            ctypes.byref(out_len),
+        )
+        mode = int(out_mode.value)
+        if mode < 0:
+            raise NativeEngineError(
+                "mcui_render_rgba_tiles failed (mode=%d)" % mode,
+                op="render_rgba_tiles",
+            )
+        length = int(out_len.value)
+        payload = ctypes.string_at(ptr, length) if (ptr and length > 0) else ""
+        return {
+            "mode": mode,
+            "width": int(out_w.value),
+            "height": int(out_h.value),
+            "tile_count": int(out_tile_count.value),
+            "payload": payload,
+            "dirty": int(out_dirty.value),
+            "rect": (
+                int(out_rx.value),
+                int(out_ry.value),
+                int(out_rw.value),
+                int(out_rh.value),
+            ),
         }

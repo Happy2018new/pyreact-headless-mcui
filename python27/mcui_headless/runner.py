@@ -276,6 +276,14 @@ class HeadlessSession(object):
             force_full=force_full,
         )
 
+    def render_rgba_tiles(self, draw_placeholders=False, bg_rgba=None,
+                          force_full=False):
+        return self.bridge.render_rgba_tiles(
+            draw_placeholders=draw_placeholders,
+            bg_rgba=bg_rgba,
+            force_full=force_full,
+        )
+
     def dump_tree(self, screen_id=None):
         sid = self._resolve_screen_id(screen_id)
         return self.bridge.call("dump_tree", screen_id=sid)

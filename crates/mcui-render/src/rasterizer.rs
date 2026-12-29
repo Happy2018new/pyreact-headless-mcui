@@ -720,15 +720,17 @@ fn emit_bedrock_nineslice(
     ];
 
     for (r_idx, &(ry, rh, rv, ruvh)) in rows.iter().enumerate() {
-        if rh <= 0.0 || ruvh <= 0.0 {
+        if rh <= 0.0 {
             continue;
         }
         for (c_idx, &(cx, cw_cell, cu, cuvw)) in cols.iter().enumerate() {
-            if cw_cell <= 0.0 || cuvw <= 0.0 {
+            if cw_cell <= 0.0 {
                 continue;
             }
-            let tile_x = (c_idx == 1) && matches!(eff_tiled, TiledMode::X | TiledMode::Both);
-            let tile_y = (r_idx == 1) && matches!(eff_tiled, TiledMode::Y | TiledMode::Both);
+            let tile_x =
+                (c_idx == 1) && cuvw > 0.0 && matches!(eff_tiled, TiledMode::X | TiledMode::Both);
+            let tile_y =
+                (r_idx == 1) && ruvh > 0.0 && matches!(eff_tiled, TiledMode::Y | TiledMode::Both);
 
             if tile_x || tile_y {
                 let cell_mode = match (tile_x, tile_y) {

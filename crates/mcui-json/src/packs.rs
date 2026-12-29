@@ -135,6 +135,16 @@ pub struct ResourcePackStack {
     fallback_dirs: Vec<PathBuf>,
 }
 
+fn matches_exact_filename(candidate: &Path) -> bool {
+    let Some(expected) = candidate.file_name() else {
+        return false;
+    };
+    fs::canonicalize(candidate)
+        .ok()
+        .and_then(|canon| canon.file_name().map(|actual| actual == expected))
+        .unwrap_or(true)
+}
+
 impl ResourcePackStack {
     /// Creates a new pack stack ordered from highest priority (`packs[0]`) to lowest.
     pub fn new(packs: Vec<PathBuf>) -> Self {
@@ -264,20 +274,28 @@ impl ResourcePackStack {
             return None;
         }
 
-        let mut winning: Option<(usize, PathBuf)> = None;
+        let mut exact_winning: Option<(usize, PathBuf)> = None;
+        let mut fallback_winning: Option<(usize, PathBuf)> = None;
         'outer: for (idx, pack) in self.packs.iter().enumerate() {
             for ext in [".png", ".tga", ".jpg"] {
                 let candidate = join_rel(pack, &format!("{}{}", base_rel, ext));
                 if candidate.is_file() {
-                    winning = Some((idx, candidate));
-                    break 'outer;
+                    if matches_exact_filename(&candidate) {
+                        exact_winning = Some((idx, candidate));
+                        break 'outer;
+                    } else if fallback_winning.is_none() {
+                        fallback_winning = Some((idx, candidate));
+                    }
                 }
             }
         }
 
-        let (pack_index, image_path) = winning?;
+        let image_is_exact = exact_winning.is_some();
+        let (pack_index, image_path) = exact_winning.or(fallback_winning)?;
 
         // Probe sibling `.json` sidecar in winning pack first, then lower-priority packs.
+        // Prefer exact filename casing (so `vanilla/textures/ui/white.png` never steals
+        // `vanilla_base/textures/ui/White.json` on case-insensitive Windows NTFS).
         let sidecar_rel = format!("{}.json", base_rel);
         let mut sidecar: Option<TextureSidecar> = None;
         let mut sidecar_path: Option<PathBuf> = None;
@@ -285,6 +303,9 @@ impl ResourcePackStack {
         for pack in &self.packs[pack_index..] {
             let candidate = join_rel(pack, &sidecar_rel);
             if candidate.is_file() {
+                if image_is_exact && !matches_exact_filename(&candidate) {
+                    continue;
+                }
                 if let Ok(Some(parsed)) = parse_texture_sidecar(&candidate) {
                     sidecar = Some(parsed);
                     sidecar_path = Some(candidate);

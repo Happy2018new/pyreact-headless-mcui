@@ -1439,3 +1439,43 @@ fn test_uniform_texture_fast_path_and_overlay_layer_split() {
         }
     }
 }
+
+#[test]
+fn test_bedrock_nineslice_zero_center_uv_fills_interior() {
+    // Matches vanilla `White.json` / `Black.json` / `control_white.json`:
+    // 2x2 solid texture with `nineslice_size: 1`, `base_size: [2, 2]` (uv_cw == 0, uv_ch == 0).
+    let mut store = TextureStore::new();
+    let white_id = store.insert(TextureImage::solid(2, 2, [255, 255, 255, 255], "ui/White"));
+    let gui = GuiData::new(160, 40, 2.0);
+    let bg = [20, 20, 20, 255];
+
+    let mut dl = DisplayList::new();
+    dl.push_sprite(SpriteDrawCmd {
+        control_id: 1,
+        control_path: "/snackbar_bg".into(),
+        layer: 0,
+        pos: [5.0, 4.0],
+        size: [69.0, 12.0],
+        texture_id: Some(white_id),
+        color: [0.12, 0.12, 0.12, 1.0],
+        nineslice: NineSliceMode::Bedrock {
+            slices_ltrb: [1.0, 1.0, 1.0, 1.0],
+            base_size: Some([2.0, 2.0]),
+            tiled: false,
+        },
+        ..Default::default()
+    });
+
+    let mut fb = Framebuffer::with_clear_color(gui.phys_w, gui.phys_h, bg);
+    rasterize_into(&dl, &store, &gui, &mut fb);
+
+    // Physical rect: x in [10..148), y in [8..32) => 138 * 24 = 3312 charcoal pixels [31,31,31,255]
+    let mut filled = 0usize;
+    for y in 8..32 {
+        for x in 10..148 {
+            assert_eq!(fb.get_pixel(x, y), [31, 31, 31, 255], "hole at ({}, {})", x, y);
+            filled += 1;
+        }
+    }
+    assert_eq!(filled, 138 * 24);
+}

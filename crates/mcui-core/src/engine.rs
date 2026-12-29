@@ -137,6 +137,28 @@ pub struct FastFrameMeta {
     pub len: usize,
 }
 
+/// Metadata and borrowed payload pointer returned by [`UiEngine::render_rgba_tiles`].
+///
+/// - `mode == 0`: No pixel change since last sent frame (`ptr` is null, `len == 0`, `tile_count == 0`).
+/// - `mode == 2`: Full frame RGBA `(0, 0, width, height)` pointing directly to `last_framebuffer.pixels`.
+/// - `mode == 3`: Packed 64x64 tile-diff payload pointing to `tile_pack_buf`:
+///   `[u32_be tile_count]` followed for each changed tile by
+///   `[u16_be tx, u16_be ty, u16_be tw, u16_be th, u8[tw*th*4]]`.
+#[derive(Debug, Clone, Copy)]
+pub struct TileFrameMeta {
+    pub mode: i32,
+    pub dirty: i32,
+    pub width: u32,
+    pub height: u32,
+    pub rx: u32,
+    pub ry: u32,
+    pub rw: u32,
+    pub rh: u32,
+    pub tile_count: u32,
+    pub ptr: *const u8,
+    pub len: usize,
+}
+
 #[inline]
 fn norm_f32_bits(v: f32) -> u32 {
     if v == 0.0 {
@@ -318,6 +340,12 @@ pub struct UiEngine {
     pub last_render_state: Option<RenderStateKey>,
     pub last_dl_has_overlay: bool,
     pub last_patch_rgba: Vec<u8>,
+    /// Previous frame RGBA buffer sent via [`UiEngine::render_rgba_tiles`] for 64x64 tile diffing.
+    pub last_sent_rgba: Vec<u8>,
+    /// Reusable packed tile-diff output buffer for [`UiEngine::render_rgba_tiles`] (`mode == 3`).
+    pub tile_pack_buf: Vec<u8>,
+    fb_generation: u64,
+    last_sent_fb_gen: u64,
     /// Cached `layer < 500` backdrop framebuffer snapshot for overlay animations
     /// (Drawer scrim+slide, Modal, Toast, Tooltip) so full-screen overlay ticks skip
     /// re-rasterizing the static underlying screen.
@@ -385,6 +413,10 @@ impl UiEngine {
             last_render_state: None,
             last_dl_has_overlay: false,
             last_patch_rgba: Vec::new(),
+            last_sent_rgba: Vec::new(),
+            tile_pack_buf: Vec::new(),
+            fb_generation: 0,
+            last_sent_fb_gen: 0,
             backdrop_framebuffer: None,
             backdrop_batches: Vec::new(),
             backdrop_cache_key: None,
@@ -425,6 +457,10 @@ impl UiEngine {
             last_render_state: None,
             last_dl_has_overlay: false,
             last_patch_rgba: Vec::new(),
+            last_sent_rgba: Vec::new(),
+            tile_pack_buf: Vec::new(),
+            fb_generation: 0,
+            last_sent_fb_gen: 0,
             backdrop_framebuffer: None,
             backdrop_batches: Vec::new(),
             backdrop_cache_key: None,
@@ -858,6 +894,7 @@ impl UiEngine {
         self.last_display_list = Some(dl);
         self.last_bboxes = bboxes;
         self.last_framebuffer = Some(fb);
+        self.fb_generation = self.fb_generation.wrapping_add(1);
         self.last_excluded_masks = excluded.clone();
         self.last_dl_fingerprint = Some(fp);
         self.last_render_state = Some((
@@ -1217,6 +1254,7 @@ impl UiEngine {
             self.last_dl_fingerprint = Some(fp);
             self.last_render_state = Some(cur_state);
             self.last_dl_has_overlay = true;
+            self.fb_generation = self.fb_generation.wrapping_add(1);
             let pixels = &self.last_framebuffer.as_ref().unwrap().pixels;
             let ptr = if pixels.is_empty() {
                 std::ptr::null()
@@ -1268,6 +1306,7 @@ impl UiEngine {
             self.last_dl_fingerprint = Some(fp);
             self.last_render_state = Some(cur_state);
             self.last_dl_has_overlay = false;
+            self.fb_generation = self.fb_generation.wrapping_add(1);
             let pixels = &self.last_framebuffer.as_ref().unwrap().pixels;
             let ptr = if pixels.is_empty() {
                 std::ptr::null()
@@ -1321,6 +1360,7 @@ impl UiEngine {
         self.last_dl_fingerprint = Some(fp);
         self.last_render_state = Some(cur_state);
         self.last_dl_has_overlay = dl_has_overlay;
+        self.fb_generation = self.fb_generation.wrapping_add(1);
         let pixels = &self.last_framebuffer.as_ref().unwrap().pixels;
         let ptr = if pixels.is_empty() {
             std::ptr::null()
@@ -1378,6 +1418,7 @@ impl UiEngine {
         self.last_dl_fingerprint = Some(fp);
         self.last_render_state = Some(cur_state);
         self.last_dl_has_overlay = has_overlay;
+        self.fb_generation = self.fb_generation.wrapping_add(1);
 
         let ptr = if self.last_patch_rgba.is_empty() {
             std::ptr::null()
@@ -1394,6 +1435,253 @@ impl UiEngine {
             rh,
             ptr,
             len: self.last_patch_rgba.len(),
+        }
+    }
+
+    /// Fast in-memory RGBA render with 64x64 tile-diff delta encoding over `last_sent_rgba`.
+    ///
+    /// Runs the exact same fast rasterizer as [`UiEngine::render_rgba_fast`] (preserving both
+    /// dirty-rect scissor rasterization and the `layer < 500` backdrop snapshot cache), then
+    /// compares 64x64 tiles inside the dirty bounding rect against `last_sent_rgba`:
+    /// - `mode == 0`: No pixel change (0 bytes).
+    /// - `mode == 2`: Full RGBA frame (on first frame, resize, `force_full`, or >75% tile pixels changed).
+    /// - `mode == 3`: Packed tile-diff buffer (`[u32_be count] + [u16_be tx, ty, tw, th, u8[tw*th*4]]*`).
+    pub fn render_rgba_tiles(
+        &mut self,
+        draw_placeholders: bool,
+        bg_rgba: [u8; 4],
+        force_full: bool,
+    ) -> TileFrameMeta {
+        const TILE_SIZE: u32 = 64;
+
+        let was_in_sync =
+            !force_full && !self.last_sent_rgba.is_empty() && self.last_sent_fb_gen == self.fb_generation;
+        if force_full {
+            self.last_sent_rgba.clear();
+            self.last_sent_fb_gen = 0;
+        }
+
+        let fast = self.render_rgba_fast(draw_placeholders, bg_rgba, force_full);
+        let w = fast.width;
+        let h = fast.height;
+        if w == 0 || h == 0 {
+            self.last_sent_rgba.clear();
+            self.last_sent_fb_gen = self.fb_generation;
+            return TileFrameMeta {
+                mode: 0,
+                dirty: 0,
+                width: w,
+                height: h,
+                rx: 0,
+                ry: 0,
+                rw: 0,
+                rh: 0,
+                tile_count: 0,
+                ptr: std::ptr::null(),
+                len: 0,
+            };
+        }
+
+        if fast.dirty == 0 && was_in_sync {
+            return TileFrameMeta {
+                mode: 0,
+                dirty: 0,
+                width: w,
+                height: h,
+                rx: 0,
+                ry: 0,
+                rw: 0,
+                rh: 0,
+                tile_count: 0,
+                ptr: std::ptr::null(),
+                len: 0,
+            };
+        }
+
+        let Some(cur_len) = self.last_framebuffer.as_ref().map(|fb| fb.pixels.len()) else {
+            return TileFrameMeta {
+                mode: 0,
+                dirty: 0,
+                width: w,
+                height: h,
+                rx: 0,
+                ry: 0,
+                rw: 0,
+                rh: 0,
+                tile_count: 0,
+                ptr: std::ptr::null(),
+                len: 0,
+            };
+        };
+
+        if force_full
+            || self.last_sent_rgba.len() != cur_len
+            || w > u16::MAX as u32
+            || h > u16::MAX as u32
+        {
+            let cur = &self.last_framebuffer.as_ref().unwrap().pixels;
+            self.last_sent_rgba.resize(cur.len(), 0);
+            self.last_sent_rgba.copy_from_slice(cur);
+            self.last_sent_fb_gen = self.fb_generation;
+            let ptr = if cur.is_empty() {
+                std::ptr::null()
+            } else {
+                cur.as_ptr()
+            };
+            return TileFrameMeta {
+                mode: 2,
+                dirty: if fast.dirty == 0 { 2 } else { fast.dirty },
+                width: w,
+                height: h,
+                rx: 0,
+                ry: 0,
+                rw: w,
+                rh: h,
+                tile_count: 0,
+                ptr,
+                len: cur.len(),
+            };
+        }
+
+        let (scan_x, scan_y, scan_w, scan_h) = if was_in_sync && fast.dirty == 1 {
+            (fast.rx, fast.ry, fast.rw, fast.rh)
+        } else {
+            (0, 0, w, h)
+        };
+        let x0 = scan_x.min(w) & !(TILE_SIZE - 1);
+        let y0 = scan_y.min(h) & !(TILE_SIZE - 1);
+        let x1 = scan_x.saturating_add(scan_w).min(w);
+        let y1 = scan_y.saturating_add(scan_h).min(h);
+
+        let stride = (w as usize) * 4;
+        let total_pixels = (w as u64).saturating_mul(h as u64);
+        let max_tile_pixels = total_pixels.saturating_mul(3); // compared against changed * 4 (> 75%)
+
+        self.tile_pack_buf.clear();
+
+        let mut changed_tile_pixels: u64 = 0;
+        let mut fallback_full = false;
+        let mut dirty_tiles: Vec<(u32, u32, u32, u32)> = Vec::new();
+
+        {
+            let cur = &self.last_framebuffer.as_ref().unwrap().pixels;
+            let prev = &self.last_sent_rgba;
+
+            // Pass 1 (read-only scan): detect dirty tiles and bail immediately on >75%
+            // without copying a single byte into `tile_pack_buf` or `last_sent_rgba`.
+            let mut ty = y0;
+            'rows: while ty < y1 {
+                let th = (h - ty).min(TILE_SIZE);
+                let mut tx = x0;
+                while tx < x1 {
+                    let tw = (w - tx).min(TILE_SIZE);
+                    let row_bytes = (tw as usize) * 4;
+                    let x_byte_off = (tx as usize) * 4;
+
+                    let mut differs = false;
+                    for y in ty..(ty + th) {
+                        let off = (y as usize) * stride + x_byte_off;
+                        if cur[off..off + row_bytes] != prev[off..off + row_bytes] {
+                            differs = true;
+                            break;
+                        }
+                    }
+
+                    if differs {
+                        changed_tile_pixels += (tw as u64).saturating_mul(th as u64);
+                        if changed_tile_pixels.saturating_mul(4) > max_tile_pixels {
+                            fallback_full = true;
+                            break 'rows;
+                        }
+                        dirty_tiles.push((tx, ty, tw, th));
+                    }
+
+                    tx += TILE_SIZE;
+                }
+                ty += TILE_SIZE;
+            }
+        }
+
+        let changed_tiles = dirty_tiles.len() as u32;
+        if !fallback_full && changed_tiles > 0 {
+            let cur = &self.last_framebuffer.as_ref().unwrap().pixels;
+            let prev = &mut self.last_sent_rgba;
+            let pack = &mut self.tile_pack_buf;
+            pack.reserve(4 + (changed_tiles as usize) * 8 + (changed_tile_pixels as usize) * 4);
+            pack.extend_from_slice(&changed_tiles.to_be_bytes());
+            for (tx, ty, tw, th) in dirty_tiles {
+                let row_bytes = (tw as usize) * 4;
+                let x_byte_off = (tx as usize) * 4;
+                pack.extend_from_slice(&(tx as u16).to_be_bytes());
+                pack.extend_from_slice(&(ty as u16).to_be_bytes());
+                pack.extend_from_slice(&(tw as u16).to_be_bytes());
+                pack.extend_from_slice(&(th as u16).to_be_bytes());
+                for y in ty..(ty + th) {
+                    let off = (y as usize) * stride + x_byte_off;
+                    let end = off + row_bytes;
+                    let src_row = &cur[off..end];
+                    pack.extend_from_slice(src_row);
+                    prev[off..end].copy_from_slice(src_row);
+                }
+            }
+        }
+
+        if fallback_full {
+            let cur = &self.last_framebuffer.as_ref().unwrap().pixels;
+            self.last_sent_rgba.copy_from_slice(cur);
+            self.last_sent_fb_gen = self.fb_generation;
+            let ptr = if cur.is_empty() {
+                std::ptr::null()
+            } else {
+                cur.as_ptr()
+            };
+            return TileFrameMeta {
+                mode: 2,
+                dirty: fast.dirty,
+                width: w,
+                height: h,
+                rx: 0,
+                ry: 0,
+                rw: w,
+                rh: h,
+                tile_count: 0,
+                ptr,
+                len: cur.len(),
+            };
+        }
+
+        self.last_sent_fb_gen = self.fb_generation;
+
+        if changed_tiles == 0 {
+            self.tile_pack_buf.clear();
+            return TileFrameMeta {
+                mode: 0,
+                dirty: 0,
+                width: w,
+                height: h,
+                rx: 0,
+                ry: 0,
+                rw: 0,
+                rh: 0,
+                tile_count: 0,
+                ptr: std::ptr::null(),
+                len: 0,
+            };
+        }
+
+        self.tile_pack_buf[0..4].copy_from_slice(&changed_tiles.to_be_bytes());
+        TileFrameMeta {
+            mode: 3,
+            dirty: fast.dirty,
+            width: w,
+            height: h,
+            rx: fast.rx,
+            ry: fast.ry,
+            rw: fast.rw,
+            rh: fast.rh,
+            tile_count: changed_tiles,
+            ptr: self.tile_pack_buf.as_ptr(),
+            len: self.tile_pack_buf.len(),
         }
     }
 
@@ -2329,6 +2617,8 @@ impl UiEngine {
                 self.last_dl_fingerprint = None;
                 self.last_render_state = None;
                 self.last_dl_has_overlay = false;
+                self.last_sent_rgba.clear();
+                self.last_sent_fb_gen = 0;
                 self.backdrop_framebuffer = None;
                 self.backdrop_batches.clear();
                 self.backdrop_cache_key = None;

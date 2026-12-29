@@ -1,0 +1,12 @@
+[package]
+name = "mcui-font"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+image.workspace = true
+ttf-parser.workspace = true
+ab_glyph_rasterizer.workspace = true

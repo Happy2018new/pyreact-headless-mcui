@@ -1,0 +1,1465 @@
+# -*- coding: utf-8 -*-
+"""Comprehensive Python 2.7 unit test suite for ``mcui_headless``.
+
+Run strictly under Python 2.7:
+    & 'D:\\Program\\Python27\\python.exe' -m unittest discover -s python27/tests -v
+"""
+
+import os
+import py_compile
+import sys
+import tempfile
+import types
+import unittest
+
+# Ensure python27/ is importable when invoked via `-m unittest discover -s python27/tests`
+_TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
+_PY27_DIR = os.path.dirname(_TESTS_DIR)
+if _PY27_DIR not in sys.path:
+    sys.path.insert(0, _PY27_DIR)
+
+from mcui_headless import (
+    HeadlessSession,
+    NativeBridge,
+    NativeEngineError,
+    install_mock_modsdk,
+    uninstall_mock_modsdk,
+)
+from mcui_headless.compat import (
+    parse_json_utf8,
+    to_json_utf8,
+    to_py2_native,
+    to_utf8_str,
+)
+
+
+class InMemoryMockTransport(object):
+    """Stateful in-memory FFI_PROTOCOL.md JSON-RPC transport for unit tests."""
+
+    def __init__(self, phys_w=1920, phys_h=1020, gui_scale=4.0):
+        self.phys_size = [float(phys_w), float(phys_h)]
+        self.gui_scale = float(gui_scale)
+        self.touch_mode = False
+        self.platform = 0
+        self.screens = {}  # screen_id -> {controls: {path: dict}, visible: bool}
+        self.call_log = []
+        self.pending_tick_events = []
+        self.pending_input_events = []
+        self.sound_log = []
+        self.missing_sounds = set(["missing.sfx"])
+        self.animations = {}
+        self.closed = False
+        self._sound_seq = 0
+        self._frame = 0
+
+    def version(self):
+        return "0.1.0-mock"
+
+    def close(self):
+        self.closed = True
+
+    def _logical_size(self):
+        return [
+            self.phys_size[0] / self.gui_scale,
+            self.phys_size[1] / self.gui_scale,
+        ]
+
+    def _make_ctrl(self, ctrl_type="panel", size=None):
+        return {
+            "type": ctrl_type,
+            "visible": True,
+            "layer": 0,
+            "size": list(size) if size else [0.0, 0.0],
+            "pos": [0.0, 0.0],
+            "global_pos": [0.0, 0.0],
+            "alpha": 1.0,
+            "touch_enable": True,
+            "property_bag": {},
+            "text": "",
+            "text_color": [1.0, 1.0, 1.0],
+            "font_size": 1.0,
+            "line_padding": 0.0,
+            "alignment": "left",
+            "shadow": False,
+            "font_type": "smooth",
+            "sprite": "",
+            "sprite_color": [1.0, 1.0, 1.0],
+            "uv": [0.0, 0.0],
+            "uv_size": [0.0, 0.0],
+            "pivot": [0.5, 0.5],
+            "angle": 0.0,
+            "gray": False,
+            "clip_ratio": 0.0,
+            "clip_direction": "left",
+            "adaption": ("normal", None),
+            "is_swallow": False,
+            "toggle_state": False,
+            "slider_value": 0.0,
+            "edit_text": "",
+            "edit_max_len": 512,
+            "scroll_pos": 0.0,
+            "scroll_percent": 0.0,
+            "grid_dims": [1, 1],
+            "stack_grid_count": 0,
+            "custom_item": None,
+            "paper_doll": None,
+            "children": [],
+            "anims": [],
+            "sound_cancelled": False,
+        }
+
+    def _add_ctrl(self, screen, path, ctrl_type="panel", size=None):
+        ctrls = screen["controls"]
+        ctrls[path] = self._make_ctrl(ctrl_type, size=size)
+        if path != "/":
+            parent = path.rsplit("/", 1)[0] or "/"
+            name = path.rsplit("/", 1)[1]
+            if parent in ctrls and name not in ctrls[parent]["children"]:
+                ctrls[parent]["children"].append(name)
+        return ctrls[path]
+
+    def _seed_screen_controls(self, screen):
+        lw, lh = self._logical_size()
+        self._add_ctrl(screen, "/", "screen", [lw, lh])
+        self._add_ctrl(screen, "/variables_button_mappings_and_controls", "panel", [lw, lh])
+        self._add_ctrl(screen, "/variables_button_mappings_and_controls/safezone_screen_matrix", "panel", [lw, lh])
+        self._add_ctrl(screen, "/variables_button_mappings_and_controls/safezone_screen_matrix/inner_matrix", "panel", [lw, lh])
+        self._add_ctrl(screen, "/variables_button_mappings_and_controls/safezone_screen_matrix/inner_matrix/safezone_screen_panel", "panel", [lw, lh])
+        safe_ctrl = self._add_ctrl(
+            screen,
+            "/variables_button_mappings_and_controls/safezone_screen_matrix/inner_matrix/safezone_screen_panel/root_screen_panel",
+            "panel",
+            [lw - 20.0, lh - 10.0],
+        )
+        safe_ctrl["global_pos"] = [10.0, 5.0]
+        self._add_ctrl(screen, "/root", "panel", [lw, lh])
+        self._add_ctrl(screen, "/root/measure_lbl", "label", [0.0, 0.0])
+        self._add_ctrl(screen, "/root/panel_tmpl", "panel", [0.0, 0.0])
+        self._add_ctrl(screen, "/root/label_tmpl", "label", [0.0, 0.0])
+        self._add_ctrl(screen, "/root/image_tmpl", "image", [0.0, 0.0])
+        self._add_ctrl(screen, "/root/button_tmpl", "button", [100.0, 30.0])
+        self._add_ctrl(screen, "/root/button_tmpl/default", "image", [100.0, 30.0])
+        self._add_ctrl(screen, "/root/button_tmpl/hover", "image", [100.0, 30.0])
+        self._add_ctrl(screen, "/root/button_tmpl/pressed", "image", [100.0, 30.0])
+        self._add_ctrl(screen, "/root/input_tmpl", "edit_box", [200.0, 27.0])
+        self._add_ctrl(screen, "/root/slider_tmpl", "slider", [100.0, 10.0])
+        self._add_ctrl(screen, "/root/scroll_tmpl", "panel", [200.0, 100.0])
+        self._add_ctrl(screen, "/root/scroll_tmpl/scroll_mouse", "panel", [200.0, 100.0])
+        self._add_ctrl(screen, "/root/scroll_tmpl/scroll_mouse/scroll_view", "scroll_view", [200.0, 100.0])
+        self._add_ctrl(screen, "/root/scroll_tmpl/scroll_mouse/scroll_view/scrolling_content", "panel", [200.0, 300.0])
+        self._add_ctrl(screen, "/root/toggle_tmpl", "toggle", [24.0, 14.0])
+        self._add_ctrl(screen, "/root/grid_tmpl", "grid", [100.0, 100.0])
+        self._add_ctrl(screen, "/root/stack_tmpl", "stack_panel", [100.0, 100.0])
+        self._add_ctrl(screen, "/root/item_tmpl", "custom", [16.0, 16.0])
+        self._add_ctrl(screen, "/root/paper_doll_tmpl", "custom", [64.0, 64.0])
+
+    def handle_rpc(self, req):
+        op = req["op"]
+        self.call_log.append(dict(req))
+
+        if op == "force_error":
+            return {"ok": False, "error": "injected failure"}
+
+        if op == "set_viewport":
+            self.phys_size = [float(req["phys_width"]), float(req["phys_height"])]
+            if req.get("gui_scale"):
+                self.gui_scale = float(req["gui_scale"])
+            if "touch_mode" in req:
+                self.touch_mode = bool(req["touch_mode"])
+            return {
+                "ok": True,
+                "data": {
+                    "phys_size": list(self.phys_size),
+                    "logical_size": self._logical_size(),
+                    "gui_scale": self.gui_scale,
+                    "inv_gui_scale": 1.0 / self.gui_scale,
+                },
+            }
+
+        if op == "get_screen_info":
+            return {
+                "ok": True,
+                "data": {
+                    "phys_size": list(self.phys_size),
+                    "logical_size": self._logical_size(),
+                    "gui_scale": self.gui_scale,
+                    "inv_gui_scale": 1.0 / self.gui_scale,
+                    "touch_mode": self.touch_mode,
+                    "platform": self.platform,
+                },
+            }
+
+        if op == "create_screen":
+            sid = req["screen_id"]
+            screen = {
+                "screen_def": req["screen_def"],
+                "is_hud": bool(req.get("is_hud", False)),
+                "push": bool(req.get("push", False)),
+                "visible": True,
+                "controls": {},
+            }
+            self._seed_screen_controls(screen)
+            self.screens[sid] = screen
+            return {
+                "ok": True,
+                "data": {"screen_id": sid, "root_size": self._logical_size()},
+            }
+
+        if op == "pop_screen":
+            sid = req.get("screen_id")
+            if sid and sid in self.screens:
+                self.screens.pop(sid, None)
+                return {"ok": True, "data": {"popped": sid}}
+            return {"ok": True, "data": {"popped": None}}
+
+        if op == "remove_screen":
+            sid = req["screen_id"]
+            removed = self.screens.pop(sid, None) is not None
+            return {"ok": True, "data": {"removed": removed}}
+
+        if op == "set_screen_visible":
+            scr = self.screens.get(req["screen_id"])
+            if scr is not None:
+                scr["visible"] = bool(req["visible"])
+            return {"ok": True, "data": True}
+
+        if op == "update_screen":
+            return {"ok": True, "data": {"events": []}}
+
+        if op == "tick":
+            self._frame += 1
+            evts = list(self.pending_tick_events)
+            del self.pending_tick_events[:]
+            return {"ok": True, "data": {"events": evts}}
+
+        if op == "set_global_bindings":
+            return {"ok": True, "data": True}
+
+        if op in ("inject_pointer_move", "inject_pointer_down",
+                  "inject_pointer_up", "inject_wheel", "inject_key"):
+            evts = list(self.pending_input_events)
+            del self.pending_input_events[:]
+            return {"ok": True, "data": {"events": evts}}
+
+        if op == "record_custom_sound":
+            name = req["name"]
+            if name in self.missing_sounds:
+                return {"ok": True, "data": "-2"}
+            self._sound_seq += 1
+            handle = "snd_%d" % self._sound_seq
+            self.sound_log.append(
+                {
+                    "frame": self._frame,
+                    "time_s": self._frame / 60.0,
+                    "control_path": "",
+                    "sound_name": name,
+                    "volume": float(req["volume"]),
+                    "pitch": float(req["pitch"]),
+                    "source": "custom_audio",
+                }
+            )
+            return {"ok": True, "data": handle}
+
+        if op == "get_sound_log":
+            out = list(self.sound_log)
+            if req.get("clear"):
+                del self.sound_log[:]
+            return {"ok": True, "data": out}
+
+        if op == "register_ui_animations":
+            self.animations["last"] = req["json_str"]
+            return {"ok": True, "data": True}
+
+        if op == "render_png":
+            return {
+                "ok": True,
+                "data": {
+                    "width": int(self.phys_size[0]),
+                    "height": int(self.phys_size[1]),
+                    "sprite_cmds": 4,
+                    "glyph_cmds": 2,
+                    "excluded_masks": [],
+                },
+            }
+
+        if op == "dump_tree":
+            scr = self.screens.get(req["screen_id"])
+            return {
+                "ok": True,
+                "data": {"path": "/", "count": len(scr["controls"]) if scr else 0},
+            }
+
+        if op == "explain_pixel":
+            return {
+                "ok": True,
+                "data": [{"control_path": "/root", "kind": "panel", "layer": 0}],
+            }
+
+        if op == "explain_layout":
+            return {
+                "ok": True,
+                "data": {
+                    "anchor_from": "top_left",
+                    "anchor_to": "top_left",
+                    "solved_pos": [0.0, 0.0],
+                    "solved_size": [100.0, 30.0],
+                },
+            }
+
+        if op == "diff_png":
+            return {
+                "ok": True,
+                "data": {
+                    "global": {"diff_pixels": 0, "diff_ratio": 0.0},
+                    "worst_controls": [],
+                    "clusters": [],
+                    "montage_path": req.get("montage_out_path"),
+                },
+            }
+
+        # Control-level operations
+        sid = req.get("screen_id")
+        scr = self.screens.get(sid)
+        if scr is None:
+            return {"ok": False, "error": "Unknown screen_id: %s" % sid}
+        ctrls = scr["controls"]
+
+        if op == "clone_control":
+            tmpl = req["template_path"]
+            parent = req["parent_path"]
+            new_name = req["new_name"]
+            if tmpl not in ctrls or parent not in ctrls:
+                return {"ok": True, "data": False}
+            new_root = (
+                "/" + new_name if parent == "/" else parent + "/" + new_name
+            )
+            prefix = tmpl + "/"
+            to_copy = [
+                (p, c)
+                for p, c in list(ctrls.iteritems())
+                if p == tmpl or p.startswith(prefix)
+            ]
+            for src_path, src_ctrl in sorted(to_copy, key=lambda kv: len(kv[0])):
+                suffix = src_path[len(tmpl):]
+                dst_path = new_root + suffix
+                cloned = dict(src_ctrl)
+                cloned["children"] = []
+                cloned["property_bag"] = dict(src_ctrl["property_bag"])
+                cloned["size"] = list(src_ctrl["size"])
+                cloned["pos"] = list(src_ctrl["pos"])
+                ctrls[dst_path] = cloned
+                pdir = dst_path.rsplit("/", 1)[0] or "/"
+                cname = dst_path.rsplit("/", 1)[1]
+                if pdir in ctrls and cname not in ctrls[pdir]["children"]:
+                    ctrls[pdir]["children"].append(cname)
+            return {"ok": True, "data": True}
+
+        path = req.get("path")
+        if op == "has_control":
+            return {"ok": True, "data": path in ctrls}
+
+        if op == "remove_control":
+            if path not in ctrls:
+                return {"ok": True, "data": False}
+            prefix = path + "/"
+            for p in list(ctrls.keys()):
+                if p == path or p.startswith(prefix):
+                    ctrls.pop(p, None)
+            pdir = path.rsplit("/", 1)[0] or "/"
+            cname = path.rsplit("/", 1)[1]
+            if pdir in ctrls and cname in ctrls[pdir]["children"]:
+                ctrls[pdir]["children"].remove(cname)
+            return {"ok": True, "data": True}
+
+        ctrl = ctrls.get(path)
+        if ctrl is None:
+            return {"ok": False, "error": "Control not found: %s" % path}
+
+        if op == "get_control_type":
+            return {"ok": True, "data": ctrl["type"]}
+        if op == "get_children_names":
+            return {"ok": True, "data": list(ctrl["children"])}
+        if op == "set_visible":
+            ctrl["visible"] = bool(req["visible"])
+            return {"ok": True, "data": True}
+        if op == "get_visible":
+            return {"ok": True, "data": ctrl["visible"]}
+        if op == "set_layer":
+            ctrl["layer"] = int(req["layer"])
+            return {"ok": True, "data": True}
+        if op == "get_layer":
+            return {"ok": True, "data": ctrl["layer"]}
+        if op == "set_size":
+            ctrl["size"] = [float(req["size"][0]), float(req["size"][1])]
+            return {"ok": True, "data": True}
+        if op == "get_size":
+            return {"ok": True, "data": list(ctrl["size"])}
+        if op == "set_full_size":
+            return {"ok": True, "data": True}
+        if op == "set_max_size":
+            ctrl["max_size"] = list(req["size"])
+            return {"ok": True, "data": True}
+        if op == "set_min_size":
+            ctrl["min_size"] = list(req["size"])
+            return {"ok": True, "data": True}
+        if op == "set_position":
+            ctrl["pos"] = [float(req["pos"][0]), float(req["pos"][1])]
+            ctrl["global_pos"] = list(ctrl["pos"])
+            return {"ok": True, "data": True}
+        if op == "get_position":
+            return {"ok": True, "data": list(ctrl["pos"])}
+        if op == "set_full_position":
+            return {"ok": True, "data": True}
+        if op == "get_global_position":
+            return {"ok": True, "data": list(ctrl["global_pos"])}
+        if op in ("set_anchor_from", "set_anchor_to", "set_clip_children",
+                  "set_clip_offset"):
+            return {"ok": True, "data": True}
+        if op == "set_alpha":
+            ctrl["alpha"] = float(req["alpha"])
+            return {"ok": True, "data": True}
+        if op == "get_alpha":
+            return {"ok": True, "data": ctrl["alpha"]}
+        if op == "set_touch_enable":
+            ctrl["touch_enable"] = bool(req["enabled"])
+            # Emulate spec_05 §2.2.C NetEase quirk: SetTouchEnable resets
+            # button state children back to /default visible, /hover & /pressed hidden!
+            if ctrl["type"] == "button":
+                for st in ("default", "hover", "pressed"):
+                    st_ctrl = ctrls.get(path + "/" + st)
+                    if st_ctrl is not None:
+                        st_ctrl["visible"] = (st == "default")
+            return {"ok": True, "data": True}
+        if op == "get_property_bag":
+            return {"ok": True, "data": dict(ctrl["property_bag"])}
+        if op == "set_property_bag":
+            ctrl["property_bag"] = dict(req["bag"])
+            return {"ok": True, "data": True}
+
+        # Typed ops
+        if op == "set_text":
+            ctrl["text"] = req["text"]
+            if req.get("sync_size"):
+                # Simple deterministic mock measurement based on UTF-8 char length
+                u_len = len(req["text"].decode("utf-8"))
+                ctrl["size"] = [u_len * 6.0 * ctrl["font_size"], 10.0 * ctrl["font_size"]]
+            return {"ok": True, "data": {"size": list(ctrl["size"])}}
+        if op == "get_text":
+            return {"ok": True, "data": ctrl["text"]}
+        if op == "set_text_color":
+            ctrl["text_color"] = list(req["color"])
+            return {"ok": True, "data": True}
+        if op == "set_text_font_size":
+            ctrl["font_size"] = float(req["scale"])
+            return {"ok": True, "data": True}
+        if op == "set_text_line_padding":
+            ctrl["line_padding"] = float(req["padding"])
+            return {"ok": True, "data": True}
+        if op == "set_text_alignment":
+            ctrl["alignment"] = req["alignment"]
+            return {"ok": True, "data": True}
+        if op == "set_text_shadow":
+            ctrl["shadow"] = bool(req["enabled"])
+            return {"ok": True, "data": True}
+        if op == "set_text_font":
+            ctrl["font_type"] = req["font_type"]
+            return {"ok": True, "data": True}
+        if op == "set_sprite":
+            ctrl["sprite"] = req["texture"]
+            return {"ok": True, "data": True}
+        if op == "set_sprite_color":
+            ctrl["sprite_color"] = list(req["color"])
+            return {"ok": True, "data": True}
+        if op == "set_sprite_uv":
+            ctrl["uv"] = list(req["uv"])
+            return {"ok": True, "data": True}
+        if op == "set_sprite_uv_size":
+            ctrl["uv_size"] = list(req["uv_size"])
+            return {"ok": True, "data": True}
+        if op == "set_rotate_pivot":
+            ctrl["pivot"] = list(req["pivot"])
+            return {"ok": True, "data": True}
+        if op == "rotate_sprite":
+            ctrl["angle"] += float(req["delta_deg"])
+            return {"ok": True, "data": True}
+        if op == "set_rotate_angle":
+            ctrl["angle"] = float(req["angle_deg"])
+            return {"ok": True, "data": True}
+        if op == "set_sprite_gray":
+            ctrl["gray"] = bool(req["gray"])
+            return {"ok": True, "data": True}
+        if op == "set_sprite_clip_ratio":
+            ctrl["clip_ratio"] = float(req["ratio"])
+            return {"ok": True, "data": True}
+        if op == "set_clip_direction":
+            ctrl["clip_direction"] = req["direction"]
+            return {"ok": True, "data": True}
+        if op == "set_image_adaption_type":
+            ctrl["adaption"] = (req["adaption_type"], req.get("nine_slice_data"))
+            return {"ok": True, "data": True}
+        if op == "add_touch_event_params":
+            ctrl["is_swallow"] = bool(req["is_swallow"])
+            return {"ok": True, "data": True}
+        if op == "set_toggle_state":
+            ctrl["toggle_state"] = bool(req["checked"])
+            return {"ok": True, "data": True}
+        if op == "get_toggle_state":
+            return {"ok": True, "data": ctrl["toggle_state"]}
+        if op == "set_slider_value":
+            ctrl["slider_value"] = float(req["value"])
+            return {"ok": True, "data": True}
+        if op == "get_slider_value":
+            return {"ok": True, "data": ctrl["slider_value"]}
+        if op == "set_edit_text":
+            ctrl["edit_text"] = req["text"]
+            return {"ok": True, "data": True}
+        if op == "get_edit_text":
+            return {"ok": True, "data": ctrl["edit_text"]}
+        if op == "set_edit_max_length":
+            ctrl["edit_max_len"] = int(req["max_length"])
+            return {"ok": True, "data": True}
+        if op == "set_scroll_pos":
+            ctrl["scroll_pos"] = float(req["pos"])
+            return {"ok": True, "data": True}
+        if op == "get_scroll_pos":
+            return {"ok": True, "data": ctrl["scroll_pos"]}
+        if op == "set_scroll_percent":
+            ctrl["scroll_percent"] = float(req["percent"])
+            return {"ok": True, "data": True}
+        if op == "get_scroll_percent":
+            return {"ok": True, "data": ctrl["scroll_percent"]}
+        if op == "get_scroll_content_path":
+            return {"ok": True, "data": path + "/scrolling_content"}
+        if op == "set_grid_dimension":
+            ctrl["grid_dims"] = list(req["dims"])
+            return {"ok": True, "data": True}
+        if op == "set_stack_grid_item_count":
+            ctrl["stack_grid_count"] = int(req["count"])
+            return {"ok": True, "data": True}
+        if op == "set_custom_item":
+            ctrl["custom_item"] = dict(req)
+            return {"ok": True, "data": True}
+        if op == "set_custom_paper_doll":
+            ctrl["paper_doll"] = dict(req)
+            return {"ok": True, "data": True}
+        if op in ("add_property_anim", "play_property_anim",
+                  "pause_property_anim", "stop_property_anim",
+                  "remove_property_anim", "reset_animation"):
+            ctrl["anims"].append((op, req.get("anim_name")))
+            return {"ok": True, "data": True}
+        if op == "set_ui_sound_cancel":
+            ctrl["sound_cancelled"] = True
+            return {"ok": True, "data": True}
+
+        return {"ok": False, "error": "Unsupported op: %s" % op}
+
+
+class TestPython27SyntaxAndRealDll(unittest.TestCase):
+    """Verify strict Python 2.7.13 compliance and real compiled DLL loading."""
+
+    def test_running_under_python_27(self):
+        self.assertEqual(sys.version_info[:2], (2, 7))
+
+    def test_all_python27_files_compile_cleanly(self):
+        py_files = []
+        for root, _dirs, files in os.walk(_PY27_DIR):
+            for fname in files:
+                if fname.endswith(".py"):
+                    py_files.append(os.path.join(root, fname))
+        self.assertTrue(len(py_files) >= 10)
+        tmp_dir = tempfile.mkdtemp(prefix="mcui_py27_compile_")
+        try:
+            for idx, path in enumerate(py_files):
+                cfile = os.path.join(tmp_dir, "f_%d.pyc" % idx)
+                py_compile.compile(path, cfile=cfile, doraise=True)
+        finally:
+            for fname in os.listdir(tmp_dir):
+                os.remove(os.path.join(tmp_dir, fname))
+            os.rmdir(tmp_dir)
+
+    def test_native_bridge_loads_real_compiled_dll_and_reads_version(self):
+        # Load real target/debug/mcui_headless.dll without requiring engine ABI yet
+        bridge = NativeBridge(auto_create=False)
+        try:
+            ver = bridge.version()
+            self.assertIsInstance(ver, str)
+            self.assertEqual(ver, "0.1.0")
+            self.assertFalse(bridge.is_mock)
+            dll_path = bridge.dll_path
+            self.assertTrue(os.path.isfile(dll_path))
+        finally:
+            bridge.close()
+
+        # Also verify explicit dll_path and MCUI_HEADLESS_DLL env var resolution
+        prev_env = os.environ.get("MCUI_HEADLESS_DLL")
+        try:
+            os.environ["MCUI_HEADLESS_DLL"] = dll_path.encode("utf-8")
+            bridge_env = NativeBridge(auto_create=False)
+            try:
+                self.assertEqual(bridge_env.version(), "0.1.0")
+            finally:
+                bridge_env.close()
+        finally:
+            if prev_env is None:
+                os.environ.pop("MCUI_HEADLESS_DLL", None)
+            else:
+                os.environ["MCUI_HEADLESS_DLL"] = prev_env
+
+    def test_utf8_and_json_roundtrip_with_cjk(self):
+        cjk_str = "中文测试"
+        cjk_uni = u"中文测试"
+        self.assertIsInstance(cjk_str, str)
+        self.assertIsInstance(cjk_uni, unicode)
+        self.assertEqual(to_utf8_str(cjk_uni), cjk_str)
+
+        # Mixed UTF-8 str and unicode inside one nested dict must serialize cleanly
+        mixed = {
+            "key_str": cjk_str,
+            u"key_uni": [cjk_uni, {"nested": cjk_str}],
+        }
+        raw_json = to_json_utf8(mixed)
+        self.assertIsInstance(raw_json, str)
+        parsed = parse_json_utf8(raw_json)
+        self.assertIsInstance(parsed["key_str"], str)
+        self.assertIsInstance(parsed["key_uni"][0], str)
+        self.assertEqual(parsed["key_str"], cjk_str)
+        self.assertEqual(parsed["key_uni"][0], cjk_str)
+        self.assertEqual(to_py2_native(u"中文测试"), cjk_str)
+
+
+class TestMockModSDKLifecycle(unittest.TestCase):
+    """Full ModSDK lifecycle, EventBus, ViewBinder, Button, Controls & Audio tests."""
+
+    def setUp(self):
+        uninstall_mock_modsdk()
+        self.transport = InMemoryMockTransport()
+        self.session = HeadlessSession(transport=self.transport)
+
+    def tearDown(self):
+        self.session.close()
+        uninstall_mock_modsdk()
+
+    def test_install_uninstall_restores_sys_modules(self):
+        self.session.close()
+        dummy_mod = types.ModuleType("mod")
+        sys.modules["mod"] = dummy_mod
+        try:
+            with HeadlessSession(transport=InMemoryMockTransport()) as sess:
+                import mod.client.extraClientApi as api
+                from mod.common.mod import Mod
+
+                self.assertEqual(api.GetEngineNamespace(), "Minecraft")
+                self.assertEqual(api.GetEngineSystemName(), "Engine")
+                self.assertEqual(api.GetLevelId(), "headless_level")
+                self.assertIsNotNone(Mod)
+                self.assertIs(sess.extra_client_api, api)
+            # Restored to exact previous module object
+            self.assertIs(sys.modules.get("mod"), dummy_mod)
+            self.assertNotIn("mod.client.extraClientApi", sys.modules)
+        finally:
+            sys.modules.pop("mod", None)
+
+    def test_mod_decorators_and_register_system(self):
+        from mod.common.mod import Mod
+        import mod.client.extraClientApi as clientApi
+
+        ClientSystemCls = clientApi.GetClientSystemCls()
+        calls = []
+
+        @Mod.Binding(name="demo_mod", version="1.2.3")
+        class DemoMod(object):
+            @Mod.InitClient()
+            def init_client(self):
+                calls.append("init")
+
+            @Mod.DestroyClient()
+            def destroy_client(self):
+                calls.append("destroy")
+
+        self.assertEqual(DemoMod._mod_name, "demo_mod")
+        self.assertEqual(DemoMod._mod_version, "1.2.3")
+        self.assertTrue(DemoMod.init_client._mod_init_client)
+        self.assertTrue(DemoMod.destroy_client._mod_destroy_client)
+
+        class DummySystem(ClientSystemCls):
+            def __init__(self, ns, name):
+                ClientSystemCls.__init__(self, ns, name)
+                self.events = []
+                self.ListenForEvent(
+                    clientApi.GetEngineNamespace(),
+                    clientApi.GetEngineSystemName(),
+                    "UiInitFinished",
+                    self,
+                    self.on_init,
+                )
+
+            def on_init(self, args):
+                self.events.append(args)
+
+        # Register via class object directly or dotted path
+        sys_inst = clientApi.RegisterSystem("demo_mod", "DemoClient", DummySystem)
+        self.assertIs(clientApi.GetSystem("demo_mod", "DemoClient"), sys_inst)
+        self.session.fire_ui_init_finished({"ok": 1})
+        self.assertEqual(len(sys_inst.events), 1)
+        self.assertEqual(clientApi.GetPlatform(), 0)
+        self.assertFalse(clientApi.IsTouchWithMouse())
+        self.assertTrue(clientApi.HideHudGUI(True))
+        self.assertTrue(self.session.context.hud_hidden)
+
+    def test_priority_sorted_event_bus_and_unlisten(self):
+        import mod.client.extraClientApi as clientApi
+
+        cs = self.session.client_system
+        ns = clientApi.GetEngineNamespace()
+        sname = clientApi.GetEngineSystemName()
+        order = []
+
+        class Listener(object):
+            def __init__(self, tag):
+                self.tag = tag
+
+            def handle(self, args):
+                order.append((self.tag, args.get("step")))
+
+        l_low = Listener("low_0")
+        l_mid = Listener("mid_5")
+        l_high_a = Listener("high_10_a")
+        l_high_b = Listener("high_10_b")
+
+        cs.ListenForEvent(ns, sname, "UiInitFinished", l_low, l_low.handle, 0)
+        cs.ListenForEvent(ns, sname, "UiInitFinished", l_high_a, l_high_a.handle, 10)
+        cs.ListenForEvent(ns, sname, "UiInitFinished", l_mid, l_mid.handle, 5)
+        cs.ListenForEvent(ns, sname, "UiInitFinished", l_high_b, l_high_b.handle, 10)
+
+        self.session.fire_ui_init_finished({"step": 1})
+        self.assertEqual(
+            order,
+            [("high_10_a", 1), ("high_10_b", 1), ("mid_5", 1), ("low_0", 1)],
+        )
+
+        # UnListenForEvent removes exact matching listener
+        del order[:]
+        cs.UnListenForEvent(ns, sname, "UiInitFinished", l_mid, l_mid.handle, 5)
+        self.session.fire_ui_init_finished({"step": 2})
+        self.assertEqual(
+            order,
+            [("high_10_a", 2), ("high_10_b", 2), ("low_0", 2)],
+        )
+
+        # UnListenAllEvents removes all remaining listeners owned by cs
+        del order[:]
+        cs.UnListenAllEvents()
+        self.session.fire_ui_init_finished({"step": 3})
+        self.assertEqual(order, [])
+
+        # BroadcastEvent and NotifyToServer
+        received = []
+        cs.ListenForEvent(cs.namespace, cs.systemName, "CustomEvt", l_low, received.append)
+        cs.BroadcastEvent("CustomEvt", {"msg": u"中文测试"})
+        self.assertEqual(len(received), 1)
+        self.assertIsInstance(received[0]["msg"], str)
+        self.assertEqual(received[0]["msg"], "中文测试")
+        cs.NotifyToServer("SyncReq", {"x": 42})
+        self.assertEqual(len(self.session.event_bus.server_notifications), 1)
+
+    def test_screen_stack_lifecycle_and_pop_event(self):
+        import mod.client.extraClientApi as clientApi
+
+        ScreenNodeCls = clientApi.GetScreenNodeCls()
+        trace = []
+        pop_events = []
+
+        self.session.client_system.ListenForEvent(
+            clientApi.GetEngineNamespace(),
+            clientApi.GetEngineSystemName(),
+            "PopScreenAfterClientEvent",
+            self,
+            pop_events.append,
+        )
+
+        class TraceScreen(ScreenNodeCls):
+            def Create(self):
+                trace.append(("Create", self.name, self.screen_name))
+
+            def OnActive(self):
+                trace.append(("OnActive", self.name))
+
+            def OnDeactive(self):
+                trace.append(("OnDeactive", self.name))
+
+            def Update(self):
+                trace.append(("Update", self.name))
+
+            def Destroy(self):
+                trace.append(("Destroy", self.name))
+
+        # Register HUD probe + two push screens
+        self.assertTrue(
+            clientApi.RegisterUI(
+                "PyreactRuntime", "safe_area_probe", TraceScreen, "PyreactBase.safeAreaProbe"
+            )
+        )
+        self.assertTrue(
+            clientApi.RegisterUI(
+                "PyreactRuntime", "navigator_screen_00", TraceScreen, "PyreactBase.navigatorScreen00"
+            )
+        )
+        self.assertTrue(
+            clientApi.RegisterUI(
+                "PyreactRuntime", "navigator_screen_01", TraceScreen, "PyreactBase.navigatorScreen01"
+            )
+        )
+
+        hud = clientApi.CreateUI("PyreactRuntime", "safe_area_probe", {"isHud": 1})
+        self.assertIsNotNone(hud)
+        self.assertIsNone(clientApi.GetTopScreen())
+        self.assertIsNone(clientApi.GetTopUI())
+
+        s0 = clientApi.PushScreen("PyreactRuntime", "navigator_screen_00", {"slot": 0})
+        self.assertIs(clientApi.GetTopScreen(), s0)
+        self.assertEqual(clientApi.GetTopUI(), "navigatorScreen00")
+        self.assertEqual(s0.screen_name, "navigatorScreen00")
+
+        s1 = clientApi.PushScreen("PyreactRuntime", "navigator_screen_01", {"slot": 1})
+        self.assertIs(clientApi.GetTopScreen(), s1)
+        self.assertEqual(clientApi.GetTopUI(), "navigatorScreen01")
+
+        # Verify Create / OnActive / OnDeactive ordering
+        self.assertEqual(
+            trace,
+            [
+                ("Create", "safe_area_probe", "safeAreaProbe"),
+                ("Create", "navigator_screen_00", "navigatorScreen00"),
+                ("OnActive", "navigator_screen_00"),
+                ("OnDeactive", "navigator_screen_00"),
+                ("Create", "navigator_screen_01", "navigatorScreen01"),
+                ("OnActive", "navigator_screen_01"),
+            ],
+        )
+
+        # Stepping frame calls Update on HUD and top push screen (NOT covered s0!)
+        del trace[:]
+        self.session.step_frame()
+        self.assertEqual(
+            trace,
+            [("Update", "safe_area_probe"), ("Update", "navigator_screen_01")],
+        )
+
+        # PopTopUI destroys s1, fires PopScreenAfterClientEvent, re-activates s0!
+        del trace[:]
+        self.assertTrue(clientApi.PopTopUI())
+        self.assertIs(clientApi.GetTopScreen(), s0)
+        self.assertEqual(clientApi.GetTopUI(), "navigatorScreen00")
+        self.assertEqual(
+            trace,
+            [
+                ("OnDeactive", "navigator_screen_01"),
+                ("Destroy", "navigator_screen_01"),
+                ("OnActive", "navigator_screen_00"),
+            ],
+        )
+        self.assertEqual(len(pop_events), 1)
+        self.assertEqual(pop_events[0]["screenName"], "navigatorScreen01")
+
+        # Pop s0 -> empty stack -> subsequent PopTopUI returns False
+        self.assertTrue(clientApi.PopTopUI())
+        self.assertIsNone(clientApi.GetTopScreen())
+        self.assertFalse(clientApi.PopTopUI())
+
+    def test_dynamic_view_binder_input_and_slider_dispatch(self):
+        import mod.client.extraClientApi as clientApi
+
+        ScreenNodeCls = clientApi.GetScreenNodeCls()
+        ViewBinder = clientApi.GetViewBinderCls()
+        ViewRequest = clientApi.GetViewViewRequestCls()
+
+        edit_calls = []
+        slider_calls = []
+        static_toggle_calls = []
+
+        class DynamicBinderScreen(ScreenNodeCls):
+            @ViewBinder.binding(ViewBinder.BF_ToggleChanged, "#my_toggle")
+            def on_static_toggle(self, args):
+                static_toggle_calls.append(args)
+
+        clientApi.RegisterUI(
+            "TestNs", "binder_scr", DynamicBinderScreen, "PyreactBase.navigatorScreen00"
+        )
+        scr = clientApi.PushScreen("TestNs", "binder_scr", {})
+        self.assertTrue(scr.Clone("/root/input_tmpl", "/root", "inp0", False, False))
+        self.assertTrue(scr.Clone("/root/slider_tmpl", "/root", "sld0", False, False))
+
+        # Dynamically register Input handler exactly like PyreactMC/pyreact/host.py:488-515
+        inp_ctrl = scr.GetBaseUIControl("/root/inp0").asTextEditBox()
+        inp_ctrl.SetEditText(u"中文测试")
+        self.assertIsInstance(inp_ctrl.GetEditText(), str)
+        self.assertEqual(inp_ctrl.GetEditText(), "中文测试")
+
+        def _dyn_input_handler(screen, args=None):
+            val = screen.GetBaseUIControl("/root/inp0").asTextEditBox().GetEditText()
+            edit_calls.append((val, args))
+
+        _dyn_input_handler.__name__ = "__dyn_input"
+        _dyn_input_handler.binding_flags = (
+            ViewBinder.BF_EditChanged | ViewBinder.BF_EditFinished
+        )
+        _dyn_input_handler.binding_name = "%PyreactBase.message_text_edit_box0"
+        setattr(DynamicBinderScreen, "__dyn_input", _dyn_input_handler)
+        bound_inp = getattr(scr, "__dyn_input")
+        scr._process_default(bound_inp, scr.screen_name)
+
+        # Dynamically register Slider handler exactly like PyreactMC/pyreact/host.py:643-668
+        sld_ctrl = scr.GetBaseUIControl("/root/sld0").asSlider()
+        sld_ctrl.SetSliderValue(0.75)
+        self.assertAlmostEqual(sld_ctrl.GetSliderValue(), 0.75)
+
+        def _dyn_slider_handler(screen, value=None, is_finish=False, unused=None):
+            slider_calls.append((value, is_finish))
+            return ViewRequest.Refresh
+
+        _dyn_slider_handler.__name__ = "__dyn_slider"
+        _dyn_slider_handler.binding_flags = (
+            ViewBinder.BF_SliderChanged | ViewBinder.BF_SliderFinished
+        )
+        _dyn_slider_handler.binding_name = "%PyreactBase.slider0"
+        setattr(DynamicBinderScreen, "__dyn_slider", _dyn_slider_handler)
+        bound_sld = getattr(scr, "__dyn_slider")
+        scr._process_default(bound_sld, scr.screen_name)
+
+        # Queue edit_changed, edit_finished, slider_changed, slider_finished, toggle_changed
+        self.transport.pending_tick_events.extend(
+            [
+                {
+                    "kind": "edit_changed",
+                    "screen_id": "binder_scr",
+                    "control_path": "/root/inp0",
+                    "payload": {"text": u"中文测试"},
+                },
+                {
+                    "kind": "edit_finished",
+                    "screen_id": "binder_scr",
+                    "control_path": "/root/inp0",
+                    "payload": {"text": u"中文测试"},
+                },
+                {
+                    "kind": "slider_changed",
+                    "screen_id": "binder_scr",
+                    "control_path": "/root/sld0",
+                    "payload": {"value": 0.5, "is_finish": False},
+                },
+                {
+                    "kind": "slider_finished",
+                    "screen_id": "binder_scr",
+                    "control_path": "/root/sld0",
+                    "payload": {"value": 0.75},
+                },
+                {
+                    "kind": "toggle_changed",
+                    "screen_id": "binder_scr",
+                    "control_path": "/root/toggle_tmpl",
+                    "payload": {"state": True, "binding_name": "#my_toggle"},
+                },
+            ]
+        )
+        self.session.step_frame()
+
+        self.assertEqual(len(edit_calls), 2)
+        self.assertEqual(edit_calls[0][0], "中文测试")
+        self.assertIsInstance(edit_calls[0][1]["text"], str)
+        self.assertEqual(slider_calls, [(0.5, False), (0.75, True)])
+        self.assertEqual(len(static_toggle_calls), 1)
+        self.assertTrue(static_toggle_calls[0]["state"])
+
+        # Unregister dynamic handlers via _process_default_unregister -> no longer fired
+        scr._process_default_unregister(bound_inp, scr.screen_name)
+        scr._process_default_unregister(bound_sld, scr.screen_name)
+        self.transport.pending_tick_events.append(
+            {
+                "kind": "edit_changed",
+                "screen_id": "binder_scr",
+                "control_path": "/root/inp0",
+                "payload": {"text": "ignored"},
+            }
+        )
+        self.session.step_frame()
+        self.assertEqual(len(edit_calls), 2)
+
+    def test_all_button_touch_and_hover_callbacks_and_touch_enable_quirk(self):
+        import mod.client.extraClientApi as clientApi
+
+        ScreenNodeCls = clientApi.GetScreenNodeCls()
+        events_seen = []
+
+        class BtnScreen(ScreenNodeCls):
+            def on_down(self, args):
+                events_seen.append(("down", args["ButtonPath"]))
+
+            def on_up(self, args):
+                events_seen.append(("up", args["ButtonPath"]))
+
+            def on_cancel(self, args):
+                events_seen.append(("cancel", args["ButtonPath"]))
+
+            def on_move(self, args):
+                events_seen.append(("move", args["ButtonPath"]))
+
+            def on_move_out(self, args):
+                events_seen.append(("move_out", args["ButtonPath"]))
+
+            def on_move_in(self, args):
+                events_seen.append(("move_in", args["ButtonPath"]))
+
+            def on_hover_in(self, args):
+                events_seen.append(("hover_in", args["ButtonPath"]))
+
+            def on_hover_out(self, args):
+                events_seen.append(("hover_out", args["ButtonPath"]))
+
+        clientApi.RegisterUI("TestNs", "btn_scr", BtnScreen, "PyreactBase.navigatorScreen00")
+        scr = clientApi.PushScreen("TestNs", "btn_scr", {})
+        self.assertTrue(scr.Clone("/root/button_tmpl", "/root", "btn0", False, False))
+
+        btn_base = scr.GetBaseUIControl("/root/btn0")
+        btn = btn_base.asButton()
+        self.assertIsNotNone(btn)
+        btn.AddTouchEventParams({"isSwallow": True})
+        btn.AddHoverEventParams()
+        btn.SetButtonTouchDownCallback(scr.on_down)
+        btn.SetButtonTouchUpCallback(scr.on_up)
+        btn.SetButtonTouchCancelCallback(scr.on_cancel)
+        btn.SetButtonTouchMoveCallback(scr.on_move)
+        btn.SetButtonTouchMoveOutCallback(scr.on_move_out)
+        btn.SetButtonTouchMoveInCallback(scr.on_move_in)
+        btn.SetButtonHoverInCallback(scr.on_hover_in)
+        btn.SetButtonHoverOutCallback(scr.on_hover_out)
+
+        # Verify SetTouchEnable quirk (spec_05 §2.2.C): resets state children to /default
+        hover_child = btn_base.GetChildByPath("/hover")
+        default_child = btn_base.GetChildByPath("/default")
+        hover_child.SetVisible(True, False)
+        default_child.SetVisible(False, False)
+        btn.SetTouchEnable(False)
+        self.assertTrue(default_child.GetVisible())
+        self.assertFalse(hover_child.GetVisible())
+
+        # Dispatch all 6 touch + 2 hover native events via input injection
+        all_kinds = [
+            "button_hover_in",
+            "button_touch_down",
+            "button_touch_move",
+            "button_touch_move_out",
+            "button_touch_move_in",
+            "button_touch_cancel",
+            "button_touch_up",
+            "button_hover_out",
+        ]
+        for k in all_kinds:
+            self.transport.pending_input_events.append(
+                {
+                    "kind": k,
+                    "screen_id": "btn_scr",
+                    "control_path": "/root/btn0",
+                    "payload": {},
+                }
+            )
+        self.session.move_mouse(200.0, 100.0)
+
+        self.assertEqual(
+            events_seen,
+            [
+                ("hover_in", "/root/btn0"),
+                ("down", "/root/btn0"),
+                ("move", "/root/btn0"),
+                ("move_out", "/root/btn0"),
+                ("move_in", "/root/btn0"),
+                ("cancel", "/root/btn0"),
+                ("up", "/root/btn0"),
+                ("hover_out", "/root/btn0"),
+            ],
+        )
+
+    def test_all_typed_controls_and_multi_arity_methods(self):
+        import mod.client.extraClientApi as clientApi
+
+        ScreenNodeCls = clientApi.GetScreenNodeCls()
+        clientApi.RegisterUI("TestNs", "ctrl_scr", ScreenNodeCls, "PyreactBase.navigatorScreen00")
+        scr = clientApi.PushScreen("TestNs", "ctrl_scr", {})
+
+        # Label: UTF-8 CJK + syncSize + typography
+        lbl_base = scr.GetBaseUIControl("/root/label_tmpl")
+        lbl = lbl_base.asLabel()
+        self.assertIsNotNone(lbl)
+        self.assertIsNone(lbl_base.asImage())  # strict type filtering
+        lbl.SetTextLinePadding(2.0)
+        lbl.SetTextFontSize(1.5)
+        lbl.SetTextAlignment("center")
+        lbl.EnableTextShadow()
+        lbl.DisableTextShadow()
+        lbl.SetTextColor((0.2, 0.4, 0.8))
+        lbl.SetTextFont("smooth")
+        lbl.SetText(u"中文测试", True)
+        self.assertIsInstance(lbl.GetText(), str)
+        self.assertEqual(lbl.GetText(), "中文测试")
+        self.assertGreater(lbl_base.GetSize()[0], 0.0)
+
+        # BaseUIControl multi-arity: SetSize (1 & 2 args), SetLayer (1, 2, 3 args), SetVisible (1 & 2 args)
+        lbl_base.SetSize((120.0, 24.0))
+        self.assertEqual(lbl_base.GetSize(), (120.0, 24.0))
+        lbl_base.SetSize((80.0, 16.0), False)
+        self.assertEqual(lbl_base.GetSize(), (80.0, 16.0))
+        lbl_base.SetLayer(5)
+        self.assertEqual(lbl_base.GetLayer(), 5)
+        lbl_base.SetLayer(6, False)
+        self.assertEqual(lbl_base.GetLayer(), 6)
+        lbl_base.SetLayer(7, False, False)
+        self.assertEqual(lbl_base.GetLayer(), 7)
+        lbl_base.SetVisible(False)
+        self.assertFalse(lbl_base.GetVisible())
+        lbl_base.SetVisible(True, False)
+        self.assertTrue(lbl_base.GetVisible())
+        lbl_base.SetPosition((12.5, 34.5))
+        self.assertEqual(lbl_base.GetPosition(), (12.5, 34.5))
+        self.assertEqual(lbl_base.GetGlobalPosition(), (12.5, 34.5))
+        lbl_base.SetAlpha(0.5)
+        self.assertAlmostEqual(lbl_base.GetAlpha(), 0.5)
+        lbl_base.SetMaxSize((200.0, 99999.0))
+        lbl_base.SetMinSize((10.0, 10.0))
+        lbl_base.SetFullSize("x", {"followType": "parent", "relativeValue": 1.0, "absoluteValue": -8.0})
+        self.assertEqual(lbl_base.GetFullSize("x")["followType"], "parent")
+        lbl_base.SetFullPosition("y", {"followType": "parent", "relativeValue": 0.5, "absoluteValue": 2.0})
+        self.assertAlmostEqual(lbl_base.GetFullPosition("y")["relativeValue"], 0.5)
+        lbl_base.SetAnchorFrom("top_left")
+        lbl_base.SetAnchorTo("top_left")
+        lbl_base.SetClipChildren(True)
+        lbl_base.SetClipOffset((1.0, 2.0))
+        lbl_base.SetPropertyBag({"#k": u"值"})
+        bag = lbl_base.GetPropertyBag()
+        self.assertIsInstance(bag["#k"], str)
+        self.assertEqual(bag["#k"], "值")
+
+        # Image: 1-arg and 2-arg SetImageAdaptionType + incremental Rotate vs SetRotateAngle
+        img = scr.GetBaseUIControl("/root/image_tmpl").asImage()
+        img.SetSprite("textures/ui/white_bg")
+        img.SetSpriteColor((1.0, 0.5, 0.0))
+        img.SetSpriteUV((4.0, 8.0))
+        img.SetSpriteUVSize((16.0, 16.0))
+        img.SetRotatePivot((0.5, 0.5))
+        img.Rotate(15.0)
+        img.Rotate(30.0)
+        self.assertAlmostEqual(
+            self.transport.screens["ctrl_scr"]["controls"]["/root/image_tmpl"]["angle"],
+            45.0,
+        )
+        img.SetRotateAngle(90.0)
+        self.assertAlmostEqual(
+            self.transport.screens["ctrl_scr"]["controls"]["/root/image_tmpl"]["angle"],
+            90.0,
+        )
+        img.SetSpriteGray(True)
+        img.SetSpriteClipRatio(0.6)
+        img.SetClipDirection("left")
+        img.SetImageAdaptionType("normal")
+        img.SetImageAdaptionType("originNineSlice", (2, 2, 3, 2))
+        self.assertEqual(
+            self.transport.screens["ctrl_scr"]["controls"]["/root/image_tmpl"]["adaption"],
+            ("originNineSlice", [2.0, 2.0, 3.0, 2.0]),
+        )
+
+        # ScrollView: outer panel must return None from asScrollView(); inner scroll_view succeeds!
+        scroll_root = scr.GetBaseUIControl("/root/scroll_tmpl")
+        self.assertIsNone(scroll_root.asScrollView())
+        sv = scroll_root.GetChildByPath("/scroll_mouse/scroll_view").asScrollView()
+        self.assertIsNotNone(sv)
+        sv.SetScrollViewPos(42.0)
+        self.assertAlmostEqual(sv.GetScrollViewPos(), 42.0)
+        sv.SetScrollViewPercentValue(50.0)
+        self.assertAlmostEqual(sv.GetScrollViewPercentValue(), 50.0)
+        self.assertEqual(
+            sv.GetScrollViewContentPath(),
+            "/root/scroll_tmpl/scroll_mouse/scroll_view/scrolling_content",
+        )
+
+        # Toggle, Grid, StackPanel, ItemRenderer, PaperDoll
+        tog = scr.GetBaseUIControl("/root/toggle_tmpl").asToggle()
+        tog.SetToggleState(True)
+        self.assertTrue(tog.GetToggleState())
+
+        grid = scr.GetBaseUIControl("/root/grid_tmpl").asGrid()
+        grid.SetGridDimension((4, 3))
+        grid.SetStackGridItemCount(12)
+
+        sp = scr.GetBaseUIControl("/root/stack_tmpl").asStackPanel()
+        sp.SetOrientation("horizontal")
+        self.assertEqual(sp.GetOrientation(), "horizontal")
+
+        item = scr.GetBaseUIControl("/root/item_tmpl").asItemRenderer()
+        self.assertTrue(item.SetUiItem("minecraft:diamond_sword", 0, True, None))
+
+        doll = scr.GetBaseUIControl("/root/paper_doll_tmpl").asNeteasePaperDoll()
+        self.assertTrue(doll.RenderEntity({"entity_identifier": "minecraft:cow"}))
+        self.assertTrue(doll.RenderSkeletonModel({"skeleton_model_name": "hero"}))
+        self.assertTrue(doll.RenderBlockGeometryModel({"block_geometry_model_name": "geo"}))
+
+        # Animation callback (0 positional args per spec_03 §4.2)
+        anim_fired = []
+        lbl_base.RegisterUIAnimations = scr.RegisterUIAnimations
+        self.assertTrue(scr.RegisterUIAnimations({"namespace": "demo", "fade": {}}))
+        lbl_base.AddPropertyAnimation("demo.fade")
+        lbl_base.PlayPropertyAnimation("fade")
+        lbl_base.SetAnimEndCallback("fade", lambda: anim_fired.append("done"))
+        self.assertTrue(lbl_base.IsAnimEndCallbackRegistered("fade"))
+        self.transport.pending_tick_events.append(
+            {
+                "kind": "anim_clip_finished",
+                "screen_id": "ctrl_scr",
+                "control_path": "/root/label_tmpl",
+                "payload": {"anim_name": "fade"},
+            }
+        )
+        self.session.step_frame()
+        self.assertEqual(anim_fired, ["done"])
+
+        # RemoveChildControl removes subtree and invalidates cache
+        self.assertTrue(scr.Clone("/root/panel_tmpl", "/root", "temp_box", False, False))
+        temp_ctrl = scr.GetBaseUIControl("/root/temp_box")
+        self.assertIsNotNone(temp_ctrl)
+        self.assertTrue(scr.RemoveChildControl(temp_ctrl))
+        self.assertIsNone(scr.GetBaseUIControl("/root/temp_box"))
+
+    def test_game_component_custom_audio_and_session_helpers(self):
+        import mod.client.extraClientApi as clientApi
+
+        factory = clientApi.GetEngineCompFactory()
+        level_id = clientApi.GetLevelId()
+        game = factory.CreateGame(level_id)
+        audio = factory.CreateCustomAudio(level_id)
+
+        self.assertEqual(game.GetScreenSize(), (480.0, 255.0))
+        self.assertEqual(game.GetScreenViewInfo(), (1920.0, 1020.0, 0.0, 0.0))
+        self.assertAlmostEqual(game.GetFps(), 60.0)
+        game.SetClipboardContent(u"剪贴板内容")
+        clip = game.GetClipboardContent()
+        self.assertIsInstance(clip, str)
+        self.assertEqual(clip, "剪贴板内容")
+
+        # CustomAudioComponent.PlayCustomUIMusic (valid + missing "-2" fallback)
+        h1 = audio.PlayCustomUIMusic("pyreact_ore.click_0", 0.5, 1.0, False)
+        self.assertIsInstance(h1, str)
+        self.assertNotEqual(h1, "-2")
+        h_miss = audio.PlayCustomUIMusic("missing.sfx", 1.0, 1.0, False)
+        self.assertEqual(h_miss, "-2")
+
+        log = self.session.get_sound_log(clear=False)
+        self.assertEqual(len(log), 1)
+        self.assertEqual(log[0]["sound_name"], "pyreact_ore.click_0")
+        self.assertEqual(len(self.session.get_sound_log(clear=True)), 1)
+        self.assertEqual(self.session.get_sound_log(clear=False), [])
+
+        # Session viewport resize emits ScreenSizeChangedClientEvent
+        resizes = []
+        self.session.client_system.ListenForEvent(
+            "Minecraft", "Engine", "ScreenSizeChangedClientEvent", self, resizes.append
+        )
+        vp = self.session.set_viewport(1260, 720, gui_scale=2.0, touch_mode=True)
+        self.assertEqual(vp["logical_size"], [630.0, 360.0])
+        self.assertEqual(len(resizes), 1)
+        self.assertTrue(clientApi.IsTouchWithMouse())
+
+        # key_press dispatches OnKeyPressInGame with exact ModSDK string payload
+        keys = []
+        self.session.client_system.ListenForEvent(
+            "Minecraft", "Engine", "OnKeyPressInGame", self, keys.append
+        )
+        self.session.key_press(27, False)
+        self.assertEqual(len(keys), 1)
+        self.assertEqual(keys[0]["key"], "27")
+        self.assertEqual(keys[0]["isDown"], "0")
+
+        # Rendering, introspection, diff, and error propagation
+        ScreenNodeCls = clientApi.GetScreenNodeCls()
+        clientApi.RegisterUI("TestNs", "s0", ScreenNodeCls, "PyreactBase.navigatorScreen00")
+        clientApi.PushScreen("TestNs", "s0", {})
+        self.session.settle(frames=3)
+        self.assertEqual(self.session.render_png("out.png")["width"], 1260)
+        self.assertEqual(self.session.dump_tree()["path"], "/")
+        self.assertEqual(self.session.explain_pixel(10, 20)[0]["control_path"], "/root")
+        self.assertEqual(self.session.explain_layout("/root")["anchor_from"], "top_left")
+        self.assertEqual(self.session.diff_png("ref.png")["global"]["diff_pixels"], 0)
+        self.assertRaises(NativeEngineError, self.session.bridge.call, "force_error")
+
+    def test_manual_install_mock_modsdk_and_real_pyreact_runtime(self):
+        # Verify manual auto_install=False + install_mock_modsdk(session)
+        # AND drive the REAL unmodified PyreactMC runtime under Python 2.7!
+        self.session.close()
+        transport = InMemoryMockTransport()
+        sess = HeadlessSession(transport=transport, auto_install=False)
+        try:
+            install_mock_modsdk(sess)
+            pyreact_root = os.path.join(
+                os.path.dirname(os.path.dirname(_PY27_DIR)), "PyreactMC"
+            )
+            if not os.path.isdir(os.path.join(pyreact_root, "pyreact")):
+                return
+            if pyreact_root not in sys.path:
+                sys.path.insert(0, pyreact_root)
+
+            import pyreact
+
+            input_changes = []
+            slider_changes = []
+
+            @pyreact.Component
+            def MiniCounterApp():
+                count, set_count = pyreact.use_state(0)
+                text, set_text = pyreact.use_state("初始")
+                level, set_level = pyreact.use_state(0.25)
+
+                def _on_text(val):
+                    input_changes.append(val)
+                    set_text(val)
+
+                def _on_slider(val):
+                    slider_changes.append(val)
+                    set_level(val)
+
+                return pyreact.SafeArea(
+                    style=pyreact.Style(width="100%", height="100%"),
+                    children=[
+                        pyreact.Label(
+                            content="计数:%d %s" % (count, text),
+                            fontSize=pyreact.FontSize.large,
+                            shadow=True,
+                        ),
+                        pyreact.Button(
+                            key="inc_btn",
+                            style=pyreact.Style(width=80, height=24),
+                            onClick=lambda: set_count(count + 1),
+                            children=pyreact.Label(content="+1"),
+                        ),
+                        pyreact.Input(
+                            key="name_inp",
+                            style=pyreact.Style(width=120, height=24),
+                            value=text,
+                            onChange=_on_text,
+                        ),
+                        pyreact.Slider(
+                            key="vol_sld",
+                            style=pyreact.Style(width=100, height=12),
+                            value=level,
+                            onChange=_on_slider,
+                        ),
+                    ],
+                )
+
+            pyreact.runtime_init(sess.client_system)
+            sess.fire_ui_init_finished()
+            self.assertTrue(pyreact.navigator.is_ready)
+
+            # SafeAreaProbeScreen should capture insets from mock common.base_screen
+            sess.settle(frames=2)
+            insets = pyreact.get_safe_area_insets()
+            self.assertIsNotNone(insets)
+            self.assertAlmostEqual(insets.left, 10.0)
+            self.assertAlmostEqual(insets.top, 5.0)
+            self.assertAlmostEqual(insets.right, 10.0)
+            self.assertAlmostEqual(insets.bottom, 5.0)
+
+            # Push real PyreactMC component onto navigator and settle layout
+            self.assertTrue(pyreact.navigator.push(MiniCounterApp))
+            sess.settle(frames=3)
+            self.assertEqual(pyreact.navigator.depth, 1)
+            top_host = pyreact.navigator.top._host
+            self.assertIsNotNone(top_host)
+
+            scr_ctrls = transport.screens[top_host._screen_id]["controls"]
+            labels = [
+                c["text"]
+                for p, c in scr_ctrls.iteritems()
+                if c["type"] == "label"
+                and p != "/root/label_tmpl"
+                and p != "/root/measure_lbl"
+            ]
+            self.assertTrue(
+                any("计数:0 初始" in t for t in labels),
+                "Expected initial CJK label in %r" % (labels,),
+            )
+
+            # Click the cloned Button -> count increments to 1
+            btn_paths = [
+                p
+                for p, c in sorted(scr_ctrls.iteritems())
+                if c["type"] == "button" and p != "/root/button_tmpl"
+            ]
+            self.assertEqual(len(btn_paths), 1)
+            transport.pending_input_events.append(
+                {
+                    "kind": "button_touch_up",
+                    "screen_id": top_host._screen_id,
+                    "control_path": btn_paths[0],
+                    "payload": {},
+                }
+            )
+            sess.mouse_up(40.0, 20.0)
+            sess.settle(frames=2)
+
+            # Edit the cloned Input & trigger dynamic ViewBinder edit_changed
+            inp_paths = [
+                p
+                for p, c in sorted(scr_ctrls.iteritems())
+                if c["type"] == "edit_box" and p != "/root/input_tmpl"
+            ]
+            self.assertEqual(len(inp_paths), 1)
+            scr_ctrls[inp_paths[0]]["edit_text"] = "中文测试"
+            transport.pending_tick_events.append(
+                {
+                    "kind": "edit_changed",
+                    "screen_id": top_host._screen_id,
+                    "control_path": inp_paths[0],
+                    "payload": {"text": "中文测试"},
+                }
+            )
+
+            # Drag the cloned Slider & trigger dynamic ViewBinder slider_finished
+            sld_paths = [
+                p
+                for p, c in sorted(scr_ctrls.iteritems())
+                if c["type"] == "slider" and p != "/root/slider_tmpl"
+            ]
+            self.assertEqual(len(sld_paths), 1)
+            scr_ctrls[sld_paths[0]]["slider_value"] = 0.8
+            transport.pending_tick_events.append(
+                {
+                    "kind": "slider_finished",
+                    "screen_id": top_host._screen_id,
+                    "control_path": sld_paths[0],
+                    "payload": {"value": 0.8},
+                }
+            )
+            sess.settle(frames=2)
+
+            self.assertEqual(input_changes, ["中文测试"])
+            self.assertEqual(len(slider_changes), 1)
+            self.assertAlmostEqual(slider_changes[0], 0.8)
+
+            labels_after = [
+                c["text"]
+                for p, c in scr_ctrls.iteritems()
+                if c["type"] == "label"
+                and p != "/root/label_tmpl"
+                and p != "/root/measure_lbl"
+            ]
+            self.assertTrue(
+                any("计数:1 中文测试" in t for t in labels_after),
+                "Expected updated CJK label in %r" % (labels_after,),
+            )
+
+            # Pop via navigator -> PopTopUI -> PopScreenAfterClientEvent -> depth == 0
+            self.assertTrue(pyreact.navigator.pop())
+            sess.settle(frames=2)
+            self.assertEqual(pyreact.navigator.depth, 0)
+        finally:
+            sess.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

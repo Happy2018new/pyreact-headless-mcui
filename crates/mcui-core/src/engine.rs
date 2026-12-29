@@ -1983,6 +1983,89 @@ impl UiEngine {
                     .unwrap_or(false);
                 Ok(json!(ok))
             }
+            "get_grid_item_path" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let x = req.get("x").and_then(Value::as_i64).unwrap_or(-1) as i32;
+                let y = req.get("y").and_then(Value::as_i64).unwrap_or(-1) as i32;
+                let found = self.screens.get(sid).and_then(|s| {
+                    let id = s.tree.get_by_path(path)?;
+                    let ctrl = s.tree.get(id)?;
+                    let g = ctrl.grid.as_ref()?;
+                    if x < 0 || y < 0 {
+                        return None;
+                    }
+                    // 1. Prefer exact `GridItemComponent::grid_position` match.
+                    for &cid in &ctrl.children {
+                        if let Some(ch) = s.tree.get(cid) {
+                            if ch
+                                .grid_item
+                                .as_ref()
+                                .is_some_and(|gi| gi.grid_position == [x, y])
+                            {
+                                return Some(s.tree.get_path(cid));
+                            }
+                        }
+                    }
+                    // 2. Fallback to row-major indexing using real column count `grid_dimensions[0]`.
+                    let cols = g.grid_dimensions[0].max(1);
+                    if x >= cols {
+                        return None;
+                    }
+                    let idx = (y as usize).checked_mul(cols as usize)?.checked_add(x as usize)?;
+                    let cid = *ctrl.children.get(idx)?;
+                    Some(s.tree.get_path(cid))
+                });
+                Ok(json!(found))
+            }
+            "set_stack_orientation" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let orient_str = req_str(req, "orientation")?;
+                let orient = match orient_str.to_ascii_lowercase().as_str() {
+                    "horizontal" => crate::layout::Orientation::Horizontal,
+                    "vertical" => crate::layout::Orientation::Vertical,
+                    "none" => crate::layout::Orientation::None,
+                    other => {
+                        return Err(CoreError::InvalidArg(format!(
+                            "unknown stack orientation '{other}'"
+                        )));
+                    }
+                };
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        let sp = s.tree.get_mut(id)?.stack_panel.as_mut()?;
+                        if sp.orientation != orient {
+                            sp.orientation = orient;
+                            s.tree.dirty_flags |= VisualTree::DIRTY_LAYOUT;
+                            s.tree.layout_vars_dirty = true;
+                        }
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "get_stack_orientation" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let orient = self
+                    .screens
+                    .get(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        let sp = s.tree.get(id)?.stack_panel.as_ref()?;
+                        Some(match sp.orientation {
+                            crate::layout::Orientation::Horizontal => "horizontal",
+                            crate::layout::Orientation::Vertical => "vertical",
+                            crate::layout::Orientation::None => "none",
+                        })
+                    })
+                    .unwrap_or("vertical");
+                Ok(json!(orient))
+            }
             "set_custom_item" => {
                 let sid = req_str(req, "screen_id")?;
                 let path = req_str(req, "path")?;

@@ -632,23 +632,26 @@ class GridUIControl(BaseUIControl):
         )
 
     def GetGridItem(self, x, y):
-        children = self.GetChildren()
-        idx = int(y) * max(1, int(x) + 1)
-        if 0 <= idx < len(children):
-            return children[idx]
-        return None
+        path = self._call("get_grid_item_path", x=int(x), y=int(y))
+        if not path:
+            return None
+        return self._screen.GetBaseUIControl(to_utf8_str(path))
 
 
 class StackPanelUIControl(BaseUIControl):
     """Emulates NetEase ModSDK ``StackPanelUIControl``."""
 
     def SetOrientation(self, orientation):
-        self._screen._stack_orientation_cache[self._path] = to_utf8_str(
-            orientation
-        )
-        return True
+        orient_str = to_utf8_str(orientation)
+        ok = bool(self._call("set_stack_orientation", orientation=orient_str))
+        if ok:
+            self._screen._stack_orientation_cache[self._path] = orient_str
+        return ok
 
     def GetOrientation(self):
+        val = self._call("get_stack_orientation")
+        if val is not None:
+            return to_utf8_str(val)
         return self._screen._stack_orientation_cache.get(self._path, "vertical")
 
 

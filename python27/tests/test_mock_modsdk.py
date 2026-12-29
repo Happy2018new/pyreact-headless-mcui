@@ -536,6 +536,22 @@ class InMemoryMockTransport(object):
         if op == "set_stack_grid_item_count":
             ctrl["stack_grid_count"] = int(req["count"])
             return {"ok": True, "data": True}
+        if op == "get_grid_item_path":
+            cols = max(1, int((ctrl.get("grid_dims") or [1, 1])[0]))
+            x = int(req["x"])
+            y = int(req["y"])
+            if x < 0 or y < 0 or x >= cols:
+                return {"ok": True, "data": None}
+            idx = y * cols + x
+            children = ctrl["children"]
+            if idx < len(children):
+                return {"ok": True, "data": path + "/" + children[idx]}
+            return {"ok": True, "data": None}
+        if op == "set_stack_orientation":
+            ctrl["stack_orientation"] = req["orientation"]
+            return {"ok": True, "data": True}
+        if op == "get_stack_orientation":
+            return {"ok": True, "data": ctrl.get("stack_orientation", "vertical")}
         if op == "set_custom_item":
             ctrl["custom_item"] = dict(req)
             return {"ok": True, "data": True}

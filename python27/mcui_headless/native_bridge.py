@@ -110,6 +110,7 @@ class NativeBridge(object):
         self._dll_path = None
         self._handle = None
         self._closed = False
+        self._viewport_gen = 0
 
         # C ABI function handles
         self._fn_version = None
@@ -124,6 +125,8 @@ class NativeBridge(object):
         self._fn_set_alpha = None
         self._fn_set_visible = None
         self._fn_get_size = None
+        self._fn_get_position = None
+        self._fn_get_visible = None
         self._fn_get_global_position = None
         self._fn_render_rgba_fast = None
 
@@ -210,6 +213,18 @@ class NativeBridge(object):
             [c_void_p, c_char_p, c_char_p, c_float_p, c_float_p],
             c_int32,
         )
+        self._fn_get_position = _bind_optional(
+            dll,
+            "mcui_get_position",
+            [c_void_p, c_char_p, c_char_p, c_float_p, c_float_p],
+            c_int32,
+        )
+        self._fn_get_visible = _bind_optional(
+            dll,
+            "mcui_get_visible",
+            [c_void_p, c_char_p, c_char_p, c_int32_p],
+            c_int32,
+        )
         self._fn_get_global_position = _bind_optional(
             dll,
             "mcui_get_global_position",
@@ -281,6 +296,7 @@ class NativeBridge(object):
 
     def create_engine(self, config=None):
         """Create a native engine handle via ``mcui_engine_new``."""
+        self._viewport_gen += 1
         if self._transport is not None:
             if config is not None and hasattr(self._transport, "configure"):
                 self._transport.configure(to_py2_native(config))
@@ -298,6 +314,7 @@ class NativeBridge(object):
             raise NativeEngineError("mcui_engine_new returned NULL handle")
         self._handle = handle
         self._closed = False
+        self._viewport_gen += 1
         return True
 
     def close(self):
@@ -305,6 +322,7 @@ class NativeBridge(object):
         if self._closed:
             return
         self._closed = True
+        self._viewport_gen += 1
         if self._transport is not None:
             if hasattr(self._transport, "close"):
                 try:
@@ -342,6 +360,8 @@ class NativeBridge(object):
         Raises ``NativeEngineError`` if the engine returns ``{"ok": false}``.
         """
         op_name = to_utf8_str(op)
+        if op_name == "set_viewport":
+            self._viewport_gen += 1
         req = {}
         for k, v in kwargs.iteritems():
             req[to_utf8_str(k)] = v
@@ -514,6 +534,44 @@ class NativeBridge(object):
         if data and len(data) >= 2:
             return (float(data[0]), float(data[1]))
         return (0.0, 0.0)
+
+    def get_position(self, screen_id, path):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_get_position is not None
+        ):
+            out_x = ctypes.c_float(0.0)
+            out_y = ctypes.c_float(0.0)
+            res = self._fn_get_position(
+                self._handle, sid, p, ctypes.byref(out_x), ctypes.byref(out_y)
+            )
+            if res == 1:
+                return (float(out_x.value), float(out_y.value))
+            return (0.0, 0.0)
+        data = self.call("get_position", screen_id=sid, path=p)
+        if data and len(data) >= 2:
+            return (float(data[0]), float(data[1]))
+        return (0.0, 0.0)
+
+    def get_visible(self, screen_id, path):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_get_visible is not None
+        ):
+            out_vis = ctypes.c_int32(0)
+            res = self._fn_get_visible(
+                self._handle, sid, p, ctypes.byref(out_vis)
+            )
+            if res == 1:
+                return bool(out_vis.value != 0)
+            return False
+        return bool(self.call("get_visible", screen_id=sid, path=p))
 
     def get_global_position(self, screen_id, path):
         sid = to_utf8_str(screen_id)

@@ -80,6 +80,26 @@ impl Framebuffer {
         }
     }
 
+    /// Clear only the physical rectangle `[rx..rx+rw, ry..ry+rh]` (clamped to bounds) to `rgba`.
+    pub fn clear_region(&mut self, rx: u32, ry: u32, rw: u32, rh: u32, rgba: [u8; 4]) {
+        let x0 = rx.min(self.width) as usize;
+        let y0 = ry.min(self.height) as usize;
+        let x1 = rx.saturating_add(rw).min(self.width) as usize;
+        let y1 = ry.saturating_add(rh).min(self.height) as usize;
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let stride = (self.width as usize) * 4;
+        let row_x0 = x0 * 4;
+        let row_x1 = x1 * 4;
+        for y in y0..y1 {
+            let row_off = y * stride;
+            for chunk in self.pixels[row_off + row_x0..row_off + row_x1].chunks_exact_mut(4) {
+                chunk.copy_from_slice(&rgba);
+            }
+        }
+    }
+
     /// Read pixel `(x, y)` or `[0, 0, 0, 0]` if out of bounds.
     #[inline]
     pub fn get_pixel(&self, x: u32, y: u32) -> [u8; 4] {
@@ -1695,44 +1715,58 @@ fn rasterize_placeholder(
     }
 }
 
-/// Pre-expanded sprite entry so horizontal band workers skip per-band quad expansion.
-struct PreparedSprite<'a> {
-    tex: Option<&'a TextureImage>,
-    eff_color: [f32; 4],
-    bilinear: bool,
-    grayscale: bool,
-    clip: [i32; 4],
-    quads: Vec<SubmittedQuad>,
-    min_y: i32,
-    max_y: i32,
+/// Compute effective physical clip rectangle `[x0, y0, x1, y1]` combining framebuffer bounds,
+/// batch scissor, per-command scissor, and an optional global dirty-region scissor.
+fn resolve_clip_bounds_in_region(
+    fb_w: u32,
+    fb_h: u32,
+    gui_data: &GuiData,
+    batch_scissor: Option<[f32; 4]>,
+    cmd_scissor: Option<[f32; 4]>,
+    region_clip: Option<[i32; 4]>,
+) -> Option<[i32; 4]> {
+    let mut clip = resolve_clip_bounds(fb_w, fb_h, gui_data, batch_scissor, cmd_scissor)?;
+    if let Some(rc) = region_clip {
+        clip[0] = clip[0].max(rc[0]);
+        clip[1] = clip[1].max(rc[1]);
+        clip[2] = clip[2].min(rc[2]);
+        clip[3] = clip[3].min(rc[3]);
+        if clip[2] <= clip[0] || clip[3] <= clip[1] {
+            return None;
+        }
+    }
+    Some(clip)
 }
 
-struct PreparedBatch<'a> {
-    sprites: Vec<PreparedSprite<'a>>,
-    placeholders: Vec<(&'a PlaceholderDrawCmd, [i32; 4])>,
-    glyphs: Vec<(&'a GlyphQuadCmd, [f32; 4], [i32; 4], i32, i32)>,
+/// Flattened visible draw command used for exact command-level dirty-rect diffing.
+enum FlatCmd<'a> {
+    Sprite {
+        cmd: &'a SpriteDrawCmd,
+        eff_color: [f32; 4],
+        clip: [i32; 4],
+    },
+    Placeholder {
+        cmd: &'a PlaceholderDrawCmd,
+        clip: [i32; 4],
+    },
+    Glyph {
+        cmd: &'a GlyphQuadCmd,
+        eff_color: [f32; 4],
+        clip: [i32; 4],
+    },
 }
 
-fn prepare_batches<'a>(
+fn flatten_display_list<'a>(
     display_list: &'a DisplayList,
-    textures: &'a TextureStore,
     gui_data: &GuiData,
     fb_w: u32,
     fb_h: u32,
-) -> Vec<PreparedBatch<'a>> {
-    let gs = gui_data.gui_scale;
-    let mut out = Vec::with_capacity(display_list.batches.len());
-
+) -> Vec<FlatCmd<'a>> {
+    let mut out = Vec::new();
     for batch in &display_list.batches {
         if batch.is_empty() || batch.is_degenerate_scissor() || batch.alpha <= 0.0_f32 {
             continue;
         }
-        let mut pb = PreparedBatch {
-            sprites: Vec::with_capacity(batch.sprites.len()),
-            placeholders: Vec::new(),
-            glyphs: Vec::new(),
-        };
-
         for cmd in &batch.sprites {
             let eff_color = [
                 cmd.color[0] * batch.tint_color[0],
@@ -1740,7 +1774,11 @@ fn prepare_batches<'a>(
                 cmd.color[2] * batch.tint_color[2],
                 cmd.color[3] * batch.tint_color[3] * batch.alpha,
             ];
-            if eff_color[3] <= 0.0_f32 {
+            if eff_color[3] <= 0.0_f32
+                || cmd.size[0] <= 0.0
+                || cmd.size[1] <= 0.0
+                || (cmd.clip_direction != ClipDirection::None && cmd.clip_ratio >= 1.0_f32)
+            {
                 continue;
             }
             let Some(clip) =
@@ -1748,52 +1786,26 @@ fn prepare_batches<'a>(
             else {
                 continue;
             };
-            let tex = cmd.texture_id.and_then(|id| textures.get(id));
-            let quads = expand_sprite_quads(cmd, tex, gui_data);
-            if quads.is_empty() {
-                continue;
-            }
-            let mut min_y = clip[3];
-            let mut max_y = clip[1];
-            for q in &quads {
-                if q.rot.is_none() {
-                    let y0 = ((q.y * gs - 0.5_f32).ceil() as i32).max(clip[1]);
-                    let y1 = (((q.y + q.h) * gs - 0.5_f32).ceil() as i32).min(clip[3]);
-                    if y0 < min_y {
-                        min_y = y0;
-                    }
-                    if y1 > max_y {
-                        max_y = y1;
-                    }
-                } else {
-                    min_y = clip[1];
-                    max_y = clip[3];
-                    break;
-                }
-            }
-            if min_y >= max_y {
-                continue;
-            }
-            pb.sprites.push(PreparedSprite {
-                tex,
+            out.push(FlatCmd::Sprite {
+                cmd,
                 eff_color,
-                bilinear: cmd.material.is_bilinear(),
-                grayscale: cmd.material.is_grayscale(),
                 clip,
-                quads,
-                min_y,
-                max_y,
             });
         }
-
         for ph in &batch.placeholders {
-            if let Some(clip) =
-                resolve_clip_bounds(fb_w, fb_h, gui_data, batch.scissor, ph.scissor)
-            {
-                pb.placeholders.push((ph, clip));
+            let Some(tint) = ph.debug_tint else {
+                continue;
+            };
+            if ph.size[0] <= 0.0 || ph.size[1] <= 0.0 || tint[3] <= 0.0_f32 {
+                continue;
             }
+            let Some(clip) =
+                resolve_clip_bounds(fb_w, fb_h, gui_data, batch.scissor, ph.scissor)
+            else {
+                continue;
+            };
+            out.push(FlatCmd::Placeholder { cmd: ph, clip });
         }
-
         for cmd in &batch.glyphs {
             let eff_color = [
                 cmd.color[0],
@@ -1820,9 +1832,563 @@ fn prepare_batches<'a>(
             else {
                 continue;
             };
+            out.push(FlatCmd::Glyph {
+                cmd,
+                eff_color,
+                clip,
+            });
+        }
+    }
+    out
+}
+
+#[inline]
+fn flat_cmd_eq(a: &FlatCmd<'_>, b: &FlatCmd<'_>) -> bool {
+    match (a, b) {
+        (
+            FlatCmd::Sprite {
+                cmd: sa,
+                eff_color: ca,
+                clip: cla,
+            },
+            FlatCmd::Sprite {
+                cmd: sb,
+                eff_color: cb,
+                clip: clb,
+            },
+        ) => {
+            cla == clb
+                && ca == cb
+                && sa.pos == sb.pos
+                && sa.size == sb.size
+                && sa.texture_id == sb.texture_id
+                && sa.uv == sb.uv
+                && sa.uv_size == sb.uv_size
+                && sa.material == sb.material
+                && sa.nineslice == sb.nineslice
+                && sa.clip_direction == sb.clip_direction
+                && sa.clip_ratio == sb.clip_ratio
+                && sa.clip_pixelperfect == sb.clip_pixelperfect
+                && sa.fill == sb.fill
+                && sa.keep_ratio == sb.keep_ratio
+                && sa.tiled == sb.tiled
+                && sa.tiled_scale == sb.tiled_scale
+                && sa.pixel_perfect == sb.pixel_perfect
+                && sa.color_corrected == sb.color_corrected
+                && sa.rotate_angle_deg == sb.rotate_angle_deg
+                && sa.rotate_pivot == sb.rotate_pivot
+        }
+        (
+            FlatCmd::Placeholder {
+                cmd: pa,
+                clip: cla,
+            },
+            FlatCmd::Placeholder {
+                cmd: pb,
+                clip: clb,
+            },
+        ) => cla == clb && pa.pos == pb.pos && pa.size == pb.size && pa.debug_tint == pb.debug_tint,
+        (
+            FlatCmd::Glyph {
+                cmd: ga,
+                eff_color: ca,
+                clip: cla,
+            },
+            FlatCmd::Glyph {
+                cmd: gb,
+                eff_color: cb,
+                clip: clb,
+            },
+        ) => {
+            cla == clb
+                && ca == cb
+                && ga.pos == gb.pos
+                && ga.size == gb.size
+                && ga.italic_shear_px == gb.italic_shear_px
+                && ga.glyph_w == gb.glyph_w
+                && ga.glyph_h == gb.glyph_h
+                && ga.is_rgba == gb.is_rgba
+                && ga.bilinear == gb.bilinear
+                && ga.local_uv == gb.local_uv
+                && ga.pixels == gb.pixels
+        }
+        _ => false,
+    }
+}
+
+fn flat_cmd_phys_bbox(
+    cmd: &FlatCmd<'_>,
+    textures: &TextureStore,
+    gui_data: &GuiData,
+) -> Option<[i32; 4]> {
+    let gs = gui_data.gui_scale;
+    match cmd {
+        FlatCmd::Sprite {
+            cmd: sp, clip, ..
+        } => {
+            let tex = sp.texture_id.and_then(|id| textures.get(id));
+            let quads = expand_sprite_quads(sp, tex, gui_data);
+            if quads.is_empty() {
+                return None;
+            }
+            let mut min_x = clip[2];
+            let mut min_y = clip[3];
+            let mut max_x = clip[0];
+            let mut max_y = clip[1];
+            for q in &quads {
+                let (qx0, qy0, qx1, qy1) = if q.rot.is_none() {
+                    (
+                        ((q.x * gs - 0.5_f32).ceil() as i32).max(clip[0]),
+                        ((q.y * gs - 0.5_f32).ceil() as i32).max(clip[1]),
+                        (((q.x + q.w) * gs - 0.5_f32).ceil() as i32).min(clip[2]),
+                        (((q.y + q.h) * gs - 0.5_f32).ceil() as i32).min(clip[3]),
+                    )
+                } else {
+                    let v = submitted_quad_phys_verts(q, gui_data);
+                    let min_xf = v[0].x.min(v[1].x).min(v[2].x).min(v[3].x);
+                    let max_xf = v[0].x.max(v[1].x).max(v[2].x).max(v[3].x);
+                    let min_yf = v[0].y.min(v[1].y).min(v[2].y).min(v[3].y);
+                    let max_yf = v[0].y.max(v[1].y).max(v[2].y).max(v[3].y);
+                    (
+                        ((min_xf - 0.5_f32).ceil() as i32).max(clip[0]),
+                        ((min_yf - 0.5_f32).ceil() as i32).max(clip[1]),
+                        ((max_xf - 0.5_f32).ceil() as i32).min(clip[2]),
+                        ((max_yf - 0.5_f32).ceil() as i32).min(clip[3]),
+                    )
+                };
+                if qx0 < qx1 && qy0 < qy1 {
+                    if qx0 < min_x {
+                        min_x = qx0;
+                    }
+                    if qy0 < min_y {
+                        min_y = qy0;
+                    }
+                    if qx1 > max_x {
+                        max_x = qx1;
+                    }
+                    if qy1 > max_y {
+                        max_y = qy1;
+                    }
+                }
+            }
+            if min_x < max_x && min_y < max_y {
+                Some([min_x, min_y, max_x, max_y])
+            } else {
+                None
+            }
+        }
+        FlatCmd::Placeholder { cmd: ph, clip } => {
+            let x0 = ((ph.pos[0] * gs - 0.5_f32).ceil() as i32).max(clip[0]);
+            let y0 = ((ph.pos[1] * gs - 0.5_f32).ceil() as i32).max(clip[1]);
+            let x1 = (((ph.pos[0] + ph.size[0]) * gs - 0.5_f32).ceil() as i32).min(clip[2]);
+            let y1 = (((ph.pos[1] + ph.size[1]) * gs - 0.5_f32).ceil() as i32).min(clip[3]);
+            if x0 < x1 && y0 < y1 {
+                Some([x0, y0, x1, y1])
+            } else {
+                None
+            }
+        }
+        FlatCmd::Glyph {
+            cmd: g, clip, ..
+        } => {
+            let (x0, y0, x1, y1) = if g.italic_shear_px == 0.0_f32 {
+                (
+                    ((g.pos[0] * gs - 0.5_f32).ceil() as i32).max(clip[0]),
+                    ((g.pos[1] * gs - 0.5_f32).ceil() as i32).max(clip[1]),
+                    (((g.pos[0] + g.size[0]) * gs - 0.5_f32).ceil() as i32).min(clip[2]),
+                    (((g.pos[1] + g.size[1]) * gs - 0.5_f32).ceil() as i32).min(clip[3]),
+                )
+            } else {
+                let v = glyph_phys_verts(g, gui_data);
+                let min_xf = v[0].x.min(v[1].x).min(v[2].x).min(v[3].x);
+                let max_xf = v[0].x.max(v[1].x).max(v[2].x).max(v[3].x);
+                let min_yf = v[0].y.min(v[1].y).min(v[2].y).min(v[3].y);
+                let max_yf = v[0].y.max(v[1].y).max(v[2].y).max(v[3].y);
+                (
+                    ((min_xf - 0.5_f32).ceil() as i32).max(clip[0]),
+                    ((min_yf - 0.5_f32).ceil() as i32).max(clip[1]),
+                    ((max_xf - 0.5_f32).ceil() as i32).min(clip[2]),
+                    ((max_yf - 0.5_f32).ceil() as i32).min(clip[3]),
+                )
+            };
+            if x0 < x1 && y0 < y1 {
+                Some([x0, y0, x1, y1])
+            } else {
+                None
+            }
+        }
+    }
+}
+
+/// Compute a conservative, bit-exact physical dirty rectangle `[rx, ry, rw, rh]` covering all
+/// draw commands that changed, were added, or were removed between `old_dl` and `new_dl`.
+///
+/// Returns `None` when the two display lists produce bit-identical pixels.
+pub fn compute_display_list_dirty_rect(
+    old_dl: &DisplayList,
+    new_dl: &DisplayList,
+    textures: &TextureStore,
+    gui_data: &GuiData,
+) -> Option<[u32; 4]> {
+    let fb_w = gui_data.phys_w;
+    let fb_h = gui_data.phys_h;
+    if fb_w == 0 || fb_h == 0 {
+        return None;
+    }
+    // Zero-allocation fast path when both batch vectors are structurally identical.
+    if old_dl.batches == new_dl.batches {
+        return None;
+    }
+
+    let old_cmds = flatten_display_list(old_dl, gui_data, fb_w, fb_h);
+    let new_cmds = flatten_display_list(new_dl, gui_data, fb_w, fb_h);
+
+    let old_len = old_cmds.len();
+    let new_len = new_cmds.len();
+    let min_len = old_len.min(new_len);
+
+    // 1. Match identical prefix.
+    let mut prefix = 0usize;
+    while prefix < min_len && flat_cmd_eq(&old_cmds[prefix], &new_cmds[prefix]) {
+        prefix += 1;
+    }
+    if prefix == old_len && prefix == new_len {
+        return None;
+    }
+
+    // 2. Match identical suffix without overlapping prefix.
+    let mut suffix = 0usize;
+    let max_suffix = min_len - prefix;
+    while suffix < max_suffix
+        && flat_cmd_eq(
+            &old_cmds[old_len - 1 - suffix],
+            &new_cmds[new_len - 1 - suffix],
+        )
+    {
+        suffix += 1;
+    }
+
+    let old_mid = &old_cmds[prefix..(old_len - suffix)];
+    let new_mid = &new_cmds[prefix..(new_len - suffix)];
+
+    let mut min_x = fb_w as i32;
+    let mut min_y = fb_h as i32;
+    let mut max_x = 0_i32;
+    let mut max_y = 0_i32;
+
+    let mut union_cmd = |c: &FlatCmd<'_>| {
+        if let Some([x0, y0, x1, y1]) = flat_cmd_phys_bbox(c, textures, gui_data) {
+            if x0 < min_x {
+                min_x = x0;
+            }
+            if y0 < min_y {
+                min_y = y0;
+            }
+            if x1 > max_x {
+                max_x = x1;
+            }
+            if y1 > max_y {
+                max_y = y1;
+            }
+        }
+    };
+
+    if old_mid.len() == new_mid.len() {
+        // Equal-length middle slice: matched indices form a strictly increasing common
+        // subsequence, so only differing indices can change any framebuffer pixel.
+        for k in 0..old_mid.len() {
+            if !flat_cmd_eq(&old_mid[k], &new_mid[k]) {
+                union_cmd(&old_mid[k]);
+                union_cmd(&new_mid[k]);
+            }
+        }
+    } else {
+        // Different-length middle slice: greedy bounded-lookahead common-subsequence match
+        // (every skipped pair has strictly increasing (i, j) with identical commands; every
+        // unmatched command from BOTH slices is unioned conservatively).
+        const LOOKAHEAD: usize = 32;
+        let mut i = 0usize;
+        let mut j = 0usize;
+        while i < old_mid.len() && j < new_mid.len() {
+            if flat_cmd_eq(&old_mid[i], &new_mid[j]) {
+                i += 1;
+                j += 1;
+                continue;
+            }
+            let mut synced = false;
+            for d in 1..=LOOKAHEAD {
+                if i + d < old_mid.len() && flat_cmd_eq(&old_mid[i + d], &new_mid[j]) {
+                    for c in &old_mid[i..i + d] {
+                        union_cmd(c);
+                    }
+                    i += d;
+                    synced = true;
+                    break;
+                }
+                if j + d < new_mid.len() && flat_cmd_eq(&old_mid[i], &new_mid[j + d]) {
+                    for c in &new_mid[j..j + d] {
+                        union_cmd(c);
+                    }
+                    j += d;
+                    synced = true;
+                    break;
+                }
+            }
+            if !synced {
+                union_cmd(&old_mid[i]);
+                union_cmd(&new_mid[j]);
+                i += 1;
+                j += 1;
+            }
+        }
+        for c in &old_mid[i..] {
+            union_cmd(c);
+        }
+        for c in &new_mid[j..] {
+            union_cmd(c);
+        }
+    }
+
+    if min_x >= max_x || min_y >= max_y {
+        return None;
+    }
+
+    // Pad by 1px on all sides for safety, clamped to screen bounds.
+    let rx0 = (min_x - 1).max(0) as u32;
+    let ry0 = (min_y - 1).max(0) as u32;
+    let rx1 = (max_x + 1).min(fb_w as i32) as u32;
+    let ry1 = (max_y + 1).min(fb_h as i32) as u32;
+    if rx1 <= rx0 || ry1 <= ry0 {
+        None
+    } else {
+        Some([rx0, ry0, rx1 - rx0, ry1 - ry0])
+    }
+}
+
+/// Pre-expanded sprite entry so horizontal band workers skip per-band quad expansion.
+struct PreparedSprite<'a> {
+    tex: Option<&'a TextureImage>,
+    eff_color: [f32; 4],
+    bilinear: bool,
+    grayscale: bool,
+    clip: [i32; 4],
+    quads: Vec<SubmittedQuad>,
+    min_y: i32,
+    max_y: i32,
+}
+
+struct PreparedBatch<'a> {
+    sprites: Vec<PreparedSprite<'a>>,
+    placeholders: Vec<(&'a PlaceholderDrawCmd, [i32; 4])>,
+    glyphs: Vec<(&'a GlyphQuadCmd, [f32; 4], [i32; 4], i32, i32)>,
+}
+
+fn prepare_batches<'a>(
+    display_list: &'a DisplayList,
+    textures: &'a TextureStore,
+    gui_data: &GuiData,
+    fb_w: u32,
+    fb_h: u32,
+    region_clip: Option<[i32; 4]>,
+) -> Vec<PreparedBatch<'a>> {
+    let gs = gui_data.gui_scale;
+    let mut out = Vec::with_capacity(display_list.batches.len());
+
+    for batch in &display_list.batches {
+        if batch.is_empty() || batch.is_degenerate_scissor() || batch.alpha <= 0.0_f32 {
+            continue;
+        }
+        let mut pb = PreparedBatch {
+            sprites: Vec::with_capacity(batch.sprites.len()),
+            placeholders: Vec::new(),
+            glyphs: Vec::new(),
+        };
+
+        for cmd in &batch.sprites {
+            let eff_color = [
+                cmd.color[0] * batch.tint_color[0],
+                cmd.color[1] * batch.tint_color[1],
+                cmd.color[2] * batch.tint_color[2],
+                cmd.color[3] * batch.tint_color[3] * batch.alpha,
+            ];
+            if eff_color[3] <= 0.0_f32 {
+                continue;
+            }
+            let Some(clip) = resolve_clip_bounds_in_region(
+                fb_w,
+                fb_h,
+                gui_data,
+                batch.scissor,
+                cmd.scissor,
+                region_clip,
+            ) else {
+                continue;
+            };
+            // Fast conservative reject before quad expansion when rasterizing a sub-region.
+            if region_clip.is_some()
+                && (!cmd.rotate_angle_deg.is_finite() || cmd.rotate_angle_deg == 0.0_f32)
+            {
+                let (pad_x, pad_y) = match cmd.nineslice {
+                    NineSliceMode::None => (0.0_f32, 0.0_f32),
+                    NineSliceMode::Bedrock { slices_ltrb, .. } => (
+                        slices_ltrb[0].max(slices_ltrb[2]).max(0.0_f32),
+                        slices_ltrb[1].max(slices_ltrb[3]).max(0.0_f32),
+                    ),
+                    NineSliceMode::NetEaseOld {
+                        top,
+                        bottom,
+                        left,
+                        right,
+                    } => {
+                        let scale_m = 1.0_f32.max(gui_data.inv_gui_scale);
+                        (
+                            left.max(right).max(0.0_f32) * scale_m,
+                            top.max(bottom).max(0.0_f32) * scale_m,
+                        )
+                    }
+                };
+                let est_x0 = ((cmd.pos[0] - pad_x) * gs).floor() as i32 - 2;
+                let est_y0 = ((cmd.pos[1] - pad_y) * gs).floor() as i32 - 2;
+                let est_x1 = ((cmd.pos[0] + cmd.size[0] + pad_x) * gs).ceil() as i32 + 2;
+                let est_y1 = ((cmd.pos[1] + cmd.size[1] + pad_y) * gs).ceil() as i32 + 2;
+                if est_x1 <= clip[0] || est_x0 >= clip[2] || est_y1 <= clip[1] || est_y0 >= clip[3]
+                {
+                    continue;
+                }
+            }
+            let tex = cmd.texture_id.and_then(|id| textures.get(id));
+            let quads = expand_sprite_quads(cmd, tex, gui_data);
+            if quads.is_empty() {
+                continue;
+            }
+            let mut min_x = clip[2];
+            let mut max_x = clip[0];
+            let mut min_y = clip[3];
+            let mut max_y = clip[1];
+            for q in &quads {
+                if q.rot.is_none() {
+                    let x0 = ((q.x * gs - 0.5_f32).ceil() as i32).max(clip[0]);
+                    let x1 = (((q.x + q.w) * gs - 0.5_f32).ceil() as i32).min(clip[2]);
+                    let y0 = ((q.y * gs - 0.5_f32).ceil() as i32).max(clip[1]);
+                    let y1 = (((q.y + q.h) * gs - 0.5_f32).ceil() as i32).min(clip[3]);
+                    if x0 < x1 && y0 < y1 {
+                        if x0 < min_x {
+                            min_x = x0;
+                        }
+                        if x1 > max_x {
+                            max_x = x1;
+                        }
+                        if y0 < min_y {
+                            min_y = y0;
+                        }
+                        if y1 > max_y {
+                            max_y = y1;
+                        }
+                    }
+                } else {
+                    let v = submitted_quad_phys_verts(q, gui_data);
+                    let min_xf = v[0].x.min(v[1].x).min(v[2].x).min(v[3].x);
+                    let max_xf = v[0].x.max(v[1].x).max(v[2].x).max(v[3].x);
+                    let min_yf = v[0].y.min(v[1].y).min(v[2].y).min(v[3].y);
+                    let max_yf = v[0].y.max(v[1].y).max(v[2].y).max(v[3].y);
+                    let x0 = ((min_xf - 0.5_f32).ceil() as i32).max(clip[0]);
+                    let x1 = ((max_xf - 0.5_f32).ceil() as i32).min(clip[2]);
+                    let y0 = ((min_yf - 0.5_f32).ceil() as i32).max(clip[1]);
+                    let y1 = ((max_yf - 0.5_f32).ceil() as i32).min(clip[3]);
+                    if x0 < x1 && y0 < y1 {
+                        if x0 < min_x {
+                            min_x = x0;
+                        }
+                        if x1 > max_x {
+                            max_x = x1;
+                        }
+                        if y0 < min_y {
+                            min_y = y0;
+                        }
+                        if y1 > max_y {
+                            max_y = y1;
+                        }
+                    }
+                }
+            }
+            if min_x >= max_x || min_y >= max_y {
+                continue;
+            }
+            pb.sprites.push(PreparedSprite {
+                tex,
+                eff_color,
+                bilinear: cmd.material.is_bilinear(),
+                grayscale: cmd.material.is_grayscale(),
+                clip,
+                quads,
+                min_y,
+                max_y,
+            });
+        }
+
+        for ph in &batch.placeholders {
+            let Some(tint) = ph.debug_tint else {
+                continue;
+            };
+            if ph.size[0] <= 0.0 || ph.size[1] <= 0.0 || tint[3] <= 0.0_f32 {
+                continue;
+            }
+            if let Some(clip) = resolve_clip_bounds_in_region(
+                fb_w,
+                fb_h,
+                gui_data,
+                batch.scissor,
+                ph.scissor,
+                region_clip,
+            ) {
+                let x0 = ((ph.pos[0] * gs - 0.5_f32).ceil() as i32).max(clip[0]);
+                let y0 = ((ph.pos[1] * gs - 0.5_f32).ceil() as i32).max(clip[1]);
+                let x1 = (((ph.pos[0] + ph.size[0]) * gs - 0.5_f32).ceil() as i32).min(clip[2]);
+                let y1 = (((ph.pos[1] + ph.size[1]) * gs - 0.5_f32).ceil() as i32).min(clip[3]);
+                if x0 < x1 && y0 < y1 {
+                    pb.placeholders.push((ph, clip));
+                }
+            }
+        }
+
+        for cmd in &batch.glyphs {
+            let eff_color = [
+                cmd.color[0],
+                cmd.color[1],
+                cmd.color[2],
+                cmd.color[3] * batch.alpha,
+            ];
+            if eff_color[3] <= 0.0_f32
+                || cmd.size[0] <= 0.0
+                || cmd.size[1] <= 0.0
+                || cmd.glyph_w == 0
+                || cmd.glyph_h == 0
+            {
+                continue;
+            }
+            let expected_len = (cmd.glyph_w as usize)
+                .saturating_mul(cmd.glyph_h as usize)
+                .saturating_mul(if cmd.is_rgba { 4 } else { 1 });
+            if cmd.pixels.len() < expected_len {
+                continue;
+            }
+            let Some(clip) = resolve_clip_bounds_in_region(
+                fb_w,
+                fb_h,
+                gui_data,
+                batch.scissor,
+                cmd.scissor,
+                region_clip,
+            ) else {
+                continue;
+            };
+            let shear = cmd.italic_shear_px.abs();
+            let min_x = (((cmd.pos[0] - shear) * gs - 0.5_f32).ceil() as i32).max(clip[0]);
+            let max_x =
+                (((cmd.pos[0] + cmd.size[0] + shear) * gs - 0.5_f32).ceil() as i32).min(clip[2]);
             let min_y = ((cmd.pos[1] * gs - 0.5_f32).ceil() as i32).max(clip[1]);
             let max_y = (((cmd.pos[1] + cmd.size[1]) * gs - 0.5_f32).ceil() as i32).min(clip[3]);
-            if min_y >= max_y {
+            if min_x >= max_x || min_y >= max_y {
                 continue;
             }
             pb.glyphs.push((cmd, eff_color, clip, min_y, max_y));
@@ -2004,45 +2570,105 @@ pub fn rasterize_into(
     gui_data: &GuiData,
     fb: &mut Framebuffer,
 ) {
+    rasterize_into_region_inner(display_list, textures, gui_data, fb, None);
+}
+
+/// Rasterize only the physical sub-rectangle `region = [rx, ry, rw, rh]` of [`DisplayList`]
+/// directly into an existing [`Framebuffer`], producing bit-exact pixels inside `region`
+/// while leaving all pixels outside `region` untouched.
+///
+/// Callers should clear `region` (e.g., via [`Framebuffer::clear_region`]) beforehand.
+pub fn rasterize_into_region(
+    display_list: &DisplayList,
+    textures: &TextureStore,
+    gui_data: &GuiData,
+    fb: &mut Framebuffer,
+    region: [u32; 4],
+) {
     if fb.width == 0 || fb.height == 0 {
         return;
     }
-    let prepared = prepare_batches(display_list, textures, gui_data, fb.width, fb.height);
+    let rx0 = region[0].min(fb.width) as i32;
+    let ry0 = region[1].min(fb.height) as i32;
+    let rx1 = region[0].saturating_add(region[2]).min(fb.width) as i32;
+    let ry1 = region[1].saturating_add(region[3]).min(fb.height) as i32;
+    if rx0 >= rx1 || ry0 >= ry1 {
+        return;
+    }
+    rasterize_into_region_inner(
+        display_list,
+        textures,
+        gui_data,
+        fb,
+        Some([rx0, ry0, rx1, ry1]),
+    );
+}
+
+fn rasterize_into_region_inner(
+    display_list: &DisplayList,
+    textures: &TextureStore,
+    gui_data: &GuiData,
+    fb: &mut Framebuffer,
+    region_clip: Option<[i32; 4]>,
+) {
+    if fb.width == 0 || fb.height == 0 {
+        return;
+    }
+    let (ry0, ry1, rw, rh) = match region_clip {
+        Some([rx0, ry0, rx1, ry1]) => (ry0, ry1, (rx1 - rx0) as usize, (ry1 - ry0) as usize),
+        None => (0_i32, fb.height as i32, fb.width as usize, fb.height as usize),
+    };
+    if rw == 0 || rh == 0 {
+        return;
+    }
+
+    let prepared = prepare_batches(
+        display_list,
+        textures,
+        gui_data,
+        fb.width,
+        fb.height,
+        region_clip,
+    );
     if prepared.is_empty() {
         return;
     }
 
-    let total_pixels = (fb.width as usize).saturating_mul(fb.height as usize);
-    let num_threads = if total_pixels >= 120_000 {
+    let region_pixels = rw.saturating_mul(rh);
+    let num_threads = if region_pixels >= 120_000 {
         std::thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(4)
             .min(16)
-            .min(fb.height as usize)
+            .min(rh)
     } else {
         1
     };
 
+    let row_stride = (fb.width as usize) * 4;
+    let y_byte_start = (ry0 as usize) * row_stride;
+    let y_byte_end = (ry1 as usize) * row_stride;
+    let region_rows_slice = &mut fb.pixels[y_byte_start..y_byte_end];
+
     if num_threads <= 1 {
         let mut target = BandTarget {
-            pixels: &mut fb.pixels,
+            pixels: region_rows_slice,
             width: fb.width,
-            y_offset: 0,
-            y_end: fb.height as i32,
+            y_offset: ry0,
+            y_end: ry1,
         };
         rasterize_prepared_band(&prepared, gui_data, &mut target);
         return;
     }
 
-    let row_stride = (fb.width as usize) * 4;
-    let band_rows = (fb.height as usize).div_ceil(num_threads).max(1);
+    let band_rows = rh.div_ceil(num_threads).max(1);
     let band_bytes = band_rows * row_stride;
     let width = fb.width;
     let prepared_ref = &prepared;
 
     std::thread::scope(|s| {
-        for (band_idx, chunk) in fb.pixels.chunks_mut(band_bytes).enumerate() {
-            let y_offset = (band_idx * band_rows) as i32;
+        for (band_idx, chunk) in region_rows_slice.chunks_mut(band_bytes).enumerate() {
+            let y_offset = ry0 + (band_idx * band_rows) as i32;
             let rows_in_chunk = (chunk.len() / row_stride) as i32;
             let y_end = y_offset + rows_in_chunk;
             s.spawn(move || {

@@ -15,8 +15,8 @@ pub mod texture;
 pub const CRATE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub use diff::{
-    compute_diff, render_diff_montage, ControlBbox, ControlDiffStat, DiffConfig, DiffReport,
-    ErrorCluster, GlobalDiffMetrics,
+    compute_diff, render_diff_montage, ControlBbox, ControlDiffStat, DiffComponent, DiffConfig,
+    DiffReport, ErrorCluster, GlobalDiffMetrics,
 };
 pub use display_list::{
     flush_text_draw_origin, text_shadow_color, text_shadow_offset, ClipDirection, DisplayList,
@@ -30,8 +30,9 @@ pub use gui_data::{
     GUI_SCALE_MOBILE_MIN, GUI_SCALE_TABLE,
 };
 pub use rasterizer::{
-    apply_clip, apply_fill, apply_keep_ratio, compute_rotate_matrix, explain_pixel, rasterize,
-    rasterize_into, Framebuffer, PixelHit, PixelHitKind,
+    apply_clip, apply_fill, apply_keep_ratio, compute_display_list_dirty_rect,
+    compute_rotate_matrix, explain_pixel, rasterize, rasterize_into, rasterize_into_region,
+    Framebuffer, PixelHit, PixelHitKind,
 };
 pub use texture::{
     apply_sprite_material_tint, rgb_to_grayscale_luma, TextureId, TextureImage, TextureStore,

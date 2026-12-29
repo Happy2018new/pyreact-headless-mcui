@@ -12,14 +12,7 @@ class GameComponent(object):
         self._level_id = to_utf8_str(level_id)
 
     def _screen_info(self):
-        info = self._context.bridge.call("get_screen_info")
-        if not isinstance(info, dict):
-            return {
-                "phys_size": [1920.0, 1020.0],
-                "logical_size": [480.0, 255.0],
-                "gui_scale": 4.0,
-            }
-        return info
+        return self._context.get_screen_info()
 
     def GetScreenSize(self):
         """Return logical JsonUI screen ``(width, height)``."""

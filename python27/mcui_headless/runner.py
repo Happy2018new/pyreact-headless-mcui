@@ -140,11 +140,12 @@ class HeadlessSession(object):
         if safe_area_insets is not None:
             kwargs["safe_area_insets"] = [float(v) for v in safe_area_insets]
         info = self.bridge.call("set_viewport", **kwargs)
+        self._context.invalidate_screen_info_cache()
         self.fire_event("ScreenSizeChangedClientEvent", args={})
         return info
 
     def get_screen_info(self):
-        return self.bridge.call("get_screen_info")
+        return self._context.get_screen_info()
 
     def set_global_bindings(self, bindings, screen_id=None):
         kwargs = {"bindings": to_py2_native(bindings or {})}
@@ -295,7 +296,8 @@ class HeadlessSession(object):
 
     def diff_png(self, ref_png_path, montage_out_path=None,
                  actual_png_path=None, threshold=2, max_clusters=6,
-                 use_excluded_masks=True):
+                 use_excluded_masks=True, max_components=None,
+                 min_component_area=None, excluded_masks=None):
         kwargs = {
             "ref_png_path": to_utf8_str(ref_png_path),
             "threshold": int(threshold),
@@ -306,4 +308,10 @@ class HeadlessSession(object):
             kwargs["actual_png_path"] = to_utf8_str(actual_png_path)
         if montage_out_path is not None:
             kwargs["montage_out_path"] = to_utf8_str(montage_out_path)
+        if max_components is not None:
+            kwargs["max_components"] = int(max_components)
+        if min_component_area is not None:
+            kwargs["min_component_area"] = int(min_component_area)
+        if excluded_masks is not None:
+            kwargs["excluded_masks"] = excluded_masks
         return self.bridge.call("diff_png", **kwargs)

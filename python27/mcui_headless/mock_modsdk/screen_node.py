@@ -71,6 +71,7 @@ class ScreenNode(object):
             self._is_hud = False
 
         self._control_cache = {}
+        self._control_type_cache = {}
         self._button_callbacks = {}  # (path, kind) -> callback
         self._anim_callbacks = {}  # (path, anim_name) -> callback
         self._view_binders = []  # [{"func", "flags", "name", "screen_name"}]
@@ -121,35 +122,48 @@ class ScreenNode(object):
         if self._bridge is None:
             return None
         norm = normalize_control_path(path)
+        ctrl = self._control_cache.get(norm)
+        if ctrl is not None:
+            return ctrl
         exists = bool(
             self._bridge.call(
                 "has_control", screen_id=self._screen_id, path=norm
             )
         )
         if not exists:
-            self._control_cache.pop(norm, None)
             return None
-        ctrl = self._control_cache.get(norm)
-        if ctrl is None:
-            ctrl = BaseUIControl(self, norm)
-            self._control_cache[norm] = ctrl
+        ctrl = BaseUIControl(self, norm)
+        self._control_cache[norm] = ctrl
         return ctrl
 
     def Clone(self, templatePath, parentPath, newName, syncRefresh=True,
               forceUpdate=True):
         if self._bridge is None:
             return False
+        norm_parent = normalize_control_path(parentPath)
+        name_str = to_utf8_str(newName)
         ok = bool(
             self._bridge.call(
                 "clone_control",
                 screen_id=self._screen_id,
                 template_path=normalize_control_path(templatePath),
-                parent_path=normalize_control_path(parentPath),
-                new_name=to_utf8_str(newName),
+                parent_path=norm_parent,
+                new_name=name_str,
                 sync_refresh=bool(syncRefresh),
                 force_update=bool(forceUpdate),
             )
         )
+        if ok:
+            target_path = (
+                "/" + name_str
+                if norm_parent == "/"
+                else norm_parent + "/" + name_str
+            )
+            if (
+                target_path in self._control_cache
+                or target_path in self._control_type_cache
+            ):
+                self._purge_subtree_caches(target_path)
         return ok
 
     def RemoveChildControl(self, control):
@@ -168,9 +182,10 @@ class ScreenNode(object):
 
     def _purge_subtree_caches(self, root_path):
         prefix = root_path + "/"
-        for key in list(self._control_cache.keys()):
-            if key == root_path or key.startswith(prefix):
-                self._control_cache.pop(key, None)
+        for cache in (self._control_cache, self._control_type_cache):
+            for key in list(cache.keys()):
+                if key == root_path or key.startswith(prefix):
+                    cache.pop(key, None)
         for key in list(self._button_callbacks.keys()):
             p = key[0]
             if p == root_path or p.startswith(prefix):
@@ -188,6 +203,32 @@ class ScreenNode(object):
             for key in list(cache.keys()):
                 p = key[0]
                 if p == root_path or p.startswith(prefix):
+                    cache.pop(key, None)
+
+    def _purge_descendant_caches(self, root_path):
+        """Purge cached descendants strictly under ``root_path`` (e.g. after Grid refresh)."""
+        prefix = "/" if root_path == "/" else root_path + "/"
+        for cache in (self._control_cache, self._control_type_cache):
+            for key in list(cache.keys()):
+                if key != root_path and key.startswith(prefix):
+                    cache.pop(key, None)
+        for key in list(self._button_callbacks.keys()):
+            p = key[0]
+            if p != root_path and p.startswith(prefix):
+                self._button_callbacks.pop(key, None)
+        for key in list(self._anim_callbacks.keys()):
+            p = key[0]
+            if p != root_path and p.startswith(prefix):
+                self._anim_callbacks.pop(key, None)
+        for cache in (self._max_size_cache, self._min_size_cache,
+                      self._stack_orientation_cache):
+            for key in list(cache.keys()):
+                if key != root_path and key.startswith(prefix):
+                    cache.pop(key, None)
+        for cache in (self._full_size_cache, self._full_pos_cache):
+            for key in list(cache.keys()):
+                p = key[0]
+                if p != root_path and p.startswith(prefix):
                     cache.pop(key, None)
 
     def UpdateScreen(self, forceUpdate=True):
@@ -409,6 +450,7 @@ class ScreenNode(object):
 
     def _clear_internal_state(self):
         self._control_cache.clear()
+        self._control_type_cache.clear()
         self._button_callbacks.clear()
         self._anim_callbacks.clear()
         del self._view_binders[:]

@@ -313,6 +313,7 @@ class InMemoryMockTransport(object):
                     "global": {"diff_pixels": 0, "diff_ratio": 0.0},
                     "worst_controls": [],
                     "clusters": [],
+                    "components": [],
                     "montage_path": req.get("montage_out_path"),
                 },
             }
@@ -1475,6 +1476,90 @@ class TestMockModSDKLifecycle(unittest.TestCase):
             self.assertEqual(pyreact.navigator.depth, 0)
         finally:
             sess.close()
+
+    def test_ffi_caches_screen_info_control_lookup_and_type_invalidation(self):
+        import mod.client.extraClientApi as clientApi
+
+        def _count_op(op_name):
+            return sum(1 for r in self.transport.call_log if r.get("op") == op_name)
+
+        # 1. GameComponent._screen_info() caches get_screen_info across repeated reads
+        game = clientApi.GetEngineCompFactory().CreateGame(clientApi.GetLevelId())
+        del self.transport.call_log[:]
+        for _ in range(25):
+            self.assertEqual(game.GetScreenSize(), (480.0, 255.0))
+            self.assertEqual(game.GetScreenViewInfo(), (1920.0, 1020.0, 0.0, 0.0))
+        self.assertEqual(_count_op("get_screen_info"), 1)
+
+        # Viewport change MUST invalidate _screen_info_cache immediately
+        self.session.set_viewport(1280, 720, gui_scale=2.0)
+        self.assertEqual(game.GetScreenSize(), (640.0, 360.0))
+        self.assertEqual(game.GetScreenViewInfo(), (1280.0, 720.0, 0.0, 0.0))
+        self.assertEqual(_count_op("get_screen_info"), 2)
+
+        # Direct bridge.create_engine() MUST also invalidate _screen_info_cache
+        self.session.bridge.create_engine({})
+        self.assertEqual(game.GetScreenSize(), (640.0, 360.0))
+        self.assertEqual(_count_op("get_screen_info"), 3)
+
+        # 2. ScreenNode.GetBaseUIControl caches hits (0 repeat has_control) and
+        #    BaseUIControl caches control type string (0 repeat get_control_type)
+        ScreenNodeCls = clientApi.GetScreenNodeCls()
+        clientApi.RegisterUI("TestNs", "cache_scr", ScreenNodeCls, "PyreactBase.navigatorScreen00")
+        scr = clientApi.PushScreen("TestNs", "cache_scr", {})
+        del self.transport.call_log[:]
+
+        c1 = scr.GetBaseUIControl("/root/image_tmpl")
+        for _ in range(20):
+            self.assertIs(scr.GetBaseUIControl("/root/image_tmpl"), c1)
+        self.assertEqual(_count_op("has_control"), 1)
+
+        for _ in range(20):
+            img = c1.asImage()
+            self.assertIsNotNone(img)
+            self.assertIsNone(img.asLabel())
+            self.assertIsNone(c1.asScrollView())
+        self.assertEqual(_count_op("get_control_type"), 1)
+
+        # 3. RemoveChildControl purges both _control_cache and _control_type_cache
+        self.assertTrue(scr.Clone("/root/image_tmpl", "/root", "ephem", False, False))
+        ephem = scr.GetBaseUIControl("/root/ephem")
+        self.assertIsNotNone(ephem.asImage())
+        self.assertTrue(scr.RemoveChildControl(ephem))
+        self.assertIsNone(scr.GetBaseUIControl("/root/ephem"))
+
+        # 4. SetGridDimension / SetStackGridItemCount purge descendant caches under grid
+        grid_ctrl = scr.GetBaseUIControl("/root/grid_tmpl").asGrid()
+        self.assertTrue(scr.Clone("/root/panel_tmpl", "/root/grid_tmpl", "cell_0", False, False))
+        self.assertIsNotNone(scr.GetBaseUIControl("/root/grid_tmpl/cell_0"))
+        self.assertIn("/root/grid_tmpl/cell_0", scr._control_cache)
+        grid_ctrl.SetGridDimension((2, 2))
+        self.assertNotIn("/root/grid_tmpl/cell_0", scr._control_cache)
+        self.assertIn("/root/grid_tmpl", scr._control_cache)
+
+        self.assertIsNotNone(scr.GetBaseUIControl("/root/grid_tmpl/cell_0"))
+        grid_ctrl.SetStackGridItemCount(4)
+        self.assertNotIn("/root/grid_tmpl/cell_0", scr._control_cache)
+
+        # 5. NativeBridge fast typed get_position & get_visible via real compiled DLL
+        with NativeBridge(config={"phys_width": 640, "phys_height": 360, "gui_scale": 2.0}) as nb:
+            nb.call(
+                "register_ui_animations",
+                json_str='{"namespace":"ft","scr":{"type":"screen","controls":[{"box":{"type":"panel","size":[10,10]}}]}}',
+                overwrite=True,
+            )
+            nb.call(
+                "create_screen",
+                screen_id="s0",
+                screen_def="ft.scr",
+                is_hud=False,
+                push=True,
+            )
+            self.assertTrue(nb.set_position("s0", "/box", 13.5, 27.25))
+            self.assertEqual(nb.get_position("s0", "/box"), (13.5, 27.25))
+            self.assertTrue(nb.get_visible("s0", "/box"))
+            self.assertTrue(nb.set_visible("s0", "/box", False, False))
+            self.assertFalse(nb.get_visible("s0", "/box"))
 
 
 if __name__ == "__main__":

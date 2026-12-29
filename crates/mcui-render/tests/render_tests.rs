@@ -1,11 +1,12 @@
 //! Comprehensive white-box verification tests for `mcui-render`.
 
 use mcui_render::{
-    compute_diff, explain_pixel, flush_text_draw_origin, rasterize, rasterize_into,
-    render_diff_montage, text_shadow_color, text_shadow_offset, ClipDirection, ControlBbox,
-    DiffConfig, DisplayList, ExcludedRect, Framebuffer, GlyphQuadCmd, GuiData, NineSliceMode,
-    PixelHitKind, PlaceholderDrawCmd, RenderBatch, SpriteDrawCmd, SpriteMaterial, TextureImage,
-    TextureStore, TiledMode, WrapMode, GUI_SCALE_MOBILE_MIN, GUI_SCALE_TABLE,
+    compute_diff, compute_display_list_dirty_rect, explain_pixel, flush_text_draw_origin,
+    rasterize, rasterize_into, rasterize_into_region, render_diff_montage, text_shadow_color,
+    text_shadow_offset, ClipDirection, ControlBbox, DiffConfig, DisplayList, ExcludedRect,
+    Framebuffer, GlyphQuadCmd, GuiData, NineSliceMode, PixelHitKind, PlaceholderDrawCmd,
+    RenderBatch, SpriteDrawCmd, SpriteMaterial, TextureImage, TextureStore, TiledMode, WrapMode,
+    GUI_SCALE_MOBILE_MIN, GUI_SCALE_TABLE,
 };
 
 fn approx_eq(a: f32, b: f32, eps: f32) -> bool {
@@ -1145,4 +1146,170 @@ fn test_diff_exact_1to1_montage_zero_error_and_alpha_flag() {
     assert_eq!(id1, id2);
     assert_eq!(store.get(id1).unwrap().width, 32);
     let _ = std::fs::remove_file(&tmp_path);
+}
+
+#[test]
+fn test_diff_8_connected_components_synthetic_rectangles() {
+    let w = 128u32;
+    let h = 96u32;
+    let reference = Framebuffer::with_clear_color(w, h, [20, 30, 40, 255]);
+    let mut actual = reference.clone();
+
+    // Block A: 4x4 mismatch at (10..14, 20..24), delta = 100
+    for y in 20..24 {
+        for x in 10..14 {
+            actual.set_pixel(x, y, [120, 30, 40, 255]);
+        }
+    }
+    // Block B: 4x4 mismatch at (70..74, 50..54), delta = 200
+    for y in 50..54 {
+        for x in 70..74 {
+            actual.set_pixel(x, y, [20, 230, 40, 255]);
+        }
+    }
+    // Tiny 2x1 noise (< min_component_area=4): must be filtered out of `components`!
+    actual.set_pixel(100, 10, [255, 30, 40, 255]);
+    actual.set_pixel(101, 10, [255, 30, 40, 255]);
+
+    // Diagonal 5-pixel chain at (40,40)..(44,44): proves true 8-connectivity (area=5, 5x5 bbox)!
+    for k in 0..5u32 {
+        actual.set_pixel(40 + k, 40 + k, [20, 30, 140, 255]);
+    }
+
+    // Excluded 6x6 block at (80..86, 10..16): must be ignored!
+    for y in 10..16 {
+        for x in 80..86 {
+            actual.set_pixel(x, y, [255, 255, 255, 255]);
+        }
+    }
+    let excluded = vec![ExcludedRect {
+        control_path: "/root/excluded_3d".into(),
+        renderer: "ItemRenderer".into(),
+        rect_phys: [80, 10, 6, 6],
+    }];
+
+    // Topmost control matching: /root/bg is below /root/panel/btn_b
+    let bboxes = vec![
+        ControlBbox {
+            control_id: 1,
+            control_path: "/root/bg".into(),
+            rect_phys: [0, 0, w, h],
+        },
+        ControlBbox {
+            control_id: 2,
+            control_path: "/root/panel/btn_a".into(),
+            rect_phys: [8, 18, 10, 10],
+        },
+        ControlBbox {
+            control_id: 3,
+            control_path: "/root/panel/btn_b".into(),
+            rect_phys: [68, 48, 12, 12],
+        },
+    ];
+
+    let cfg = DiffConfig {
+        channel_threshold: 0,
+        ..Default::default()
+    };
+    let report = compute_diff(&actual, &reference, &excluded, &bboxes, &cfg).unwrap();
+
+    // Expect 3 components sorted by area desc, then max_delta desc:
+    // 1. Block B (area=16, max_delta=200) at (70, 50, 4, 4) -> /root/panel/btn_b
+    // 2. Block A (area=16, max_delta=100) at (10, 20, 4, 4) -> /root/panel/btn_a
+    // 3. Diagonal chain (area=5, max_delta=100) at (40, 40, 5, 5) -> /root/bg
+    assert_eq!(report.components.len(), 3);
+
+    let c0 = &report.components[0];
+    assert_eq!((c0.x, c0.y, c0.w, c0.h, c0.area), (70, 50, 4, 4, 16));
+    assert_eq!(c0.max_delta, 200);
+    assert!((c0.mean_delta - 200.0).abs() < 1e-4);
+    assert_eq!(c0.control_path.as_deref(), Some("/root/panel/btn_b"));
+
+    let c1 = &report.components[1];
+    assert_eq!((c1.x, c1.y, c1.w, c1.h, c1.area), (10, 20, 4, 4, 16));
+    assert_eq!(c1.max_delta, 100);
+    assert!((c1.mean_delta - 100.0).abs() < 1e-4);
+    assert_eq!(c1.control_path.as_deref(), Some("/root/panel/btn_a"));
+
+    let c2 = &report.components[2];
+    assert_eq!((c2.x, c2.y, c2.w, c2.h, c2.area), (40, 40, 5, 5, 5));
+    assert_eq!(c2.max_delta, 100);
+    assert_eq!(c2.control_path.as_deref(), Some("/root/bg"));
+}
+
+#[test]
+fn test_dirty_rect_region_rasterize_bit_exact_with_full() {
+    let mut store = TextureStore::new();
+    let tex_id = store.insert(make_nineslice_texture(16, 16, 4, 4, 4, 4));
+    let gui = GuiData::new(256, 160, 2.0);
+    let bg = [18, 22, 26, 255];
+
+    let build_dl = |moved_x: f32, tint: [f32; 4], show_overlay: bool| {
+        let mut dl = DisplayList::new();
+        // Background panel
+        dl.push_sprite(SpriteDrawCmd::solid([0.1, 0.15, 0.2, 1.0], [0.0, 0.0], [128.0, 80.0]));
+        // Nine-slice sprite
+        dl.push_sprite(SpriteDrawCmd {
+            control_id: 2,
+            control_path: "/ns".into(),
+            pos: [moved_x, 10.0],
+            size: [30.0, 24.0],
+            texture_id: Some(tex_id),
+            color: tint,
+            nineslice: NineSliceMode::Bedrock {
+                slices_ltrb: [4.0, 4.0, 4.0, 4.0],
+                base_size: None,
+                tiled: false,
+            },
+            ..Default::default()
+        });
+        // Semi-transparent rotated overlay intersecting /ns
+        if show_overlay {
+            dl.push_sprite(SpriteDrawCmd {
+                control_id: 3,
+                control_path: "/rot".into(),
+                pos: [24.0, 14.0],
+                size: [20.0, 14.0],
+                color: [1.0, 0.8, 0.1, 0.45],
+                rotate_angle_deg: 25.0,
+                rotate_pivot: [0.5, 0.5],
+                ..Default::default()
+            });
+        }
+        // Italic glyph on top
+        dl.push_glyph(GlyphQuadCmd {
+            control_id: 4,
+            control_path: "/lbl".into(),
+            pos: [20.0, 16.0],
+            size: [6.0, 10.0],
+            italic_shear_px: 1.5,
+            color: [1.0, 1.0, 1.0, 0.9],
+            glyph_w: 2,
+            glyph_h: 2,
+            is_rgba: false,
+            pixels: vec![255, 180, 120, 255],
+            bilinear: true,
+            ..Default::default()
+        });
+        dl
+    };
+
+    let dl0 = build_dl(12.0, [1.0, 1.0, 1.0, 1.0], true);
+    let mut fb_inc = Framebuffer::with_clear_color(gui.phys_w, gui.phys_h, bg);
+    rasterize_into(&dl0, &store, &gui, &mut fb_inc);
+
+    // Unchanged display list -> dirty rect is None
+    assert_eq!(compute_display_list_dirty_rect(&dl0, &dl0, &store, &gui), None);
+
+    // Mutate position, tint, and remove overlay -> incremental region rasterization MUST match full 0 LSB!
+    let dl1 = build_dl(22.0, [0.8, 0.9, 1.0, 0.85], false);
+    let dirty = compute_display_list_dirty_rect(&dl0, &dl1, &store, &gui).expect("expected dirty rect");
+    assert!(dirty[2] < gui.phys_w && dirty[3] < gui.phys_h);
+    fb_inc.clear_region(dirty[0], dirty[1], dirty[2], dirty[3], bg);
+    rasterize_into_region(&dl1, &store, &gui, &mut fb_inc, dirty);
+
+    let mut fb_full = Framebuffer::with_clear_color(gui.phys_w, gui.phys_h, bg);
+    rasterize_into(&dl1, &store, &gui, &mut fb_full);
+
+    assert_eq!(fb_inc.pixels, fb_full.pixels);
 }

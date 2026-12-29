@@ -932,4 +932,223 @@ mod tests {
             Some([320.0 - 16.0 - 12.0, 180.0 - 10.0 - 8.0])
         );
     }
+
+    #[test]
+    fn test_dirty_rect_rasterize_bit_exact() {
+        let ui = r#"{
+            "namespace": "dirtytest",
+            "scr": {
+                "type": "screen",
+                "controls": [
+                    {
+                        "backdrop": {
+                            "type": "image",
+                            "texture": "",
+                            "color": [0.12, 0.14, 0.18, 1.0],
+                            "size": ["100%", "100%"],
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "layer": 0
+                        }
+                    },
+                    {
+                        "static_left": {
+                            "type": "image",
+                            "texture": "",
+                            "color": [0.3, 0.5, 0.7, 1.0],
+                            "size": [60, 140],
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "offset": [8, 20],
+                            "layer": 1
+                        }
+                    },
+                    {
+                        "clip_host": {
+                            "type": "panel",
+                            "size": [120, 80],
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "offset": [100, 30],
+                            "clips_children": true,
+                            "layer": 2,
+                            "controls": [
+                                {
+                                    "card": {
+                                        "type": "image",
+                                        "texture": "",
+                                        "color": [0.9, 0.2, 0.2, 0.75],
+                                        "size": [40, 28],
+                                        "anchor_from": "top_left",
+                                        "anchor_to": "top_left",
+                                        "offset": [10, 12],
+                                        "layer": 1
+                                    }
+                                },
+                                {
+                                    "badge": {
+                                        "type": "image",
+                                        "texture": "",
+                                        "color": [0.2, 0.9, 0.3, 0.6],
+                                        "size": [24, 16],
+                                        "anchor_from": "top_left",
+                                        "anchor_to": "top_left",
+                                        "offset": [30, 20],
+                                        "layer": 2
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        }"#;
+        let bg = [16, 18, 20, 255];
+        let mut eng = engine_with_ui(ui, "dirtytest.scr");
+
+        // Initial full render
+        let m0 = eng.render_rgba_fast(false, bg, false);
+        assert_eq!(m0.dirty, 2);
+        assert_eq!((m0.rx, m0.ry, m0.rw, m0.rh), (0, 0, 640, 360));
+
+        // Unchanged frame -> dirty=0 immediately
+        let m_idle = eng.render_rgba_fast(false, bg, false);
+        assert_eq!(m_idle.dirty, 0);
+        assert_eq!(m_idle.len, 0);
+
+        let verify_step = |eng: &mut UiEngine, label: &str| {
+            let m_dirty = eng.render_rgba_fast(false, bg, false);
+            assert_eq!(m_dirty.dirty, 1, "{}: expected partial dirty=1", label);
+            assert!(
+                (m_dirty.rw as u64) * (m_dirty.rh as u64) * 100 < 640u64 * 360u64 * 70,
+                "{}: dirty rect should be < 70% of screen",
+                label
+            );
+            let patch = eng.last_patch_rgba.clone();
+            let fb_dirty = eng.last_framebuffer.clone().unwrap();
+
+            let m_full = eng.render_rgba_fast(false, bg, true);
+            assert_eq!(m_full.dirty, 2);
+            let fb_full = eng.last_framebuffer.clone().unwrap();
+
+            let diff_bytes = fb_dirty
+                .pixels
+                .iter()
+                .zip(fb_full.pixels.iter())
+                .filter(|(a, b)| a != b)
+                .count();
+            assert_eq!(
+                diff_bytes, 0,
+                "{}: dirty-rect framebuffer must have 0 differing bytes vs force_full",
+                label
+            );
+
+            // Also verify extracted patch bytes match exact sub-rect of full framebuffer.
+            let mut expected_patch = Vec::with_capacity(patch.len());
+            let stride = (fb_full.width as usize) * 4;
+            let x_off = (m_dirty.rx as usize) * 4;
+            let row_bytes = (m_dirty.rw as usize) * 4;
+            for y in m_dirty.ry..(m_dirty.ry + m_dirty.rh) {
+                let start = (y as usize) * stride + x_off;
+                expected_patch.extend_from_slice(&fb_full.pixels[start..start + row_bytes]);
+            }
+            assert_eq!(
+                patch, expected_patch,
+                "{}: extracted patch must be bit-exact with full framebuffer sub-rect",
+                label
+            );
+        };
+
+        // 1. Mutate color of semi-transparent /clip_host/card
+        eng.handle_rpc_value(&json!({
+            "op": "set_sprite_color",
+            "screen_id": "main",
+            "path": "/clip_host/card",
+            "color": [0.1, 0.7, 0.95]
+        }))
+        .unwrap();
+        verify_step(&mut eng, "color mutation");
+
+        // 2. Mutate position of /clip_host/card (overlapping /badge AND crossing clip edge)
+        assert!(eng.fast_set_position("main", "/clip_host/card", 92.0, 22.0));
+        verify_step(&mut eng, "position mutation");
+
+        // 3. Mutate visibility of /clip_host/badge (hide then re-show)
+        assert!(eng.fast_set_visible("main", "/clip_host/badge", false, true));
+        verify_step(&mut eng, "hide badge");
+
+        assert!(eng.fast_set_visible("main", "/clip_host/badge", true, true));
+        verify_step(&mut eng, "show badge");
+
+        // Also check fast_get_position and fast_get_visible helpers
+        assert_eq!(eng.fast_get_position("main", "/clip_host/card"), Some([92.0, 22.0]));
+        assert_eq!(eng.fast_get_visible("main", "/clip_host/badge"), Some(true));
+    }
+
+    #[test]
+    fn test_diff_png_rpc_returns_connected_components() {
+        let ui = r#"{
+            "namespace": "difftest",
+            "scr": {
+                "type": "screen",
+                "controls": [
+                    {
+                        "panel_a": {
+                            "type": "image",
+                            "texture": "",
+                            "color": [0.2, 0.2, 0.2, 1.0],
+                            "size": [40, 40],
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "offset": [10, 10]
+                        }
+                    },
+                    {
+                        "panel_b": {
+                            "type": "image",
+                            "texture": "",
+                            "color": [0.2, 0.2, 0.2, 1.0],
+                            "size": [40, 40],
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "offset": [100, 10]
+                        }
+                    }
+                ]
+            }
+        }"#;
+        let mut eng = engine_with_ui(ui, "difftest.scr");
+        let tmp_ref = std::env::temp_dir().join("mcui_core_diff_comp_ref.png");
+        let tmp_ref_str = tmp_ref.to_string_lossy().into_owned();
+        eng.handle_rpc_value(&json!({"op": "render_png", "out_path": tmp_ref_str}))
+            .unwrap();
+
+        // Mutate only /panel_b color and re-render via render_rgba_fast
+        eng.handle_rpc_value(&json!({
+            "op": "set_sprite_color",
+            "screen_id": "main",
+            "path": "/panel_b",
+            "color": [0.9, 0.1, 0.1]
+        }))
+        .unwrap();
+        let meta = eng.render_rgba_fast(false, [0, 0, 0, 255], false);
+        assert_eq!(meta.dirty, 1);
+
+        let diff = eng
+            .handle_rpc_value(&json!({
+                "op": "diff_png",
+                "ref_png_path": tmp_ref_str,
+                "threshold": 0
+            }))
+            .unwrap();
+        let comps = diff["components"].as_array().expect("components array");
+        assert_eq!(comps.len(), 1);
+        assert_eq!(comps[0]["x"], json!(200));
+        assert_eq!(comps[0]["y"], json!(20));
+        assert_eq!(comps[0]["w"], json!(80));
+        assert_eq!(comps[0]["h"], json!(80));
+        assert_eq!(comps[0]["area"], json!(6400));
+        assert_eq!(comps[0]["control_path"], json!("/panel_b"));
+        let _ = std::fs::remove_file(&tmp_ref);
+    }
 }

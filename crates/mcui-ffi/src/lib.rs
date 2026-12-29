@@ -251,6 +251,66 @@ pub unsafe extern "C" fn mcui_get_size(
     res.unwrap_or(0)
 }
 
+/// Fast hot-path typed helper: `BaseUIControl.GetPosition()`.
+///
+/// # Safety
+/// `handle`, `screen_id`, `path`, `out_x`, and `out_y` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_get_position(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    out_x: *mut f32,
+    out_y: *mut f32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() || out_x.is_null() || out_y.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &*(handle as *const UiEngine);
+        if let Some([x, y]) = engine.fast_get_position(sid, p) {
+            *out_x = x;
+            *out_y = y;
+            1
+        } else {
+            0
+        }
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `BaseUIControl.GetVisible()`.
+///
+/// # Safety
+/// `handle`, `screen_id`, `path`, and `out_visible` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_get_visible(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    out_visible: *mut i32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() || out_visible.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &*(handle as *const UiEngine);
+        if let Some(vis) = engine.fast_get_visible(sid, p) {
+            *out_visible = i32::from(vis);
+            1
+        } else {
+            0
+        }
+    }));
+    res.unwrap_or(0)
+}
+
 /// Fast hot-path typed helper: `BaseUIControl.GetGlobalPosition()`.
 ///
 /// # Safety
@@ -423,6 +483,26 @@ mod tests {
                 1
             );
             assert_eq!((gx, gy), (7.0, 9.0));
+
+            let (mut px, mut py) = (0.0_f32, 0.0_f32);
+            assert_eq!(
+                mcui_get_position(handle, sid.as_ptr(), path.as_ptr(), &mut px, &mut py),
+                1
+            );
+            assert_eq!((px, py), (7.0, 9.0));
+
+            let mut vis = -1i32;
+            assert_eq!(
+                mcui_get_visible(handle, sid.as_ptr(), path.as_ptr(), &mut vis),
+                1
+            );
+            assert_eq!(vis, 1);
+            assert_eq!(mcui_set_visible(handle, sid.as_ptr(), path.as_ptr(), 0, 0), 1);
+            assert_eq!(
+                mcui_get_visible(handle, sid.as_ptr(), path.as_ptr(), &mut vis),
+                1
+            );
+            assert_eq!(vis, 0);
 
             mcui_engine_free(handle);
         }

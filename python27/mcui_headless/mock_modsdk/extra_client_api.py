@@ -101,6 +101,32 @@ class ModSDKContext(object):
         self._systems = {}  # (ns, sys_name) -> ClientSystem
         self._pending_screen_init = None
         self._screen_seq = 0
+        self._screen_info_cache = None
+        self._screen_info_gen = -1
+
+    def get_screen_info(self):
+        """Return cached screen info, querying native engine only after viewport/engine changes."""
+        bridge_gen = getattr(self.bridge, "_viewport_gen", None)
+        if (
+            self._screen_info_cache is not None
+            and self._screen_info_gen == bridge_gen
+        ):
+            return self._screen_info_cache
+        info = self.bridge.call("get_screen_info")
+        if not isinstance(info, dict):
+            return {
+                "phys_size": [1920.0, 1020.0],
+                "logical_size": [480.0, 255.0],
+                "gui_scale": 4.0,
+            }
+        self._screen_info_cache = info
+        self._screen_info_gen = getattr(self.bridge, "_viewport_gen", None)
+        return info
+
+    def invalidate_screen_info_cache(self):
+        """Invalidate cached ``get_screen_info`` snapshot."""
+        self._screen_info_cache = None
+        self._screen_info_gen = -1
 
     def _default_env_vars(self):
         return {
@@ -410,6 +436,7 @@ class ModSDKContext(object):
                 pass
         self._systems.clear()
         self.event_bus.clear()
+        self.invalidate_screen_info_cache()
 
 
 def build_extra_client_api_module(get_context):

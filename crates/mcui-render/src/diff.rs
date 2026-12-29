@@ -38,6 +38,12 @@ pub struct DiffConfig {
     pub include_alpha: bool,
     /// Maximum number of 4-connected error clusters kept in `DiffReport::clusters` (worst-first).
     pub max_clusters: usize,
+    /// Maximum number of 8-connected mismatch components kept in `DiffReport::components`
+    /// (sorted by `area` descending; default `32`).
+    pub max_components: usize,
+    /// Minimum pixel area for a connected component to be included in `DiffReport::components`
+    /// (default `4`).
+    pub min_component_area: u32,
     /// Number of worst clusters/controls rendered as 4× zoomed crop rows in the montage PNG.
     pub montage_top_k: usize,
     /// Integer nearest-neighbor zoom factor for crop panels (default `4`).
@@ -59,6 +65,8 @@ impl Default for DiffConfig {
             channel_threshold: 2,
             include_alpha: true,
             max_clusters: 64,
+            max_components: 32,
+            min_component_area: 4,
             montage_top_k: 6,
             montage_zoom: 4,
             montage_crop_pad: 8,
@@ -125,6 +133,19 @@ pub struct ErrorCluster {
     pub overlapping_controls: Vec<String>,
 }
 
+/// An 8-connected component of mismatched non-excluded pixels (`max_channel_delta > threshold`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DiffComponent {
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+    pub area: u32,
+    pub max_delta: u8,
+    pub mean_delta: f32,
+    pub control_path: Option<String>,
+}
+
 /// Full structured diff report returned by [`compute_diff`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DiffReport {
@@ -133,10 +154,31 @@ pub struct DiffReport {
     pub control_stats: Vec<ControlDiffStat>,
     /// 4-connected mismatch clusters sorted worst-first (`max_delta` desc, `pixel_count` desc).
     pub clusters: Vec<ErrorCluster>,
+    /// 8-connected mismatch components (`area >= min_component_area`) sorted by `area` descending.
+    pub components: Vec<DiffComponent>,
     /// Exclusion masks that were honored during evaluation.
     pub excluded_masks: Vec<ExcludedRect>,
     /// Mismatch threshold used (`max_ch_delta > threshold`).
     pub threshold: u8,
+}
+
+#[inline]
+fn point_in_rect(px: u32, py: u32, r: [u32; 4]) -> bool {
+    r[2] > 0
+        && r[3] > 0
+        && px >= r[0]
+        && px < r[0].saturating_add(r[2])
+        && py >= r[1]
+        && py < r[1].saturating_add(r[3])
+}
+
+#[inline]
+fn find_topmost_control(control_bboxes: &[ControlBbox], px: u32, py: u32) -> Option<String> {
+    control_bboxes
+        .iter()
+        .rev()
+        .find(|cb| point_in_rect(px, py, cb.rect_phys))
+        .map(|cb| cb.control_path.clone())
 }
 
 #[inline]
@@ -482,10 +524,116 @@ pub fn compute_diff(
         c.id = i;
     }
 
+    // Fast 8-connected component clustering over all mismatched non-excluded pixels.
+    let mut visited8 = vec![0u8; total_usize];
+    let mut stack8: Vec<(u32, u32)> = Vec::new();
+    let mut components: Vec<DiffComponent> = Vec::new();
+
+    for sy in 0..h {
+        let srow = (sy as usize) * w_usize;
+        for sx in 0..w {
+            let sidx = srow + (sx as usize);
+            if visited8[sidx] != 0
+                || excluded[sidx] != 0
+                || max_deltas[sidx] <= config.channel_threshold
+            {
+                continue;
+            }
+
+            visited8[sidx] = 1;
+            stack8.clear();
+            stack8.push((sx, sy));
+
+            let mut min_x = sx;
+            let mut max_x = sx;
+            let mut min_y = sy;
+            let mut max_y = sy;
+            let mut area: u32 = 0;
+            let mut peak_d: u8 = 0;
+            let mut sum_d: u64 = 0;
+
+            while let Some((x, y)) = stack8.pop() {
+                let idx = (y as usize) * w_usize + (x as usize);
+                let d = max_deltas[idx];
+                area = area.saturating_add(1);
+                sum_d += d as u64;
+                if d > peak_d {
+                    peak_d = d;
+                }
+                if x < min_x {
+                    min_x = x;
+                }
+                if x > max_x {
+                    max_x = x;
+                }
+                if y < min_y {
+                    min_y = y;
+                }
+                if y > max_y {
+                    max_y = y;
+                }
+
+                let y_lo = y.saturating_sub(1);
+                let y_hi = (y + 1).min(h - 1);
+                let x_lo = x.saturating_sub(1);
+                let x_hi = (x + 1).min(w - 1);
+                for ny in y_lo..=y_hi {
+                    let nrow = (ny as usize) * w_usize;
+                    for nx in x_lo..=x_hi {
+                        if nx == x && ny == y {
+                            continue;
+                        }
+                        let nidx = nrow + (nx as usize);
+                        if visited8[nidx] == 0
+                            && excluded[nidx] == 0
+                            && max_deltas[nidx] > config.channel_threshold
+                        {
+                            visited8[nidx] = 1;
+                            stack8.push((nx, ny));
+                        }
+                    }
+                }
+            }
+
+            if area < config.min_component_area {
+                continue;
+            }
+            let comp_w = max_x - min_x + 1;
+            let comp_h = max_y - min_y + 1;
+            let cx = min_x + comp_w / 2;
+            let cy = min_y + comp_h / 2;
+            let control_path = find_topmost_control(control_bboxes, cx, cy)
+                .or_else(|| find_topmost_control(control_bboxes, sx, sy));
+
+            components.push(DiffComponent {
+                x: min_x,
+                y: min_y,
+                w: comp_w,
+                h: comp_h,
+                area,
+                max_delta: peak_d,
+                mean_delta: ((sum_d as f64) / (area as f64)) as f32,
+                control_path,
+            });
+        }
+    }
+
+    components.sort_by(|a, b| {
+        b.area
+            .cmp(&a.area)
+            .then_with(|| b.max_delta.cmp(&a.max_delta))
+            .then_with(|| a.y.cmp(&b.y))
+            .then_with(|| a.x.cmp(&b.x))
+    });
+    if config.max_components > 0 && components.len() > config.max_components {
+        components.truncate(config.max_components);
+    }
+
     Ok(DiffReport {
         global,
         control_stats,
         clusters,
+        components,
         excluded_masks: excluded_masks.to_vec(),
         threshold: config.channel_threshold,
     })

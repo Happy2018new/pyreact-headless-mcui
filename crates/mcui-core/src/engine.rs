@@ -13,9 +13,9 @@ use mcui_json::{
     default_env_vars, LangTable, ResourcePackStack, SoundDefinitions, UiRegistry,
 };
 use mcui_render::{
-    compute_diff, explain_pixel, rasterize_into, render_diff_montage, ClipDirection, ControlBbox,
-    DiffConfig, DisplayList, ExcludedRect, Framebuffer, GuiData, NineSliceMode, PixelHitKind,
-    TextureStore,
+    compute_diff, compute_display_list_dirty_rect, explain_pixel, rasterize_into,
+    rasterize_into_region, render_diff_montage, ClipDirection, ControlBbox, DiffConfig,
+    DisplayList, ExcludedRect, Framebuffer, GuiData, NineSliceMode, PixelHitKind, TextureStore,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -302,6 +302,7 @@ pub struct UiEngine {
     pub last_framebuffer: Option<Framebuffer>,
     pub last_excluded_masks: Vec<ExcludedRect>,
     pub last_dl_fingerprint: Option<u64>,
+    pub last_render_state: Option<(u32, u32, u32, [u8; 4], bool)>,
     pub last_patch_rgba: Vec<u8>,
 }
 
@@ -360,6 +361,7 @@ impl UiEngine {
             last_framebuffer: None,
             last_excluded_masks: Vec::new(),
             last_dl_fingerprint: None,
+            last_render_state: None,
             last_patch_rgba: Vec::new(),
         };
         engine.sync_default_global_bindings();
@@ -394,6 +396,7 @@ impl UiEngine {
             last_framebuffer: None,
             last_excluded_masks: Vec::new(),
             last_dl_fingerprint: None,
+            last_render_state: None,
             last_patch_rgba: Vec::new(),
         };
         engine.sync_default_global_bindings();
@@ -819,11 +822,19 @@ impl UiEngine {
 
         let width = fb.width;
         let height = fb.height;
+        let fp = compute_display_list_fingerprint(&dl, &self.gui_data, bg_rgba, draw_placeholders);
         self.last_display_list = Some(dl);
         self.last_bboxes = bboxes;
         self.last_framebuffer = Some(fb);
         self.last_excluded_masks = excluded.clone();
-        self.last_dl_fingerprint = None;
+        self.last_dl_fingerprint = Some(fp);
+        self.last_render_state = Some((
+            width,
+            height,
+            norm_f32_bits(self.gui_data.gui_scale),
+            bg_rgba,
+            draw_placeholders,
+        ));
 
         Ok(json!({
             "width": width,
@@ -834,7 +845,7 @@ impl UiEngine {
         }))
     }
 
-    /// Fast in-memory RGBA render with display-list fingerprinting and dirty-rect delta tracking.
+    /// Fast in-memory RGBA render with command-level dirty-rect scissor rasterization.
     pub fn render_rgba_fast(
         &mut self,
         draw_placeholders: bool,
@@ -844,152 +855,136 @@ impl UiEngine {
         let (dl, bboxes, _, _) = self.build_current_display_list(draw_placeholders);
         let w = self.gui_data.phys_w;
         let h = self.gui_data.phys_h;
-        let fp = compute_display_list_fingerprint(&dl, &self.gui_data, bg_rgba, draw_placeholders);
+        let excluded = dl.collect_excluded_masks(&self.gui_data);
+        let cur_state = (
+            w,
+            h,
+            norm_f32_bits(self.gui_data.gui_scale),
+            bg_rgba,
+            draw_placeholders,
+        );
 
-        if !force_full
-            && self.last_dl_fingerprint == Some(fp)
+        let expected_bytes = (w as usize).saturating_mul(h as usize).saturating_mul(4);
+        let can_incremental = !force_full
+            && w > 0
+            && h > 0
+            && self.last_render_state == Some(cur_state)
+            && self.last_display_list.is_some()
             && self
                 .last_framebuffer
                 .as_ref()
-                .is_some_and(|fb| fb.width == w && fb.height == h)
-        {
-            self.last_display_list = Some(dl);
-            self.last_bboxes = bboxes;
-            return FastFrameMeta {
-                dirty: 0,
-                width: w,
-                height: h,
-                rx: 0,
-                ry: 0,
-                rw: 0,
-                rh: 0,
-                ptr: std::ptr::null(),
-                len: 0,
-            };
-        }
+                .is_some_and(|fb| fb.width == w && fb.height == h && fb.pixels.len() == expected_bytes);
 
-        let excluded = dl.collect_excluded_masks(&self.gui_data);
-        let mut fb = Framebuffer::with_clear_color(w, h, bg_rgba);
-        rasterize_into(&dl, &self.textures, &self.gui_data, &mut fb);
-
-        let can_diff = !force_full
-            && w > 0
-            && h > 0
-            && self.last_framebuffer.as_ref().is_some_and(|prev| {
-                prev.width == w && prev.height == h && prev.pixels.len() == fb.pixels.len()
-            });
-
-        let mut dirty_rect: Option<(u32, u32, u32, u32)> = None;
-        if can_diff {
-            let prev = self.last_framebuffer.as_ref().unwrap();
-            let row_bytes = (w as usize) * 4;
-            let mut min_x = w;
-            let mut min_y = h;
-            let mut max_x = 0u32;
-            let mut max_y = 0u32;
-            let mut any_diff = false;
-
-            for y in 0..h {
-                let off = (y as usize) * row_bytes;
-                let new_row = &fb.pixels[off..off + row_bytes];
-                let old_row = &prev.pixels[off..off + row_bytes];
-                if new_row == old_row {
-                    continue;
+        if can_incremental {
+            let dirty_opt = compute_display_list_dirty_rect(
+                self.last_display_list.as_ref().unwrap(),
+                &dl,
+                &self.textures,
+                &self.gui_data,
+            );
+            match dirty_opt {
+                None => {
+                    let batches_same = self
+                        .last_display_list
+                        .as_ref()
+                        .is_some_and(|old| old.batches == dl.batches);
+                    if !batches_same || self.last_dl_fingerprint.is_none() {
+                        self.last_dl_fingerprint = Some(compute_display_list_fingerprint(
+                            &dl,
+                            &self.gui_data,
+                            bg_rgba,
+                            draw_placeholders,
+                        ));
+                    }
+                    self.last_display_list = Some(dl);
+                    self.last_bboxes = bboxes;
+                    self.last_excluded_masks = excluded;
+                    return FastFrameMeta {
+                        dirty: 0,
+                        width: w,
+                        height: h,
+                        rx: 0,
+                        ry: 0,
+                        rw: 0,
+                        rh: 0,
+                        ptr: std::ptr::null(),
+                        len: 0,
+                    };
                 }
-                let mut first_x = 0u32;
-                for x in 0..w {
-                    let i = (x as usize) * 4;
-                    if new_row[i..i + 4] != old_row[i..i + 4] {
-                        first_x = x;
-                        break;
+                Some([rx, ry, rw, rh]) => {
+                    let rect_area = (rw as u64).saturating_mul(rh as u64);
+                    let full_area = (w as u64).saturating_mul(h as u64);
+                    if rect_area.saturating_mul(100) < full_area.saturating_mul(70) {
+                        let fb = self.last_framebuffer.as_mut().unwrap();
+                        fb.clear_region(rx, ry, rw, rh, bg_rgba);
+                        rasterize_into_region(&dl, &self.textures, &self.gui_data, fb, [rx, ry, rw, rh]);
+
+                        let patch_row_bytes = (rw as usize) * 4;
+                        let total_bytes = patch_row_bytes * (rh as usize);
+                        self.last_patch_rgba.clear();
+                        self.last_patch_rgba.reserve(total_bytes);
+                        let src_row_bytes = (w as usize) * 4;
+                        let x_off = (rx as usize) * 4;
+                        for y in ry..(ry + rh) {
+                            let start = (y as usize) * src_row_bytes + x_off;
+                            self.last_patch_rgba
+                                .extend_from_slice(&fb.pixels[start..start + patch_row_bytes]);
+                        }
+
+                        let fp = compute_display_list_fingerprint(
+                            &dl,
+                            &self.gui_data,
+                            bg_rgba,
+                            draw_placeholders,
+                        );
+                        self.last_display_list = Some(dl);
+                        self.last_bboxes = bboxes;
+                        self.last_excluded_masks = excluded;
+                        self.last_dl_fingerprint = Some(fp);
+                        self.last_render_state = Some(cur_state);
+
+                        let ptr = if self.last_patch_rgba.is_empty() {
+                            std::ptr::null()
+                        } else {
+                            self.last_patch_rgba.as_ptr()
+                        };
+                        return FastFrameMeta {
+                            dirty: 1,
+                            width: w,
+                            height: h,
+                            rx,
+                            ry,
+                            rw,
+                            rh,
+                            ptr,
+                            len: self.last_patch_rgba.len(),
+                        };
                     }
                 }
-                let mut last_x = first_x;
-                for x in (first_x..w).rev() {
-                    let i = (x as usize) * 4;
-                    if new_row[i..i + 4] != old_row[i..i + 4] {
-                        last_x = x;
-                        break;
-                    }
-                }
-                if !any_diff {
-                    min_y = y;
-                    any_diff = true;
-                }
-                max_y = y;
-                if first_x < min_x {
-                    min_x = first_x;
-                }
-                if last_x > max_x {
-                    max_x = last_x;
-                }
-            }
-
-            if !any_diff {
-                self.last_display_list = Some(dl);
-                self.last_bboxes = bboxes;
-                self.last_framebuffer = Some(fb);
-                self.last_excluded_masks = excluded;
-                self.last_dl_fingerprint = Some(fp);
-                return FastFrameMeta {
-                    dirty: 0,
-                    width: w,
-                    height: h,
-                    rx: 0,
-                    ry: 0,
-                    rw: 0,
-                    rh: 0,
-                    ptr: std::ptr::null(),
-                    len: 0,
-                };
-            }
-            dirty_rect = Some((min_x, min_y, max_x - min_x + 1, max_y - min_y + 1));
-        }
-
-        if let Some((rx, ry, rw, rh)) = dirty_rect {
-            let rect_area = (rw as u64) * (rh as u64);
-            let full_area = (w as u64) * (h as u64);
-            if rect_area < (full_area * 3) / 4 {
-                let patch_row_bytes = (rw as usize) * 4;
-                let total_bytes = patch_row_bytes * (rh as usize);
-                self.last_patch_rgba.clear();
-                self.last_patch_rgba.reserve(total_bytes);
-                let src_row_bytes = (w as usize) * 4;
-                let x_off = (rx as usize) * 4;
-                for y in ry..(ry + rh) {
-                    let start = (y as usize) * src_row_bytes + x_off;
-                    self.last_patch_rgba
-                        .extend_from_slice(&fb.pixels[start..start + patch_row_bytes]);
-                }
-                self.last_display_list = Some(dl);
-                self.last_bboxes = bboxes;
-                self.last_framebuffer = Some(fb);
-                self.last_excluded_masks = excluded;
-                self.last_dl_fingerprint = Some(fp);
-                let ptr = if self.last_patch_rgba.is_empty() {
-                    std::ptr::null()
-                } else {
-                    self.last_patch_rgba.as_ptr()
-                };
-                return FastFrameMeta {
-                    dirty: 1,
-                    width: w,
-                    height: h,
-                    rx,
-                    ry,
-                    rw,
-                    rh,
-                    ptr,
-                    len: self.last_patch_rgba.len(),
-                };
             }
         }
 
+        // Full parallel band rasterization (reuse existing framebuffer allocation when size matches).
+        let reuse_fb = self
+            .last_framebuffer
+            .as_ref()
+            .is_some_and(|fb| fb.width == w && fb.height == h && fb.pixels.len() == expected_bytes);
+        if reuse_fb {
+            let fb = self.last_framebuffer.as_mut().unwrap();
+            fb.clear(bg_rgba);
+            rasterize_into(&dl, &self.textures, &self.gui_data, fb);
+        } else {
+            let mut fb = Framebuffer::with_clear_color(w, h, bg_rgba);
+            rasterize_into(&dl, &self.textures, &self.gui_data, &mut fb);
+            self.last_framebuffer = Some(fb);
+        }
+
+        let fp = compute_display_list_fingerprint(&dl, &self.gui_data, bg_rgba, draw_placeholders);
         self.last_display_list = Some(dl);
         self.last_bboxes = bboxes;
-        self.last_framebuffer = Some(fb);
         self.last_excluded_masks = excluded;
         self.last_dl_fingerprint = Some(fp);
+        self.last_render_state = Some(cur_state);
         let pixels = &self.last_framebuffer.as_ref().unwrap().pixels;
         let ptr = if pixels.is_empty() {
             std::ptr::null()
@@ -1089,6 +1084,18 @@ impl UiEngine {
         scr.tree.get(id).map(|c| c.size)
     }
 
+    pub fn fast_get_position(&self, screen_id: &str, path: &str) -> Option<[f32; 2]> {
+        let scr = self.screens.get(screen_id)?;
+        let id = scr.tree.get_by_path(path)?;
+        scr.tree.get(id).map(|c| c.position)
+    }
+
+    pub fn fast_get_visible(&self, screen_id: &str, path: &str) -> Option<bool> {
+        let scr = self.screens.get(screen_id)?;
+        let id = scr.tree.get_by_path(path)?;
+        scr.tree.get(id).map(|c| c.visible_self)
+    }
+
     pub fn fast_get_global_position(&mut self, screen_id: &str, path: &str) -> Option<[f32; 2]> {
         let scr = self.screens.get_mut(screen_id)?;
         let id = scr.tree.get_by_path(path)?;
@@ -1138,6 +1145,7 @@ impl UiEngine {
                 }
                 self.gui_data = compute_gui_data(pw, ph, gs, self.platform);
                 self.last_dl_fingerprint = None;
+                self.last_render_state = None;
                 self.sync_default_global_bindings();
                 self.apply_safe_area_to_screens();
                 let sids: Vec<String> = self.screens.keys().cloned().collect();
@@ -1329,11 +1337,7 @@ impl UiEngine {
             "get_visible" => {
                 let sid = req_str(req, "screen_id")?;
                 let path = req_str(req, "path")?;
-                let vis = self
-                    .screens
-                    .get(sid)
-                    .and_then(|s| s.tree.get_by_path(path).and_then(|id| s.tree.get(id)))
-                    .is_some_and(|c| c.visible_self);
+                let vis = self.fast_get_visible(sid, path).unwrap_or(false);
                 Ok(json!(vis))
             }
             "set_layer" => {
@@ -1487,12 +1491,7 @@ impl UiEngine {
             "get_position" => {
                 let sid = req_str(req, "screen_id")?;
                 let path = req_str(req, "path")?;
-                let pos = self
-                    .screens
-                    .get(sid)
-                    .and_then(|s| s.tree.get_by_path(path).and_then(|id| s.tree.get(id)))
-                    .map(|c| c.position)
-                    .unwrap_or([0.0, 0.0]);
+                let pos = self.fast_get_position(sid, path).unwrap_or([0.0, 0.0]);
                 Ok(json!(pos))
             }
             "set_full_position" => {
@@ -2867,6 +2866,14 @@ impl UiEngine {
                     .get("max_clusters")
                     .and_then(Value::as_u64)
                     .unwrap_or(6) as usize;
+                let max_components = req
+                    .get("max_components")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(32) as usize;
+                let min_component_area = req
+                    .get("min_component_area")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(4) as u32;
                 let use_excluded = req
                     .get("use_excluded_masks")
                     .and_then(Value::as_bool)
@@ -2905,6 +2912,8 @@ impl UiEngine {
                 let cfg = DiffConfig {
                     channel_threshold: threshold,
                     max_clusters,
+                    max_components,
+                    min_component_area,
                     montage_top_k: max_clusters,
                     ..DiffConfig::default()
                 };
@@ -2928,6 +2937,7 @@ impl UiEngine {
                     "global": report.global,
                     "worst_controls": report.control_stats,
                     "clusters": report.clusters,
+                    "components": report.components,
                     "excluded_masks": report.excluded_masks,
                     "threshold": report.threshold,
                     "montage_path": saved_montage,

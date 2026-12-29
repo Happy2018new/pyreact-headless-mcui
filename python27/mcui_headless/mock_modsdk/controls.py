@@ -61,6 +61,7 @@ class BaseUIControl(object):
         self._screen_id = screen_node._screen_id
         self._path = normalize_control_path(path)
         self.FullPath = self._path
+        self._cached_type_name = None
 
     def __repr__(self):
         return "<%s screen=%r path=%r>" % (
@@ -75,10 +76,23 @@ class BaseUIControl(object):
         )
 
     def _get_type_name(self):
+        cached = self._cached_type_name
+        if cached is not None:
+            return cached
+        type_cache = getattr(self._screen, "_control_type_cache", None)
+        if type_cache is not None:
+            cached = type_cache.get(self._path)
+            if cached is not None:
+                self._cached_type_name = cached
+                return cached
         ctrl_type = self._call("get_control_type")
         if ctrl_type is None:
             return None
-        return to_utf8_str(ctrl_type).lower()
+        norm_type = to_utf8_str(ctrl_type).lower()
+        self._cached_type_name = norm_type
+        if type_cache is not None:
+            type_cache[self._path] = norm_type
+        return norm_type
 
     def _cast(self, adapter_key, cls):
         ctrl_type = self._get_type_name()
@@ -86,7 +100,9 @@ class BaseUIControl(object):
             allowed = _ADAPTER_TYPES.get(adapter_key)
             if allowed is not None and ctrl_type not in allowed:
                 return None
-        return cls(self._screen, self._path)
+        inst = cls(self._screen, self._path)
+        inst._cached_type_name = ctrl_type
+        return inst
 
     # ---- Path & hierarchy ----
 
@@ -125,7 +141,7 @@ class BaseUIControl(object):
         )
 
     def GetVisible(self):
-        return bool(self._call("get_visible"))
+        return self._bridge.get_visible(self._screen_id, self._path)
 
     def SetLayer(self, layer, syncRefresh=True, forceUpdate=True):
         return bool(
@@ -220,10 +236,7 @@ class BaseUIControl(object):
         )
 
     def GetPosition(self):
-        data = self._call("get_position")
-        if data and len(data) >= 2:
-            return (float(data[0]), float(data[1]))
-        return (0.0, 0.0)
+        return self._bridge.get_position(self._screen_id, self._path)
 
     def SetFullPosition(self, axis, paramDict, relativeValue=None,
                         absoluteValue=None):
@@ -620,6 +633,7 @@ class GridUIControl(BaseUIControl):
     """Emulates NetEase ModSDK ``GridUIControl``."""
 
     def SetGridDimension(self, dims):
+        self._screen._purge_descendant_caches(self._path)
         return bool(
             self._call(
                 "set_grid_dimension", dims=[int(dims[0]), int(dims[1])]
@@ -627,6 +641,7 @@ class GridUIControl(BaseUIControl):
         )
 
     def SetStackGridItemCount(self, count):
+        self._screen._purge_descendant_caches(self._path)
         return bool(
             self._call("set_stack_grid_item_count", count=int(count))
         )

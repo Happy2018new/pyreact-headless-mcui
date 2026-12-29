@@ -2,7 +2,9 @@
 //! `mcui-render`, and all `mcui-core` subsystems (`VisualTree`, `LayoutManager`, `DataBinding`,
 //! interactive widgets, `UIAnimationController`, `SoundEventRecorder`, and JSON-RPC dispatch).
 
+use std::collections::hash_map::DefaultHasher;
 use std::fs;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
@@ -12,7 +14,8 @@ use mcui_json::{
 };
 use mcui_render::{
     compute_diff, explain_pixel, rasterize_into, render_diff_montage, ClipDirection, ControlBbox,
-    DiffConfig, DisplayList, ExcludedRect, Framebuffer, GuiData, PixelHitKind, TextureStore,
+    DiffConfig, DisplayList, ExcludedRect, Framebuffer, GuiData, NineSliceMode, PixelHitKind,
+    TextureStore,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -114,6 +117,160 @@ pub struct ScreenInstance {
     pub is_push: bool,
 }
 
+/// Metadata and borrowed pixel pointer returned by [`UiEngine::render_rgba_fast`].
+///
+/// - `dirty == 0`: Frame identical to previous frame (`ptr` is null, `len == 0`).
+/// - `dirty == 1`: Partial dirty rect `(rx, ry, rw, rh)` copied into `last_patch_rgba`.
+/// - `dirty == 2`: Full frame `(0, 0, width, height)` pointing directly to `last_framebuffer.pixels`.
+#[derive(Debug, Clone, Copy)]
+pub struct FastFrameMeta {
+    pub dirty: i32,
+    pub width: u32,
+    pub height: u32,
+    pub rx: u32,
+    pub ry: u32,
+    pub rw: u32,
+    pub rh: u32,
+    pub ptr: *const u8,
+    pub len: usize,
+}
+
+#[inline]
+fn norm_f32_bits(v: f32) -> u32 {
+    if v == 0.0 {
+        0.0_f32.to_bits()
+    } else {
+        v.to_bits()
+    }
+}
+
+#[inline]
+fn hash_f32<H: Hasher>(h: &mut H, v: f32) {
+    norm_f32_bits(v).hash(h);
+}
+
+#[inline]
+fn hash_f32_2<H: Hasher>(h: &mut H, a: [f32; 2]) {
+    hash_f32(h, a[0]);
+    hash_f32(h, a[1]);
+}
+
+#[inline]
+fn hash_f32_4<H: Hasher>(h: &mut H, a: [f32; 4]) {
+    hash_f32(h, a[0]);
+    hash_f32(h, a[1]);
+    hash_f32(h, a[2]);
+    hash_f32(h, a[3]);
+}
+
+#[inline]
+fn hash_opt_f32_2<H: Hasher>(h: &mut H, o: Option<[f32; 2]>) {
+    match o {
+        None => 0u8.hash(h),
+        Some(v) => {
+            1u8.hash(h);
+            hash_f32_2(h, v);
+        }
+    }
+}
+
+#[inline]
+fn hash_opt_f32_4<H: Hasher>(h: &mut H, o: Option<[f32; 4]>) {
+    match o {
+        None => 0u8.hash(h),
+        Some(v) => {
+            1u8.hash(h);
+            hash_f32_4(h, v);
+        }
+    }
+}
+
+fn compute_display_list_fingerprint(
+    dl: &DisplayList,
+    gui_data: &GuiData,
+    bg_rgba: [u8; 4],
+    draw_placeholders: bool,
+) -> u64 {
+    let mut h = DefaultHasher::new();
+    gui_data.phys_w.hash(&mut h);
+    gui_data.phys_h.hash(&mut h);
+    hash_f32(&mut h, gui_data.gui_scale);
+    bg_rgba.hash(&mut h);
+    draw_placeholders.hash(&mut h);
+    dl.batches.len().hash(&mut h);
+    for batch in &dl.batches {
+        hash_opt_f32_4(&mut h, batch.scissor);
+        hash_f32_4(&mut h, batch.tint_color);
+        hash_f32(&mut h, batch.alpha);
+        batch.sprites.len().hash(&mut h);
+        for s in &batch.sprites {
+            hash_f32_2(&mut h, s.pos);
+            hash_f32_2(&mut h, s.size);
+            s.texture_id.hash(&mut h);
+            hash_opt_f32_2(&mut h, s.uv);
+            hash_opt_f32_2(&mut h, s.uv_size);
+            hash_f32_4(&mut h, s.color);
+            s.material.hash(&mut h);
+            match s.nineslice {
+                NineSliceMode::None => 0u8.hash(&mut h),
+                NineSliceMode::Bedrock {
+                    slices_ltrb,
+                    base_size,
+                    tiled,
+                } => {
+                    1u8.hash(&mut h);
+                    hash_f32_4(&mut h, slices_ltrb);
+                    hash_opt_f32_2(&mut h, base_size);
+                    tiled.hash(&mut h);
+                }
+                NineSliceMode::NetEaseOld {
+                    top,
+                    bottom,
+                    left,
+                    right,
+                } => {
+                    2u8.hash(&mut h);
+                    hash_f32_4(&mut h, [top, bottom, left, right]);
+                }
+            }
+            s.clip_direction.hash(&mut h);
+            hash_f32(&mut h, s.clip_ratio);
+            s.clip_pixelperfect.hash(&mut h);
+            s.fill.hash(&mut h);
+            s.keep_ratio.hash(&mut h);
+            s.tiled.hash(&mut h);
+            hash_f32_2(&mut h, s.tiled_scale);
+            s.pixel_perfect.hash(&mut h);
+            s.color_corrected.hash(&mut h);
+            hash_f32(&mut h, s.rotate_angle_deg);
+            hash_f32_2(&mut h, s.rotate_pivot);
+            hash_opt_f32_4(&mut h, s.scissor);
+        }
+        batch.placeholders.len().hash(&mut h);
+        for p in &batch.placeholders {
+            hash_f32_2(&mut h, p.pos);
+            hash_f32_2(&mut h, p.size);
+            hash_opt_f32_4(&mut h, p.scissor);
+            hash_opt_f32_4(&mut h, p.debug_tint);
+        }
+        batch.glyphs.len().hash(&mut h);
+        for g in &batch.glyphs {
+            hash_f32_2(&mut h, g.pos);
+            hash_f32_2(&mut h, g.size);
+            hash_f32(&mut h, g.italic_shear_px);
+            hash_f32_4(&mut h, g.color);
+            g.glyph_w.hash(&mut h);
+            g.glyph_h.hash(&mut h);
+            g.is_rgba.hash(&mut h);
+            g.pixels.hash(&mut h);
+            g.bilinear.hash(&mut h);
+            hash_f32_4(&mut h, g.local_uv);
+            hash_opt_f32_4(&mut h, g.scissor);
+        }
+    }
+    h.finish()
+}
+
 /// Master headless MCUI engine.
 pub struct UiEngine {
     pub packs: ResourcePackStack,
@@ -144,6 +301,8 @@ pub struct UiEngine {
     pub last_bboxes: Vec<ControlBbox>,
     pub last_framebuffer: Option<Framebuffer>,
     pub last_excluded_masks: Vec<ExcludedRect>,
+    pub last_dl_fingerprint: Option<u64>,
+    pub last_patch_rgba: Vec<u8>,
 }
 
 impl UiEngine {
@@ -200,6 +359,8 @@ impl UiEngine {
             last_bboxes: Vec::new(),
             last_framebuffer: None,
             last_excluded_masks: Vec::new(),
+            last_dl_fingerprint: None,
+            last_patch_rgba: Vec::new(),
         };
         engine.sync_default_global_bindings();
         Ok(engine)
@@ -232,6 +393,8 @@ impl UiEngine {
             last_bboxes: Vec::new(),
             last_framebuffer: None,
             last_excluded_masks: Vec::new(),
+            last_dl_fingerprint: None,
+            last_patch_rgba: Vec::new(),
         };
         engine.sync_default_global_bindings();
         engine
@@ -660,6 +823,7 @@ impl UiEngine {
         self.last_bboxes = bboxes;
         self.last_framebuffer = Some(fb);
         self.last_excluded_masks = excluded.clone();
+        self.last_dl_fingerprint = None;
 
         Ok(json!({
             "width": width,
@@ -668,6 +832,181 @@ impl UiEngine {
             "glyph_cmds": glyph_cmds,
             "excluded_masks": excluded,
         }))
+    }
+
+    /// Fast in-memory RGBA render with display-list fingerprinting and dirty-rect delta tracking.
+    pub fn render_rgba_fast(
+        &mut self,
+        draw_placeholders: bool,
+        bg_rgba: [u8; 4],
+        force_full: bool,
+    ) -> FastFrameMeta {
+        let (dl, bboxes, _, _) = self.build_current_display_list(draw_placeholders);
+        let w = self.gui_data.phys_w;
+        let h = self.gui_data.phys_h;
+        let fp = compute_display_list_fingerprint(&dl, &self.gui_data, bg_rgba, draw_placeholders);
+
+        if !force_full
+            && self.last_dl_fingerprint == Some(fp)
+            && self
+                .last_framebuffer
+                .as_ref()
+                .is_some_and(|fb| fb.width == w && fb.height == h)
+        {
+            self.last_display_list = Some(dl);
+            self.last_bboxes = bboxes;
+            return FastFrameMeta {
+                dirty: 0,
+                width: w,
+                height: h,
+                rx: 0,
+                ry: 0,
+                rw: 0,
+                rh: 0,
+                ptr: std::ptr::null(),
+                len: 0,
+            };
+        }
+
+        let excluded = dl.collect_excluded_masks(&self.gui_data);
+        let mut fb = Framebuffer::with_clear_color(w, h, bg_rgba);
+        rasterize_into(&dl, &self.textures, &self.gui_data, &mut fb);
+
+        let can_diff = !force_full
+            && w > 0
+            && h > 0
+            && self.last_framebuffer.as_ref().is_some_and(|prev| {
+                prev.width == w && prev.height == h && prev.pixels.len() == fb.pixels.len()
+            });
+
+        let mut dirty_rect: Option<(u32, u32, u32, u32)> = None;
+        if can_diff {
+            let prev = self.last_framebuffer.as_ref().unwrap();
+            let row_bytes = (w as usize) * 4;
+            let mut min_x = w;
+            let mut min_y = h;
+            let mut max_x = 0u32;
+            let mut max_y = 0u32;
+            let mut any_diff = false;
+
+            for y in 0..h {
+                let off = (y as usize) * row_bytes;
+                let new_row = &fb.pixels[off..off + row_bytes];
+                let old_row = &prev.pixels[off..off + row_bytes];
+                if new_row == old_row {
+                    continue;
+                }
+                let mut first_x = 0u32;
+                for x in 0..w {
+                    let i = (x as usize) * 4;
+                    if new_row[i..i + 4] != old_row[i..i + 4] {
+                        first_x = x;
+                        break;
+                    }
+                }
+                let mut last_x = first_x;
+                for x in (first_x..w).rev() {
+                    let i = (x as usize) * 4;
+                    if new_row[i..i + 4] != old_row[i..i + 4] {
+                        last_x = x;
+                        break;
+                    }
+                }
+                if !any_diff {
+                    min_y = y;
+                    any_diff = true;
+                }
+                max_y = y;
+                if first_x < min_x {
+                    min_x = first_x;
+                }
+                if last_x > max_x {
+                    max_x = last_x;
+                }
+            }
+
+            if !any_diff {
+                self.last_display_list = Some(dl);
+                self.last_bboxes = bboxes;
+                self.last_framebuffer = Some(fb);
+                self.last_excluded_masks = excluded;
+                self.last_dl_fingerprint = Some(fp);
+                return FastFrameMeta {
+                    dirty: 0,
+                    width: w,
+                    height: h,
+                    rx: 0,
+                    ry: 0,
+                    rw: 0,
+                    rh: 0,
+                    ptr: std::ptr::null(),
+                    len: 0,
+                };
+            }
+            dirty_rect = Some((min_x, min_y, max_x - min_x + 1, max_y - min_y + 1));
+        }
+
+        if let Some((rx, ry, rw, rh)) = dirty_rect {
+            let rect_area = (rw as u64) * (rh as u64);
+            let full_area = (w as u64) * (h as u64);
+            if rect_area < (full_area * 3) / 4 {
+                let patch_row_bytes = (rw as usize) * 4;
+                let total_bytes = patch_row_bytes * (rh as usize);
+                self.last_patch_rgba.clear();
+                self.last_patch_rgba.reserve(total_bytes);
+                let src_row_bytes = (w as usize) * 4;
+                let x_off = (rx as usize) * 4;
+                for y in ry..(ry + rh) {
+                    let start = (y as usize) * src_row_bytes + x_off;
+                    self.last_patch_rgba
+                        .extend_from_slice(&fb.pixels[start..start + patch_row_bytes]);
+                }
+                self.last_display_list = Some(dl);
+                self.last_bboxes = bboxes;
+                self.last_framebuffer = Some(fb);
+                self.last_excluded_masks = excluded;
+                self.last_dl_fingerprint = Some(fp);
+                let ptr = if self.last_patch_rgba.is_empty() {
+                    std::ptr::null()
+                } else {
+                    self.last_patch_rgba.as_ptr()
+                };
+                return FastFrameMeta {
+                    dirty: 1,
+                    width: w,
+                    height: h,
+                    rx,
+                    ry,
+                    rw,
+                    rh,
+                    ptr,
+                    len: self.last_patch_rgba.len(),
+                };
+            }
+        }
+
+        self.last_display_list = Some(dl);
+        self.last_bboxes = bboxes;
+        self.last_framebuffer = Some(fb);
+        self.last_excluded_masks = excluded;
+        self.last_dl_fingerprint = Some(fp);
+        let pixels = &self.last_framebuffer.as_ref().unwrap().pixels;
+        let ptr = if pixels.is_empty() {
+            std::ptr::null()
+        } else {
+            pixels.as_ptr()
+        };
+        FastFrameMeta {
+            dirty: 2,
+            width: w,
+            height: h,
+            rx: 0,
+            ry: 0,
+            rw: w,
+            rh: h,
+            ptr,
+            len: pixels.len(),
+        }
     }
 
     // ========================================================================
@@ -798,6 +1137,7 @@ impl UiEngine {
                     }
                 }
                 self.gui_data = compute_gui_data(pw, ph, gs, self.platform);
+                self.last_dl_fingerprint = None;
                 self.sync_default_global_bindings();
                 self.apply_safe_area_to_screens();
                 let sids: Vec<String> = self.screens.keys().cloned().collect();

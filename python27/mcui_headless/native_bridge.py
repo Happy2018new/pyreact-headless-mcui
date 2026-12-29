@@ -125,6 +125,7 @@ class NativeBridge(object):
         self._fn_set_visible = None
         self._fn_get_size = None
         self._fn_get_global_position = None
+        self._fn_render_rgba_fast = None
 
         if self._transport is None:
             self._load_dll(dll_path)
@@ -154,7 +155,12 @@ class NativeBridge(object):
         c_char_p = ctypes.c_char_p
         c_float = ctypes.c_float
         c_int32 = ctypes.c_int32
+        c_uint8 = ctypes.c_uint8
+        c_uint32 = ctypes.c_uint32
         c_float_p = ctypes.POINTER(c_float)
+        c_uint32_p = ctypes.POINTER(c_uint32)
+        c_int32_p = ctypes.POINTER(c_int32)
+        c_size_t_p = ctypes.POINTER(ctypes.c_size_t)
 
         # Core C ABI symbols (docs/FFI_PROTOCOL.md Section 1)
         self._fn_version = _bind_optional(dll, "mcui_version", [], c_char_p)
@@ -209,6 +215,28 @@ class NativeBridge(object):
             "mcui_get_global_position",
             [c_void_p, c_char_p, c_char_p, c_float_p, c_float_p],
             c_int32,
+        )
+        self._fn_render_rgba_fast = _bind_optional(
+            dll,
+            "mcui_render_rgba_fast",
+            [
+                c_void_p,
+                c_int32,
+                c_uint8,
+                c_uint8,
+                c_uint8,
+                c_uint8,
+                c_int32,
+                c_uint32_p,
+                c_uint32_p,
+                c_int32_p,
+                c_uint32_p,
+                c_uint32_p,
+                c_uint32_p,
+                c_uint32_p,
+                c_size_t_p,
+            ],
+            c_void_p,
         )
 
     @property
@@ -507,3 +535,84 @@ class NativeBridge(object):
         if data and len(data) >= 2:
             return (float(data[0]), float(data[1]))
         return (0.0, 0.0)
+
+    def render_rgba_fast(self, draw_placeholders=False, bg_rgba=None,
+                         force_full=False):
+        """Fast in-memory RGBA render with dirty-rect / unchanged-frame tracking.
+
+        Returns ``{"dirty": int, "width": int, "height": int,
+        "rect": (rx, ry, rw, rh), "rgba": str_bytes}``.
+        """
+        if bg_rgba is None:
+            r, g, b, a = 0, 0, 0, 255
+        else:
+            r = max(0, min(255, int(bg_rgba[0])))
+            g = max(0, min(255, int(bg_rgba[1])))
+            b = max(0, min(255, int(bg_rgba[2])))
+            a = max(0, min(255, int(bg_rgba[3]))) if len(bg_rgba) >= 4 else 255
+
+        if self._transport is not None:
+            return self.call(
+                "render_rgba_fast",
+                draw_placeholders=bool(draw_placeholders),
+                bg_rgba=[r, g, b, a],
+                force_full=bool(force_full),
+            )
+
+        if self._closed or not self._handle:
+            raise NativeEngineError(
+                "Engine handle is not initialized or already closed",
+                op="render_rgba_fast",
+            )
+        if self._fn_render_rgba_fast is None:
+            raise NativeEngineError(
+                "Symbol mcui_render_rgba_fast is not exported by DLL",
+                op="render_rgba_fast",
+            )
+
+        out_w = ctypes.c_uint32(0)
+        out_h = ctypes.c_uint32(0)
+        out_dirty = ctypes.c_int32(0)
+        out_rx = ctypes.c_uint32(0)
+        out_ry = ctypes.c_uint32(0)
+        out_rw = ctypes.c_uint32(0)
+        out_rh = ctypes.c_uint32(0)
+        out_len = ctypes.c_size_t(0)
+
+        ptr = self._fn_render_rgba_fast(
+            self._handle,
+            1 if draw_placeholders else 0,
+            r,
+            g,
+            b,
+            a,
+            1 if force_full else 0,
+            ctypes.byref(out_w),
+            ctypes.byref(out_h),
+            ctypes.byref(out_dirty),
+            ctypes.byref(out_rx),
+            ctypes.byref(out_ry),
+            ctypes.byref(out_rw),
+            ctypes.byref(out_rh),
+            ctypes.byref(out_len),
+        )
+        dirty = int(out_dirty.value)
+        if dirty < 0:
+            raise NativeEngineError(
+                "mcui_render_rgba_fast failed (dirty=%d)" % dirty,
+                op="render_rgba_fast",
+            )
+        length = int(out_len.value)
+        rgba = ctypes.string_at(ptr, length) if (ptr and length > 0) else ""
+        return {
+            "dirty": dirty,
+            "width": int(out_w.value),
+            "height": int(out_h.value),
+            "rect": (
+                int(out_rx.value),
+                int(out_ry.value),
+                int(out_rw.value),
+                int(out_rh.value),
+            ),
+            "rgba": rgba,
+        }

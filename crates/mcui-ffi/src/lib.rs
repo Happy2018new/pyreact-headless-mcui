@@ -282,6 +282,91 @@ pub unsafe extern "C" fn mcui_get_global_position(
     res.unwrap_or(0)
 }
 
+/// Fast in-memory RGBA render with display-list fingerprinting and dirty-rect tracking.
+///
+/// Returned pointer is borrowed from the engine's internal framebuffer or patch buffer and
+/// stays valid until the next render/viewport/free call on `handle`. Caller MUST NOT free it.
+///
+/// `out_dirty`: `0` = unchanged (`NULL`, `len=0`), `1` = dirty rect `(rx,ry,rw,rh)`,
+/// `2` = full frame `(0,0,w,h)`, `-1` = error/panic.
+///
+/// # Safety
+/// `handle` must be a valid `UiEngine` pointer; non-null `out_*` pointers must be writable.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn mcui_render_rgba_fast(
+    handle: *mut c_void,
+    draw_placeholders: i32,
+    bg_r: u8,
+    bg_g: u8,
+    bg_b: u8,
+    bg_a: u8,
+    force_full: i32,
+    out_w: *mut u32,
+    out_h: *mut u32,
+    out_dirty: *mut i32,
+    out_rx: *mut u32,
+    out_ry: *mut u32,
+    out_rw: *mut u32,
+    out_rh: *mut u32,
+    out_len: *mut usize,
+) -> *const u8 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            if !out_dirty.is_null() {
+                *out_dirty = -1;
+            }
+            if !out_len.is_null() {
+                *out_len = 0;
+            }
+            return std::ptr::null();
+        }
+        let engine = &mut *(handle as *mut UiEngine);
+        let meta = engine.render_rgba_fast(
+            draw_placeholders != 0,
+            [bg_r, bg_g, bg_b, bg_a],
+            force_full != 0,
+        );
+        if !out_w.is_null() {
+            *out_w = meta.width;
+        }
+        if !out_h.is_null() {
+            *out_h = meta.height;
+        }
+        if !out_dirty.is_null() {
+            *out_dirty = meta.dirty;
+        }
+        if !out_rx.is_null() {
+            *out_rx = meta.rx;
+        }
+        if !out_ry.is_null() {
+            *out_ry = meta.ry;
+        }
+        if !out_rw.is_null() {
+            *out_rw = meta.rw;
+        }
+        if !out_rh.is_null() {
+            *out_rh = meta.rh;
+        }
+        if !out_len.is_null() {
+            *out_len = meta.len;
+        }
+        meta.ptr
+    }));
+    match res {
+        Ok(ptr) => ptr,
+        Err(_) => {
+            if !out_dirty.is_null() {
+                *out_dirty = -1;
+            }
+            if !out_len.is_null() {
+                *out_len = 0;
+            }
+            std::ptr::null()
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -338,6 +423,75 @@ mod tests {
                 1
             );
             assert_eq!((gx, gy), (7.0, 9.0));
+
+            mcui_engine_free(handle);
+        }
+    }
+
+    #[test]
+    fn test_render_rgba_fast_dirty_modes() {
+        unsafe {
+            let cfg = CString::new(r#"{"phys_width":640,"phys_height":360,"gui_scale":2.0}"#).unwrap();
+            let handle = mcui_engine_new(cfg.as_ptr());
+            assert!(!handle.is_null());
+
+            let reg = CString::new(
+                r#"{"op":"register_ui_animations","json_str":"{\"namespace\":\"fast\",\"scr\":{\"type\":\"screen\",\"controls\":[{\"box\":{\"type\":\"image\",\"texture\":\"\",\"color\":[1.0,0.0,0.0,1.0],\"size\":[20,20],\"anchor_from\":\"top_left\",\"anchor_to\":\"top_left\",\"offset\":[10,10]}}]}}","overwrite":true}"#,
+            )
+            .unwrap();
+            mcui_free_string(mcui_engine_call(handle, reg.as_ptr()));
+
+            let create = CString::new(
+                r#"{"op":"create_screen","screen_id":"s0","screen_def":"fast.scr","is_hud":false,"push":true}"#,
+            )
+            .unwrap();
+            mcui_free_string(mcui_engine_call(handle, create.as_ptr()));
+
+            let (mut w, mut h, mut dirty) = (0u32, 0u32, -1i32);
+            let (mut rx, mut ry, mut rw, mut rh) = (0u32, 0u32, 0u32, 0u32);
+            let mut len = 0usize;
+
+            // 1. First render -> dirty=2 (full frame)
+            let p1 = mcui_render_rgba_fast(
+                handle, 0, 0, 0, 0, 255, 0,
+                &mut w, &mut h, &mut dirty, &mut rx, &mut ry, &mut rw, &mut rh, &mut len,
+            );
+            assert_eq!(dirty, 2);
+            assert_eq!((w, h, rx, ry, rw, rh), (640, 360, 0, 0, 640, 360));
+            assert_eq!(len, 640 * 360 * 4);
+            assert!(!p1.is_null());
+
+            // 2. Unchanged frame -> dirty=0 (fingerprint hit)
+            let p2 = mcui_render_rgba_fast(
+                handle, 0, 0, 0, 0, 255, 0,
+                &mut w, &mut h, &mut dirty, &mut rx, &mut ry, &mut rw, &mut rh, &mut len,
+            );
+            assert_eq!(dirty, 0);
+            assert_eq!(len, 0);
+            assert!(p2.is_null());
+
+            // 3. Small move -> dirty=1 (partial rect patch)
+            let sid = CString::new("s0").unwrap();
+            let path = CString::new("/box").unwrap();
+            assert_eq!(mcui_set_position(handle, sid.as_ptr(), path.as_ptr(), 20.0, 10.0), 1);
+            let p3 = mcui_render_rgba_fast(
+                handle, 0, 0, 0, 0, 255, 0,
+                &mut w, &mut h, &mut dirty, &mut rx, &mut ry, &mut rw, &mut rh, &mut len,
+            );
+            assert_eq!(dirty, 1);
+            assert!(rw > 0 && rw < 640 && rh > 0 && rh < 360);
+            assert_eq!(len, (rw as usize) * (rh as usize) * 4);
+            assert!(!p3.is_null());
+
+            // 4. force_full=1 -> dirty=2 even when unchanged
+            let p4 = mcui_render_rgba_fast(
+                handle, 0, 0, 0, 0, 255, 1,
+                &mut w, &mut h, &mut dirty, &mut rx, &mut ry, &mut rw, &mut rh, &mut len,
+            );
+            assert_eq!(dirty, 2);
+            assert_eq!((rx, ry, rw, rh), (0, 0, 640, 360));
+            assert_eq!(len, 640 * 360 * 4);
+            assert!(!p4.is_null());
 
             mcui_engine_free(handle);
         }

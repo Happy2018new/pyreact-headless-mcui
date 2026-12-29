@@ -1274,9 +1274,94 @@ fn eval_submitted_quad_at_pixel(
     eval_triangle_uv(v[0], v[1], v[2], cx, cy).or_else(|| eval_triangle_uv(v[0], v[2], v[3], cx, cy))
 }
 
+/// Mutable horizontal band slice of a [`Framebuffer`] for bit-exact parallel rasterization.
+struct BandTarget<'a> {
+    pixels: &'a mut [u8],
+    width: u32,
+    y_offset: i32,
+    y_end: i32,
+}
+
+impl<'a> BandTarget<'a> {
+    #[inline]
+    fn blend_pixel(&mut self, px: i32, py: i32, src: [f32; 4]) {
+        if px < 0 || px >= (self.width as i32) || py < self.y_offset || py >= self.y_end {
+            return;
+        }
+        let src_a = src[3].clamp(0.0_f32, 1.0_f32);
+        if src_a <= 0.0_f32 {
+            return;
+        }
+        let local_y = (py - self.y_offset) as usize;
+        let idx = (local_y * (self.width as usize) + (px as usize)) * 4;
+        if src_a >= 1.0_f32 {
+            self.pixels[idx] = f32_to_u8(src[0]);
+            self.pixels[idx + 1] = f32_to_u8(src[1]);
+            self.pixels[idx + 2] = f32_to_u8(src[2]);
+            self.pixels[idx + 3] = 255;
+            return;
+        }
+        const INV_255: f32 = 1.0_f32 / 255.0_f32;
+        let inv_a = 1.0_f32 - src_a;
+        let dst_r = (self.pixels[idx] as f32) * INV_255;
+        let dst_g = (self.pixels[idx + 1] as f32) * INV_255;
+        let dst_b = (self.pixels[idx + 2] as f32) * INV_255;
+        let dst_a = (self.pixels[idx + 3] as f32) * INV_255;
+
+        let out_r = src[0] * src_a + dst_r * inv_a;
+        let out_g = src[1] * src_a + dst_g * inv_a;
+        let out_b = src[2] * src_a + dst_b * inv_a;
+        let out_a = src_a + dst_a * inv_a;
+
+        self.pixels[idx] = f32_to_u8(out_r);
+        self.pixels[idx + 1] = f32_to_u8(out_g);
+        self.pixels[idx + 2] = f32_to_u8(out_b);
+        self.pixels[idx + 3] = f32_to_u8(out_a);
+    }
+
+    #[inline]
+    fn fill_solid_rect(&mut self, px_start: i32, px_end: i32, py_start: i32, py_end: i32, src: [f32; 4]) {
+        let src_a = src[3].clamp(0.0_f32, 1.0_f32);
+        if src_a <= 0.0_f32 {
+            return;
+        }
+        let stride = (self.width as usize) * 4;
+        let x0 = (px_start as usize) * 4;
+        let x1 = (px_end as usize) * 4;
+        if src_a >= 1.0_f32 {
+            let rgba = [f32_to_u8(src[0]), f32_to_u8(src[1]), f32_to_u8(src[2]), 255];
+            for py in py_start..py_end {
+                let row_off = ((py - self.y_offset) as usize) * stride;
+                for px_bytes in self.pixels[row_off + x0..row_off + x1].chunks_exact_mut(4) {
+                    px_bytes.copy_from_slice(&rgba);
+                }
+            }
+            return;
+        }
+        const INV_255: f32 = 1.0_f32 / 255.0_f32;
+        let inv_a = 1.0_f32 - src_a;
+        let sr = src[0] * src_a;
+        let sg = src[1] * src_a;
+        let sb = src[2] * src_a;
+        for py in py_start..py_end {
+            let row_off = ((py - self.y_offset) as usize) * stride;
+            for px_bytes in self.pixels[row_off + x0..row_off + x1].chunks_exact_mut(4) {
+                let dst_r = (px_bytes[0] as f32) * INV_255;
+                let dst_g = (px_bytes[1] as f32) * INV_255;
+                let dst_b = (px_bytes[2] as f32) * INV_255;
+                let dst_a = (px_bytes[3] as f32) * INV_255;
+                px_bytes[0] = f32_to_u8(sr + dst_r * inv_a);
+                px_bytes[1] = f32_to_u8(sg + dst_g * inv_a);
+                px_bytes[2] = f32_to_u8(sb + dst_b * inv_a);
+                px_bytes[3] = f32_to_u8(src_a + dst_a * inv_a);
+            }
+        }
+    }
+}
+
 /// Rasterize a convex quad `[TL, TR, BR, BL]` with an arbitrary per-pixel color sampler closure.
 fn rasterize_convex_quad<F>(
-    fb: &mut Framebuffer,
+    fb: &mut BandTarget<'_>,
     verts: [PhysVert; 4],
     clip: [i32; 4],
     mut sample_fn: F,
@@ -1321,7 +1406,7 @@ fn rasterize_convex_quad<F>(
                 .or_else(|| eval_triangle_uv(verts[0], verts[2], verts[3], cx, cy))
             {
                 let src = sample_fn(u, v);
-                fb.blend_pixel(px as u32, py as u32, src);
+                fb.blend_pixel(px, py, src);
             }
         }
     }
@@ -1330,7 +1415,7 @@ fn rasterize_convex_quad<F>(
 /// Rasterize an axis-aligned quad fast path.
 #[allow(clippy::too_many_arguments)]
 fn rasterize_aligned_quad<F>(
-    fb: &mut Framebuffer,
+    fb: &mut BandTarget<'_>,
     x0: f32,
     y0: f32,
     x1: f32,
@@ -1376,7 +1461,7 @@ fn rasterize_aligned_quad<F>(
             let tx = ((px as f64) + 0.5_f64 - x0_64) / w64;
             let u = (u0_64 + tx * du_64) as f32;
             let src = sample_fn(u, v);
-            fb.blend_pixel(px as u32, py as u32, src);
+            fb.blend_pixel(px, py, src);
         }
     }
 }
@@ -1567,7 +1652,7 @@ fn glyph_phys_verts(cmd: &GlyphQuadCmd, gui_data: &GuiData) -> [PhysVert; 4] {
 }
 
 fn rasterize_placeholder(
-    fb: &mut Framebuffer,
+    fb: &mut BandTarget<'_>,
     cmd: &PlaceholderDrawCmd,
     gui_data: &GuiData,
     clip: [i32; 4],
@@ -1584,10 +1669,15 @@ fn rasterize_placeholder(
     let x1 = (cmd.pos[0] + cmd.size[0]) * gs;
     let y1 = (cmd.pos[1] + cmd.size[1]) * gs;
 
-    let px_start = ((x0 - 0.5_f32).ceil() as i32).max(clip[0]);
-    let px_end = ((x1 - 0.5_f32).ceil() as i32).min(clip[2]);
-    let py_start = ((y0 - 0.5_f32).ceil() as i32).max(clip[1]);
-    let py_end = ((y1 - 0.5_f32).ceil() as i32).min(clip[3]);
+    let raw_px_start = ((x0 - 0.5_f32).ceil() as i32).max(0);
+    let raw_px_end = ((x1 - 0.5_f32).ceil() as i32).min(fb.width as i32);
+    let raw_py_start = (y0 - 0.5_f32).ceil() as i32;
+    let raw_py_end = (y1 - 0.5_f32).ceil() as i32;
+
+    let px_start = raw_px_start.max(clip[0]);
+    let px_end = raw_px_end.min(clip[2]);
+    let py_start = raw_py_start.max(clip[1]);
+    let py_end = raw_py_end.min(clip[3]);
     if px_start >= px_end || py_start >= py_end {
         return;
     }
@@ -1595,9 +1685,300 @@ fn rasterize_placeholder(
     let border_tint = [tint[0], tint[1], tint[2], (tint[3] * 2.0).min(1.0)];
     for py in py_start..py_end {
         for px in px_start..px_end {
-            let is_border = px == px_start || px == px_end - 1 || py == py_start || py == py_end - 1;
+            let is_border = px == raw_px_start
+                || px == raw_px_end - 1
+                || py == raw_py_start
+                || py == raw_py_end - 1;
             let c = if is_border { border_tint } else { tint };
-            fb.blend_pixel(px as u32, py as u32, c);
+            fb.blend_pixel(px, py, c);
+        }
+    }
+}
+
+/// Pre-expanded sprite entry so horizontal band workers skip per-band quad expansion.
+struct PreparedSprite<'a> {
+    tex: Option<&'a TextureImage>,
+    eff_color: [f32; 4],
+    bilinear: bool,
+    grayscale: bool,
+    clip: [i32; 4],
+    quads: Vec<SubmittedQuad>,
+    min_y: i32,
+    max_y: i32,
+}
+
+struct PreparedBatch<'a> {
+    sprites: Vec<PreparedSprite<'a>>,
+    placeholders: Vec<(&'a PlaceholderDrawCmd, [i32; 4])>,
+    glyphs: Vec<(&'a GlyphQuadCmd, [f32; 4], [i32; 4], i32, i32)>,
+}
+
+fn prepare_batches<'a>(
+    display_list: &'a DisplayList,
+    textures: &'a TextureStore,
+    gui_data: &GuiData,
+    fb_w: u32,
+    fb_h: u32,
+) -> Vec<PreparedBatch<'a>> {
+    let gs = gui_data.gui_scale;
+    let mut out = Vec::with_capacity(display_list.batches.len());
+
+    for batch in &display_list.batches {
+        if batch.is_empty() || batch.is_degenerate_scissor() || batch.alpha <= 0.0_f32 {
+            continue;
+        }
+        let mut pb = PreparedBatch {
+            sprites: Vec::with_capacity(batch.sprites.len()),
+            placeholders: Vec::new(),
+            glyphs: Vec::new(),
+        };
+
+        for cmd in &batch.sprites {
+            let eff_color = [
+                cmd.color[0] * batch.tint_color[0],
+                cmd.color[1] * batch.tint_color[1],
+                cmd.color[2] * batch.tint_color[2],
+                cmd.color[3] * batch.tint_color[3] * batch.alpha,
+            ];
+            if eff_color[3] <= 0.0_f32 {
+                continue;
+            }
+            let Some(clip) =
+                resolve_clip_bounds(fb_w, fb_h, gui_data, batch.scissor, cmd.scissor)
+            else {
+                continue;
+            };
+            let tex = cmd.texture_id.and_then(|id| textures.get(id));
+            let quads = expand_sprite_quads(cmd, tex, gui_data);
+            if quads.is_empty() {
+                continue;
+            }
+            let mut min_y = clip[3];
+            let mut max_y = clip[1];
+            for q in &quads {
+                if q.rot.is_none() {
+                    let y0 = ((q.y * gs - 0.5_f32).ceil() as i32).max(clip[1]);
+                    let y1 = (((q.y + q.h) * gs - 0.5_f32).ceil() as i32).min(clip[3]);
+                    if y0 < min_y {
+                        min_y = y0;
+                    }
+                    if y1 > max_y {
+                        max_y = y1;
+                    }
+                } else {
+                    min_y = clip[1];
+                    max_y = clip[3];
+                    break;
+                }
+            }
+            if min_y >= max_y {
+                continue;
+            }
+            pb.sprites.push(PreparedSprite {
+                tex,
+                eff_color,
+                bilinear: cmd.material.is_bilinear(),
+                grayscale: cmd.material.is_grayscale(),
+                clip,
+                quads,
+                min_y,
+                max_y,
+            });
+        }
+
+        for ph in &batch.placeholders {
+            if let Some(clip) =
+                resolve_clip_bounds(fb_w, fb_h, gui_data, batch.scissor, ph.scissor)
+            {
+                pb.placeholders.push((ph, clip));
+            }
+        }
+
+        for cmd in &batch.glyphs {
+            let eff_color = [
+                cmd.color[0],
+                cmd.color[1],
+                cmd.color[2],
+                cmd.color[3] * batch.alpha,
+            ];
+            if eff_color[3] <= 0.0_f32
+                || cmd.size[0] <= 0.0
+                || cmd.size[1] <= 0.0
+                || cmd.glyph_w == 0
+                || cmd.glyph_h == 0
+            {
+                continue;
+            }
+            let expected_len = (cmd.glyph_w as usize)
+                .saturating_mul(cmd.glyph_h as usize)
+                .saturating_mul(if cmd.is_rgba { 4 } else { 1 });
+            if cmd.pixels.len() < expected_len {
+                continue;
+            }
+            let Some(clip) =
+                resolve_clip_bounds(fb_w, fb_h, gui_data, batch.scissor, cmd.scissor)
+            else {
+                continue;
+            };
+            let min_y = ((cmd.pos[1] * gs - 0.5_f32).ceil() as i32).max(clip[1]);
+            let max_y = (((cmd.pos[1] + cmd.size[1]) * gs - 0.5_f32).ceil() as i32).min(clip[3]);
+            if min_y >= max_y {
+                continue;
+            }
+            pb.glyphs.push((cmd, eff_color, clip, min_y, max_y));
+        }
+
+        if !pb.sprites.is_empty() || !pb.placeholders.is_empty() || !pb.glyphs.is_empty() {
+            out.push(pb);
+        }
+    }
+    out
+}
+
+fn rasterize_prepared_band(
+    batches: &[PreparedBatch<'_>],
+    gui_data: &GuiData,
+    target: &mut BandTarget<'_>,
+) {
+    let gs = gui_data.gui_scale;
+    let band_y0 = target.y_offset;
+    let band_y1 = target.y_end;
+
+    for batch in batches {
+        // Queue 1: Sprites
+        for sp in &batch.sprites {
+            if sp.max_y <= band_y0 || sp.min_y >= band_y1 {
+                continue;
+            }
+            let clip = [
+                sp.clip[0],
+                sp.clip[1].max(band_y0),
+                sp.clip[2],
+                sp.clip[3].min(band_y1),
+            ];
+            if clip[1] >= clip[3] {
+                continue;
+            }
+            if sp.tex.is_none() {
+                let solid =
+                    apply_sprite_material_tint([1.0, 1.0, 1.0, 1.0], sp.eff_color, sp.grayscale);
+                for q in &sp.quads {
+                    if q.rot.is_none() {
+                        let x0 = q.x * gs;
+                        let y0 = q.y * gs;
+                        let x1 = (q.x + q.w) * gs;
+                        let y1 = (q.y + q.h) * gs;
+                        if x1 > x0 && y1 > y0 {
+                            let px_start = ((x0 - 0.5_f32).ceil() as i32).max(clip[0]);
+                            let px_end = ((x1 - 0.5_f32).ceil() as i32).min(clip[2]);
+                            let py_start = ((y0 - 0.5_f32).ceil() as i32).max(clip[1]);
+                            let py_end = ((y1 - 0.5_f32).ceil() as i32).min(clip[3]);
+                            if px_start < px_end && py_start < py_end {
+                                target.fill_solid_rect(px_start, px_end, py_start, py_end, solid);
+                            }
+                        }
+                    } else {
+                        let verts = submitted_quad_phys_verts(q, gui_data);
+                        rasterize_convex_quad(target, verts, clip, |_, _| solid);
+                    }
+                }
+            } else {
+                for q in &sp.quads {
+                    if q.rot.is_none() {
+                        let y0 = q.y * gs;
+                        let y1 = (q.y + q.h) * gs;
+                        if (((y1 - 0.5_f32).ceil() as i32) <= clip[1])
+                            || (((y0 - 0.5_f32).ceil() as i32) >= clip[3])
+                        {
+                            continue;
+                        }
+                        rasterize_aligned_quad(
+                            target,
+                            q.x * gs,
+                            y0,
+                            (q.x + q.w) * gs,
+                            y1,
+                            q.u0,
+                            q.v0,
+                            q.u1,
+                            q.v1,
+                            clip,
+                            |u, v| {
+                                sample_sprite_color(
+                                    sp.tex,
+                                    u,
+                                    v,
+                                    sp.eff_color,
+                                    sp.bilinear,
+                                    sp.grayscale,
+                                )
+                            },
+                        );
+                    } else {
+                        let verts = submitted_quad_phys_verts(q, gui_data);
+                        rasterize_convex_quad(target, verts, clip, |u, v| {
+                            sample_sprite_color(
+                                sp.tex,
+                                u,
+                                v,
+                                sp.eff_color,
+                                sp.bilinear,
+                                sp.grayscale,
+                            )
+                        });
+                    }
+                }
+            }
+        }
+
+        // Queue 2: CustomRender Placeholders
+        for &(ph, base_clip) in &batch.placeholders {
+            let clip = [
+                base_clip[0],
+                base_clip[1].max(band_y0),
+                base_clip[2],
+                base_clip[3].min(band_y1),
+            ];
+            if clip[1] < clip[3] {
+                rasterize_placeholder(target, ph, gui_data, clip);
+            }
+        }
+
+        // Queue 3: Text Glyphs
+        for &(cmd, eff_color, base_clip, min_y, max_y) in &batch.glyphs {
+            if max_y <= band_y0 || min_y >= band_y1 {
+                continue;
+            }
+            let clip = [
+                base_clip[0],
+                base_clip[1].max(band_y0),
+                base_clip[2],
+                base_clip[3].min(band_y1),
+            ];
+            if clip[1] >= clip[3] {
+                continue;
+            }
+            if cmd.italic_shear_px == 0.0_f32 {
+                let [u0, v0, u1, v1] = cmd.local_uv;
+                rasterize_aligned_quad(
+                    target,
+                    cmd.pos[0] * gs,
+                    cmd.pos[1] * gs,
+                    (cmd.pos[0] + cmd.size[0]) * gs,
+                    (cmd.pos[1] + cmd.size[1]) * gs,
+                    u0,
+                    v0,
+                    u1,
+                    v1,
+                    clip,
+                    |u, v| sample_glyph_color(cmd, u, v, eff_color),
+                );
+            } else {
+                let verts = glyph_phys_verts(cmd, gui_data);
+                rasterize_convex_quad(target, verts, clip, |u, v| {
+                    sample_glyph_color(cmd, u, v, eff_color)
+                });
+            }
         }
     }
 }
@@ -1623,119 +2004,58 @@ pub fn rasterize_into(
     gui_data: &GuiData,
     fb: &mut Framebuffer,
 ) {
-    let gs = gui_data.gui_scale;
-
-    for batch in &display_list.batches {
-        if batch.is_empty() || batch.is_degenerate_scissor() || batch.alpha <= 0.0_f32 {
-            continue;
-        }
-
-        // Queue 1: Sprites
-        for cmd in &batch.sprites {
-            let eff_color = [
-                cmd.color[0] * batch.tint_color[0],
-                cmd.color[1] * batch.tint_color[1],
-                cmd.color[2] * batch.tint_color[2],
-                cmd.color[3] * batch.tint_color[3] * batch.alpha,
-            ];
-            if eff_color[3] <= 0.0_f32 {
-                continue;
-            }
-            let Some(clip) =
-                resolve_clip_bounds(fb.width, fb.height, gui_data, batch.scissor, cmd.scissor)
-            else {
-                continue;
-            };
-            let tex = cmd.texture_id.and_then(|id| textures.get(id));
-            let quads = expand_sprite_quads(cmd, tex, gui_data);
-            let bilinear = cmd.material.is_bilinear();
-            let grayscale = cmd.material.is_grayscale();
-
-            for q in &quads {
-                if q.rot.is_none() {
-                    rasterize_aligned_quad(
-                        fb,
-                        q.x * gs,
-                        q.y * gs,
-                        (q.x + q.w) * gs,
-                        (q.y + q.h) * gs,
-                        q.u0,
-                        q.v0,
-                        q.u1,
-                        q.v1,
-                        clip,
-                        |u, v| sample_sprite_color(tex, u, v, eff_color, bilinear, grayscale),
-                    );
-                } else {
-                    let verts = submitted_quad_phys_verts(q, gui_data);
-                    rasterize_convex_quad(fb, verts, clip, |u, v| {
-                        sample_sprite_color(tex, u, v, eff_color, bilinear, grayscale)
-                    });
-                }
-            }
-        }
-
-        // Queue 2: CustomRender Placeholders
-        for ph in &batch.placeholders {
-            let Some(clip) =
-                resolve_clip_bounds(fb.width, fb.height, gui_data, batch.scissor, ph.scissor)
-            else {
-                continue;
-            };
-            rasterize_placeholder(fb, ph, gui_data, clip);
-        }
-
-        // Queue 3: Text Glyphs
-        for cmd in &batch.glyphs {
-            let eff_color = [
-                cmd.color[0],
-                cmd.color[1],
-                cmd.color[2],
-                cmd.color[3] * batch.alpha,
-            ];
-            if eff_color[3] <= 0.0_f32
-                || cmd.size[0] <= 0.0
-                || cmd.size[1] <= 0.0
-                || cmd.glyph_w == 0
-                || cmd.glyph_h == 0
-            {
-                continue;
-            }
-            let expected_len = (cmd.glyph_w as usize)
-                .saturating_mul(cmd.glyph_h as usize)
-                .saturating_mul(if cmd.is_rgba { 4 } else { 1 });
-            if cmd.pixels.len() < expected_len {
-                continue;
-            }
-            let Some(clip) =
-                resolve_clip_bounds(fb.width, fb.height, gui_data, batch.scissor, cmd.scissor)
-            else {
-                continue;
-            };
-
-            if cmd.italic_shear_px == 0.0_f32 {
-                let [u0, v0, u1, v1] = cmd.local_uv;
-                rasterize_aligned_quad(
-                    fb,
-                    cmd.pos[0] * gs,
-                    cmd.pos[1] * gs,
-                    (cmd.pos[0] + cmd.size[0]) * gs,
-                    (cmd.pos[1] + cmd.size[1]) * gs,
-                    u0,
-                    v0,
-                    u1,
-                    v1,
-                    clip,
-                    |u, v| sample_glyph_color(cmd, u, v, eff_color),
-                );
-            } else {
-                let verts = glyph_phys_verts(cmd, gui_data);
-                rasterize_convex_quad(fb, verts, clip, |u, v| {
-                    sample_glyph_color(cmd, u, v, eff_color)
-                });
-            }
-        }
+    if fb.width == 0 || fb.height == 0 {
+        return;
     }
+    let prepared = prepare_batches(display_list, textures, gui_data, fb.width, fb.height);
+    if prepared.is_empty() {
+        return;
+    }
+
+    let total_pixels = (fb.width as usize).saturating_mul(fb.height as usize);
+    let num_threads = if total_pixels >= 120_000 {
+        std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .min(16)
+            .min(fb.height as usize)
+    } else {
+        1
+    };
+
+    if num_threads <= 1 {
+        let mut target = BandTarget {
+            pixels: &mut fb.pixels,
+            width: fb.width,
+            y_offset: 0,
+            y_end: fb.height as i32,
+        };
+        rasterize_prepared_band(&prepared, gui_data, &mut target);
+        return;
+    }
+
+    let row_stride = (fb.width as usize) * 4;
+    let band_rows = (fb.height as usize).div_ceil(num_threads).max(1);
+    let band_bytes = band_rows * row_stride;
+    let width = fb.width;
+    let prepared_ref = &prepared;
+
+    std::thread::scope(|s| {
+        for (band_idx, chunk) in fb.pixels.chunks_mut(band_bytes).enumerate() {
+            let y_offset = (band_idx * band_rows) as i32;
+            let rows_in_chunk = (chunk.len() / row_stride) as i32;
+            let y_end = y_offset + rows_in_chunk;
+            s.spawn(move || {
+                let mut target = BandTarget {
+                    pixels: chunk,
+                    width,
+                    y_offset,
+                    y_end,
+                };
+                rasterize_prepared_band(prepared_ref, gui_data, &mut target);
+            });
+        }
+    });
 }
 
 /// Report every sprite, placeholder, and glyph command whose transformed quad and scissor cover

@@ -50,7 +50,7 @@ pub use control::{
     GridComponent, GridItemComponent, SpriteComponent, StackPanelComponent, TextComponent,
     UiControl, VisualTree,
 };
-pub use engine::{EngineConfig, PackStackFontProvider, ScreenInstance, UiEngine};
+pub use engine::{EngineConfig, FastFrameMeta, PackStackFontProvider, ScreenInstance, UiEngine};
 pub use layout::{
     build_modsdk_full_axis, factory_create_control, factory_destroy_all_controls,
     factory_destroy_control, measure_text_control, parse_layout_axis_str, parse_layout_pair,

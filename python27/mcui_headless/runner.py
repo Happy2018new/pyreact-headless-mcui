@@ -267,6 +267,14 @@ class HeadlessSession(object):
             kwargs["bg_rgba"] = [int(c) for c in bg_rgba]
         return self.bridge.call("render_png", **kwargs)
 
+    def render_rgba_fast(self, draw_placeholders=False, bg_rgba=None,
+                         force_full=False):
+        return self.bridge.render_rgba_fast(
+            draw_placeholders=draw_placeholders,
+            bg_rgba=bg_rgba,
+            force_full=force_full,
+        )
+
     def dump_tree(self, screen_id=None):
         sid = self._resolve_screen_id(screen_id)
         return self.bridge.call("dump_tree", screen_id=sid)

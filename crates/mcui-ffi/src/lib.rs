@@ -1,0 +1,345 @@
+//! `mcui-ffi`: Panic-safe C ABI `cdylib` (`mcui_headless.dll`) for Python 2.7 `ctypes`.
+//!
+//! Exports all 11 symbols specified in `docs/FFI_PROTOCOL.md` §1.
+
+use std::ffi::{CStr, CString};
+use std::os::raw::{c_char, c_void};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+
+use mcui_core::{EngineConfig, UiEngine};
+
+/// Return static UTF-8 version string (caller must NOT free).
+#[no_mangle]
+pub extern "C" fn mcui_version() -> *const c_char {
+    static VERSION: &[u8] = b"0.1.0\0";
+    VERSION.as_ptr() as *const c_char
+}
+
+/// Free a heap-allocated UTF-8 C string returned by `mcui_engine_call`.
+///
+/// # Safety
+/// `ptr` must be NULL or a pointer previously returned by `mcui_engine_call`.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_free_string(ptr: *mut c_char) {
+    if ptr.is_null() {
+        return;
+    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let _ = CString::from_raw(ptr);
+    }));
+}
+
+fn cstr_to_str<'a>(ptr: *const c_char) -> Option<&'a str> {
+    if ptr.is_null() {
+        return None;
+    }
+    unsafe { CStr::from_ptr(ptr) }.to_str().ok()
+}
+
+fn string_to_raw_c(s: String) -> *mut c_char {
+    let clean = if s.as_bytes().contains(&0) {
+        s.replace('\0', "")
+    } else {
+        s
+    };
+    CString::new(clean)
+        .map(CString::into_raw)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+/// Create a new headless `UiEngine` handle from UTF-8 JSON configuration.
+///
+/// Returns NULL on invalid configuration, initialization failure, or panic.
+///
+/// # Safety
+/// `config_json_utf8` may be NULL (uses defaults) or a valid NUL-terminated UTF-8 string.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_engine_new(config_json_utf8: *const c_char) -> *mut c_void {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        let cfg: EngineConfig = match cstr_to_str(config_json_utf8) {
+            None => EngineConfig::default(),
+            Some(s) if s.trim().is_empty() => EngineConfig::default(),
+            Some(s) => match serde_json::from_str(s) {
+                Ok(c) => c,
+                Err(_) => return std::ptr::null_mut(),
+            },
+        };
+        match UiEngine::new(cfg) {
+            Ok(engine) => Box::into_raw(Box::new(engine)) as *mut c_void,
+            Err(_) => std::ptr::null_mut(),
+        }
+    }));
+    res.unwrap_or(std::ptr::null_mut())
+}
+
+/// Destroy a `UiEngine` handle created by `mcui_engine_new`.
+///
+/// # Safety
+/// `handle` must be NULL or a live pointer returned by `mcui_engine_new` (freed at most once).
+#[no_mangle]
+pub unsafe extern "C" fn mcui_engine_free(handle: *mut c_void) {
+    if handle.is_null() {
+        return;
+    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let _ = Box::from_raw(handle as *mut UiEngine);
+    }));
+}
+
+/// Universal JSON-RPC entrypoint (`docs/FFI_PROTOCOL.md` §3).
+///
+/// Returns a heap-allocated UTF-8 JSON string that the caller MUST free via `mcui_free_string`.
+///
+/// # Safety
+/// `handle` must be a valid `UiEngine` pointer; `req_json_utf8` must be a NUL-terminated UTF-8 string.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_engine_call(
+    handle: *mut c_void,
+    req_json_utf8: *const c_char,
+) -> *mut c_char {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return string_to_raw_c(
+                r#"{"ok":false,"error":"NULL engine handle"}"#.to_string(),
+            );
+        }
+        let Some(req_str) = cstr_to_str(req_json_utf8) else {
+            return string_to_raw_c(
+                r#"{"ok":false,"error":"NULL or non-UTF8 request string"}"#.to_string(),
+            );
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        let resp = engine.handle_rpc_json(req_str);
+        string_to_raw_c(resp)
+    }));
+    match res {
+        Ok(ptr) => ptr,
+        Err(_) => string_to_raw_c(
+            r#"{"ok":false,"error":"internal panic caught at FFI boundary"}"#.to_string(),
+        ),
+    }
+}
+
+/// Fast hot-path typed helper: `BaseUIControl.SetPosition((x, y))`. Returns `1` on ok, `0` on error.
+///
+/// # Safety
+/// `handle`, `screen_id`, and `path` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_set_position(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    x: f32,
+    y: f32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_set_position(sid, p, x, y))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `BaseUIControl.SetSize((w, h), resize_children)`.
+///
+/// # Safety
+/// `handle`, `screen_id`, and `path` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_set_size(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    w: f32,
+    h: f32,
+    resize_children: i32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_set_size(sid, p, w, h, resize_children != 0))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `BaseUIControl.SetAlpha(alpha)`.
+///
+/// # Safety
+/// `handle`, `screen_id`, and `path` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_set_alpha(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    alpha: f32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_set_alpha(sid, p, alpha))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `BaseUIControl.SetVisible(visible, force_update)`.
+///
+/// # Safety
+/// `handle`, `screen_id`, and `path` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_set_visible(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    visible: i32,
+    force_update: i32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_set_visible(sid, p, visible != 0, force_update != 0))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `BaseUIControl.GetSize()`.
+///
+/// # Safety
+/// `handle`, `screen_id`, `path`, `out_w`, and `out_h` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_get_size(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    out_w: *mut f32,
+    out_h: *mut f32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() || out_w.is_null() || out_h.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        if let Some([w, h]) = engine.fast_get_size(sid, p) {
+            *out_w = w;
+            *out_h = h;
+            1
+        } else {
+            0
+        }
+    }));
+    res.unwrap_or(0)
+}
+
+/// Fast hot-path typed helper: `BaseUIControl.GetGlobalPosition()`.
+///
+/// # Safety
+/// `handle`, `screen_id`, `path`, `out_x`, and `out_y` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_get_global_position(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    out_x: *mut f32,
+    out_y: *mut f32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() || out_x.is_null() || out_y.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        if let Some([x, y]) = engine.fast_get_global_position(sid, p) {
+            *out_x = x;
+            *out_y = y;
+            1
+        } else {
+            0
+        }
+    }));
+    res.unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_c_abi_lifecycle_and_fast_helpers() {
+        unsafe {
+            let ver = CStr::from_ptr(mcui_version()).to_str().unwrap();
+            assert_eq!(ver, "0.1.0");
+
+            let cfg = CString::new(r#"{"phys_width":640,"phys_height":360,"gui_scale":2.0}"#).unwrap();
+            let handle = mcui_engine_new(cfg.as_ptr());
+            assert!(!handle.is_null());
+
+            // Call get_screen_info via mcui_engine_call
+            let req = CString::new(r#"{"op":"get_screen_info"}"#).unwrap();
+            let ptr = mcui_engine_call(handle, req.as_ptr());
+            assert!(!ptr.is_null());
+            let resp_str = CStr::from_ptr(ptr).to_str().unwrap().to_string();
+            mcui_free_string(ptr);
+            let resp: serde_json::Value = serde_json::from_str(&resp_str).unwrap();
+            assert_eq!(resp["ok"], serde_json::json!(true));
+            assert_eq!(resp["data"]["logical_size"], serde_json::json!([320.0, 180.0]));
+
+            // Register a screen & exercise all 6 fast helpers
+            let reg = CString::new(
+                r#"{"op":"register_ui_animations","json_str":"{\"namespace\":\"ffi\",\"scr\":{\"type\":\"screen\",\"controls\":[{\"box\":{\"type\":\"panel\",\"size\":[10,10]}}]}}","overwrite":true}"#,
+            )
+            .unwrap();
+            let p1 = mcui_engine_call(handle, reg.as_ptr());
+            mcui_free_string(p1);
+
+            let create = CString::new(
+                r#"{"op":"create_screen","screen_id":"s0","screen_def":"ffi.scr","is_hud":false,"push":true}"#,
+            )
+            .unwrap();
+            let p2 = mcui_engine_call(handle, create.as_ptr());
+            mcui_free_string(p2);
+
+            let sid = CString::new("s0").unwrap();
+            let path = CString::new("/box").unwrap();
+            assert_eq!(mcui_set_size(handle, sid.as_ptr(), path.as_ptr(), 42.0, 24.0, 0), 1);
+            assert_eq!(mcui_set_position(handle, sid.as_ptr(), path.as_ptr(), 7.0, 9.0), 1);
+            assert_eq!(mcui_set_alpha(handle, sid.as_ptr(), path.as_ptr(), 0.5), 1);
+            assert_eq!(mcui_set_visible(handle, sid.as_ptr(), path.as_ptr(), 1, 0), 1);
+
+            let (mut w, mut h) = (0.0_f32, 0.0_f32);
+            assert_eq!(mcui_get_size(handle, sid.as_ptr(), path.as_ptr(), &mut w, &mut h), 1);
+            assert_eq!((w, h), (42.0, 24.0));
+
+            let (mut gx, mut gy) = (0.0_f32, 0.0_f32);
+            assert_eq!(
+                mcui_get_global_position(handle, sid.as_ptr(), path.as_ptr(), &mut gx, &mut gy),
+                1
+            );
+            assert_eq!((gx, gy), (7.0, 9.0));
+
+            mcui_engine_free(handle);
+        }
+    }
+}

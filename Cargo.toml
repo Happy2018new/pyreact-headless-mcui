@@ -1,0 +1,27 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/mcui-json",
+    "crates/mcui-font",
+    "crates/mcui-render",
+    "crates/mcui-core",
+    "crates/mcui-ffi",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["preserve_order"] }
+thiserror = "2.0"
+image = { version = "0.25", default-features = false, features = ["png", "tga", "jpeg"] }
+ttf-parser = "0.25"
+ab_glyph_rasterizer = "0.1"
+indexmap = { version = "2.7", features = ["serde"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"

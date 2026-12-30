@@ -51,6 +51,9 @@ class InMemoryMockTransport(object):
         self.closed = False
         self._sound_seq = 0
         self._frame = 0
+        self.cold_audit_enabled = False
+        self.warm_textures = set()
+        self.cold_misses = []
 
     def version(self):
         return "0.1.0-mock"
@@ -162,6 +165,29 @@ class InMemoryMockTransport(object):
 
         if op == "prewarm_textures":
             return {"ok": True, "data": len(req.get("dirs") or [])}
+
+        if op == "set_cold_texture_audit":
+            self.cold_audit_enabled = bool(req.get("enabled", False))
+            return {"ok": True, "data": self.cold_audit_enabled}
+
+        if op == "reset_warm_textures":
+            self.warm_textures.clear()
+            del self.cold_misses[:]
+            return {"ok": True, "data": True}
+
+        if op == "take_cold_misses":
+            out = list(self.cold_misses)
+            del self.cold_misses[:]
+            return {"ok": True, "data": out}
+
+        if op == "get_warm_textures":
+            return {"ok": True, "data": sorted(self.warm_textures)}
+
+        if op == "hit_test":
+            return {"ok": True, "data": None}
+
+        if op == "get_rendered_rects":
+            return {"ok": True, "data": []}
 
         if op == "set_viewport" or op == "resize":
             self.phys_size = [float(req["phys_width"]), float(req["phys_height"])]
@@ -503,6 +529,9 @@ class InMemoryMockTransport(object):
             return {"ok": True, "data": True}
         if op == "add_touch_event_params":
             ctrl["is_swallow"] = bool(req["is_swallow"])
+            return {"ok": True, "data": True}
+        if op == "set_handle_button_move_event":
+            ctrl["handle_button_move_event"] = bool(req.get("enabled", True))
             return {"ok": True, "data": True}
         if op == "set_toggle_state":
             ctrl["toggle_state"] = bool(req["checked"])
@@ -2244,6 +2273,172 @@ class TestMockModSDKLifecycle(unittest.TestCase):
             self.assertNotIn("/root/branch_b/leaf_2", scr._adaption_cache)
         finally:
             scr._purge_subtree_caches = orig_purge
+
+    def test_wave1a_slider_gesture_cold_audit_hit_test_and_rendered_rects_real_dll(self):
+        """End-to-end Python 2.7 + real DLL verification for Wave 1A RE fixes and audit APIs."""
+        import shutil
+        import struct
+        import zlib
+
+        def _make_png(w, h, rgba):
+            raw_row = "\x00" + ("".join(chr(c) for c in rgba) * w)
+            raw = raw_row * h
+            def _chunk(tag, data):
+                crc = zlib.crc32(tag + data) & 0xFFFFFFFF
+                return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
+            ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+            return (
+                "\x89PNG\r\n\x1a\n"
+                + _chunk("IHDR", ihdr)
+                + _chunk("IDAT", zlib.compress(raw))
+                + _chunk("IEND", "")
+            )
+
+        tmp_pack = tempfile.mkdtemp(prefix="mcui_py27_wave1a_")
+        try:
+            skin_dir = os.path.join(tmp_pack, "textures", "pyreact_ore", "skin")
+            os.makedirs(skin_dir)
+            with open(os.path.join(skin_dir, "btn.png"), "wb") as fp:
+                fp.write(_make_png(8, 8, (220, 60, 40, 255)))
+            with open(os.path.join(skin_dir, "hover_warm.png"), "wb") as fp:
+                fp.write(_make_png(8, 8, (40, 200, 90, 255)))
+            with open(os.path.join(skin_dir, "transparent.png"), "wb") as fp:
+                fp.write(_make_png(4, 4, (0, 0, 0, 0)))
+
+            cfg = {
+                "extra_packs": [tmp_pack],
+                "phys_width": 640,
+                "phys_height": 360,
+                "gui_scale": 2.0,
+            }
+            with HeadlessSession(config=cfg, auto_install=True) as rsess:
+                import mod.client.extraClientApi as api
+
+                ViewBinder = api.GetViewBinderCls()
+                ScreenNodeCls = api.GetScreenNodeCls()
+
+                ui_json = (
+                    '{"namespace":"w1apy","scr":{"type":"screen","controls":['
+                    '{"btn":{"type":"button","anchor_from":"top_left","anchor_to":"top_left","offset":[10,10],"size":[60,24],"layer":5,"controls":['
+                    '{"default":{"type":"image","texture":"textures/pyreact_ore/skin/btn","size":["100%","100%"]}},'
+                    '{"hover":{"type":"image","texture":"textures/pyreact_ore/skin/hover_warm","size":["100%","100%"]}},'
+                    '{"pressed":{"type":"image","texture":"textures/pyreact_ore/skin/btn","size":["100%","100%"]}},'
+                    '{"trans":{"type":"image","texture":"textures/pyreact_ore/skin/transparent","size":["100%","100%"]}}'
+                    ']}},'
+                    '{"preloader":{"type":"image","texture":"textures/pyreact_ore/skin/hover_warm","anchor_from":"top_left","anchor_to":"top_left","offset":[0,0],"size":[1,1],"alpha":0.002}},'
+                    '{"sld":{"type":"slider","anchor_from":"top_left","anchor_to":"top_left","offset":[10,60],"size":[100,16],"slider_name":"vol","slider_direction":"horizontal"}}'
+                    ']}}'
+                )
+                rsess.bridge.call("register_ui_animations", json_str=ui_json, overwrite=True)
+
+                slider_events = []
+
+                class Wave1AScreen(ScreenNodeCls):
+                    @ViewBinder.binding(
+                        ViewBinder.BF_SliderChanged | ViewBinder.BF_SliderFinished,
+                        "vol",
+                    )
+                    def on_slider(self, value, is_finish):
+                        slider_events.append((value, is_finish))
+
+                api.RegisterUI("W1ANs", "w1a_scr", Wave1AScreen, "w1apy.scr")
+                scr = api.PushScreen("W1ANs", "w1a_scr", {})
+
+                # 1. ButtonUIControl.SetButtonTouchMoveCallback auto-enables HandleButtonMoveEvent
+                #    and emits exact TouchPosX/TouchPosY even outside button rect!
+                move_events = []
+                up_events = []
+                cancel_events = []
+                btn = scr.GetBaseUIControl("/btn").asButton()
+                btn.AddTouchEventParams({"isSwallow": True})
+                btn.SetButtonTouchMoveCallback(move_events.append)
+                btn.SetButtonTouchUpCallback(up_events.append)
+                btn.SetButtonTouchCancelCallback(cancel_events.append)
+
+                rsess.move_mouse(40.0, 40.0)
+                rsess.mouse_down(40.0, 40.0)
+                # Move far outside button rect: phys (300, 200) -> logical (150, 100)
+                rsess.move_mouse(300.0, 200.0)
+                self.assertEqual(len(move_events), 1)
+                self.assertEqual(move_events[0]["TouchEvent"], 4)
+                self.assertEqual(move_events[0]["ButtonState"], 1)
+                self.assertAlmostEqual(move_events[0]["TouchPosX"], 150.0, places=3)
+                self.assertAlmostEqual(move_events[0]["TouchPosY"], 100.0, places=3)
+                rsess.mouse_up(300.0, 200.0)
+                self.assertEqual(len(cancel_events), 1)
+
+                # Release inside button in PC mode restores /hover; in Touch mode clears to /default
+                rsess.move_mouse(40.0, 40.0)
+                rsess.mouse_down(40.0, 40.0)
+                rsess.mouse_up(40.0, 40.0)
+                self.assertEqual(len(up_events), 1)
+                self.assertTrue(scr.GetBaseUIControl("/btn/hover").GetVisible())
+
+                rsess.set_viewport(640, 360, gui_scale=2.0, touch_mode=True)
+                self.assertFalse(scr.GetBaseUIControl("/btn/hover").GetVisible())
+                rsess.mouse_down(40.0, 40.0)
+                rsess.mouse_up(40.0, 40.0)
+                self.assertFalse(scr.GetBaseUIControl("/btn/hover").GetVisible())
+                self.assertTrue(scr.GetBaseUIControl("/btn/default").GetVisible())
+                rsess.set_viewport(640, 360, gui_scale=2.0, touch_mode=False)
+
+                # 2. SliderComponent: mouse_down does NOT fire SliderChanged; drag + up commits!
+                del slider_events[:]
+                rsess.move_mouse(60.0, 136.0)   # logical (30, 68) => norm = 0.2
+                rsess.mouse_down(60.0, 136.0)
+                self.assertEqual(slider_events, [])
+                rsess.move_mouse(160.0, 136.0)  # logical (80, 68) => norm = 0.7
+                self.assertEqual(len(slider_events), 1)
+                self.assertAlmostEqual(slider_events[0][0], 0.7, places=3)
+                self.assertFalse(slider_events[0][1])
+                rsess.mouse_up(180.0, 136.0)    # logical (90, 68) => norm = 0.8
+                self.assertEqual(len(slider_events), 2)
+                self.assertAlmostEqual(slider_events[1][0], 0.8, places=3)
+                self.assertTrue(slider_events[1][1])
+
+                # 3. Cold-texture audit: Frame 0 skips & records misses (including alpha=0.002 preloader),
+                #    Frame 1 draws normally with 0 new misses, hover has 0 cold misses!
+                rsess.set_cold_texture_audit(True)
+                rsess.reset_warm_textures()
+                f0 = rsess.render_rgba_fast(bg_rgba=(5, 6, 7, 255))
+                self.assertGreater(f0["dirty"], 0)
+                misses0 = rsess.take_cold_misses()
+                self.assertIn("textures/pyreact_ore/skin/btn", misses0)
+                self.assertIn("textures/pyreact_ore/skin/hover_warm", misses0)
+                warm = rsess.get_warm_textures()
+                self.assertIn("textures/pyreact_ore/skin/btn", warm)
+                self.assertIn("textures/pyreact_ore/skin/hover_warm", warm)
+
+                # Frame 1 draws btn AND hovering btn uses preloaded hover_warm with ZERO cold misses!
+                f1 = rsess.render_rgba_fast(bg_rgba=(5, 6, 7, 255))
+                self.assertGreater(f1["dirty"], 0)
+                self.assertEqual(rsess.take_cold_misses(), [])
+                rsess.move_mouse(40.0, 40.0)
+                rsess.render_rgba_fast(bg_rgba=(5, 6, 7, 255))
+                self.assertEqual(rsess.take_cold_misses(), [])
+                rsess.set_cold_texture_audit(False)
+
+                # 4. hit_test & get_rendered_rects
+                hit_btn = rsess.hit_test(30.0, 20.0)
+                self.assertIsNotNone(hit_btn)
+                self.assertEqual(hit_btn["path"], "/btn")
+                self.assertEqual(hit_btn["kind"], "button")
+                self.assertEqual(hit_btn["rect"], [10.0, 10.0, 60.0, 24.0])
+                self.assertEqual(hit_btn["all_hits"], ["/btn"])
+
+                hit_sld = rsess.hit_test(60.0, 68.0)
+                self.assertIsNotNone(hit_sld)
+                self.assertEqual(hit_sld["path"], "/sld")
+                self.assertEqual(hit_sld["kind"], "slider")
+
+                self.assertIsNone(rsess.hit_test(300.0, 170.0))
+
+                rects = rsess.get_rendered_rects()
+                rect_paths = [r["path"] for r in rects]
+                self.assertIn("/btn/hover", rect_paths)
+                self.assertNotIn("/btn/trans", rect_paths)
+        finally:
+            shutil.rmtree(tmp_pack, ignore_errors=True)
 
 
 if __name__ == "__main__":

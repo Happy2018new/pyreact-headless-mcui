@@ -1990,6 +1990,71 @@ pub unsafe extern "C" fn mcui_get_texture_rgba(
     res.unwrap_or(-1)
 }
 
+/// Fast hot-path typed helper: `ButtonUIControl.SetHandleButtonMoveEvent(enabled)`.
+///
+/// # Safety
+/// `handle`, `screen_id`, and `path` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_set_handle_button_move_event(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    enabled: i32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_set_handle_button_move_event(sid, p, enabled != 0))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Enable or disable cold-texture 1-frame blank audit mode (`SpriteComponent::render 0x6f489d0`).
+///
+/// Returns `1` on success, `0` on NULL handle or caught panic.
+///
+/// # Safety
+/// `handle` must be a valid `UiEngine` pointer.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_set_cold_texture_audit(
+    handle: *mut c_void,
+    enabled: i32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let engine = &mut *(handle as *mut UiEngine);
+        engine.set_cold_texture_audit(enabled != 0);
+        1
+    }));
+    res.unwrap_or(0)
+}
+
+/// Reset all warmed textures and pending cold misses for cold-texture auditing.
+///
+/// Returns `1` on success, `0` on NULL handle or caught panic.
+///
+/// # Safety
+/// `handle` must be a valid `UiEngine` pointer.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_reset_warm_textures(handle: *mut c_void) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let engine = &mut *(handle as *mut UiEngine);
+        engine.reset_warm_textures();
+        1
+    }));
+    res.unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2643,6 +2708,83 @@ mod tests {
                 0
             );
             assert_eq!(sgen2, 1);
+
+            mcui_engine_free(handle);
+            let _ = std::fs::remove_dir_all(&tmp_root);
+        }
+    }
+
+    #[test]
+    fn test_c_abi_cold_texture_audit_gesture_move_hit_test_and_rendered_rects() {
+        unsafe {
+            let tmp_root = std::env::temp_dir().join("mcui_ffi_wave1a_pack");
+            let _ = std::fs::remove_dir_all(&tmp_root);
+            let ui_dir = tmp_root.join("textures").join("ui");
+            std::fs::create_dir_all(&ui_dir).unwrap();
+            mcui_render::Framebuffer::with_clear_color(8, 8, [180, 90, 40, 255])
+                .save_png(ui_dir.join("btn.png"))
+                .unwrap();
+
+            let cfg_val = serde_json::json!({
+                "extra_packs": [tmp_root.to_string_lossy().into_owned()],
+                "phys_width": 320,
+                "phys_height": 180,
+                "gui_scale": 2.0
+            });
+            let cfg = CString::new(cfg_val.to_string()).unwrap();
+            let handle = mcui_engine_new(cfg.as_ptr());
+            assert!(!handle.is_null());
+
+            let reg = CString::new(
+                r#"{"op":"register_ui_animations","json_str":"{\"namespace\":\"w1a\",\"scr\":{\"type\":\"screen\",\"controls\":[{\"btn\":{\"type\":\"button\",\"anchor_from\":\"top_left\",\"anchor_to\":\"top_left\",\"offset\":[10,10],\"size\":[40,20],\"controls\":[{\"bg\":{\"type\":\"image\",\"texture\":\"textures/ui/btn\",\"size\":[\"100%\",\"100%\"]}}]}}]}}","overwrite":true}"#,
+            )
+            .unwrap();
+            mcui_free_string(mcui_engine_call(handle, reg.as_ptr()));
+            let create = CString::new(
+                r#"{"op":"create_screen","screen_id":"s0","screen_def":"w1a.scr","is_hud":false,"push":true}"#,
+            )
+            .unwrap();
+            mcui_free_string(mcui_engine_call(handle, create.as_ptr()));
+
+            let sid = CString::new("s0").unwrap();
+            let btn = CString::new("/btn").unwrap();
+            assert_eq!(
+                mcui_set_handle_button_move_event(handle, sid.as_ptr(), btn.as_ptr(), 1),
+                1
+            );
+            assert_eq!(mcui_set_cold_texture_audit(handle, 1), 1);
+            assert_eq!(mcui_reset_warm_textures(handle), 1);
+            assert_eq!(mcui_set_cold_texture_audit(std::ptr::null_mut(), 1), 0);
+            assert_eq!(mcui_reset_warm_textures(std::ptr::null_mut()), 0);
+
+            // Frame 0 export skips cold sprite
+            let mut out_len = 0usize;
+            assert_eq!(
+                mcui_export_display_list(handle, std::ptr::null_mut(), 0, &mut out_len),
+                0
+            );
+            assert_eq!(out_len, 28);
+
+            let call_json = |req: &str| -> serde_json::Value {
+                let c = CString::new(req).unwrap();
+                let ptr = mcui_engine_call(handle, c.as_ptr());
+                let s = CStr::from_ptr(ptr).to_str().unwrap().to_string();
+                mcui_free_string(ptr);
+                serde_json::from_str(&s).unwrap()
+            };
+
+            let misses = call_json(r#"{"op":"take_cold_misses"}"#);
+            assert_eq!(misses["data"], serde_json::json!(["textures/ui/btn"]));
+            let warm = call_json(r#"{"op":"get_warm_textures"}"#);
+            assert_eq!(warm["data"], serde_json::json!(["textures/ui/btn"]));
+
+            let hit = call_json(r#"{"op":"hit_test","x":25.0,"y":20.0}"#);
+            assert_eq!(hit["data"]["path"], serde_json::json!("/btn"));
+            assert_eq!(hit["data"]["kind"], serde_json::json!("button"));
+
+            let rects = call_json(r#"{"op":"get_rendered_rects"}"#);
+            assert_eq!(rects["data"].as_array().unwrap().len(), 1);
+            assert_eq!(rects["data"][0]["path"], serde_json::json!("/btn/bg"));
 
             mcui_engine_free(handle);
             let _ = std::fs::remove_dir_all(&tmp_root);

@@ -209,6 +209,9 @@ class NativeBridge(object):
         self._fn_set_text_shadow = None
         self._fn_set_text_font = None
         self._fn_add_touch_event_params = None
+        self._fn_set_handle_button_move_event = None
+        self._fn_set_cold_texture_audit = None
+        self._fn_reset_warm_textures = None
         self._fn_set_slider_value = None
         self._fn_get_slider_value = None
         self._fn_set_scroll_pos = None
@@ -581,6 +584,24 @@ class NativeBridge(object):
             dll,
             "mcui_add_touch_event_params",
             [c_void_p, c_char_p, c_char_p, c_int32],
+            c_int32,
+        )
+        self._fn_set_handle_button_move_event = _bind_optional(
+            dll,
+            "mcui_set_handle_button_move_event",
+            [c_void_p, c_char_p, c_char_p, c_int32],
+            c_int32,
+        )
+        self._fn_set_cold_texture_audit = _bind_optional(
+            dll,
+            "mcui_set_cold_texture_audit",
+            [c_void_p, c_int32],
+            c_int32,
+        )
+        self._fn_reset_warm_textures = _bind_optional(
+            dll,
+            "mcui_reset_warm_textures",
+            [c_void_p],
             c_int32,
         )
         self._fn_set_slider_value = _bind_optional(
@@ -1759,6 +1780,86 @@ class NativeBridge(object):
                 is_swallow=bool(is_swallow),
             )
         )
+
+    def set_handle_button_move_event(self, screen_id, path, enabled):
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        en = bool(enabled)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_set_handle_button_move_event is not None
+        ):
+            return bool(
+                self._fn_set_handle_button_move_event(
+                    self._handle, sid, p, 1 if en else 0
+                )
+                == 1
+            )
+        return bool(
+            self.call(
+                "set_handle_button_move_event",
+                screen_id=sid,
+                path=p,
+                enabled=en,
+            )
+        )
+
+    def set_cold_texture_audit(self, enabled):
+        en = bool(enabled)
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_set_cold_texture_audit is not None
+        ):
+            rc = int(self._fn_set_cold_texture_audit(self._handle, 1 if en else 0))
+            if rc != 1:
+                raise NativeEngineError(
+                    "mcui_set_cold_texture_audit failed",
+                    op="set_cold_texture_audit",
+                )
+            return en
+        return bool(self.call("set_cold_texture_audit", enabled=en))
+
+    def reset_warm_textures(self):
+        if (
+            self._transport is None
+            and self._handle
+            and self._fn_reset_warm_textures is not None
+        ):
+            rc = int(self._fn_reset_warm_textures(self._handle))
+            if rc != 1:
+                raise NativeEngineError(
+                    "mcui_reset_warm_textures failed",
+                    op="reset_warm_textures",
+                )
+            return True
+        return bool(self.call("reset_warm_textures"))
+
+    def take_cold_misses(self):
+        res = self.call("take_cold_misses")
+        return list(res) if isinstance(res, list) else []
+
+    def get_warm_textures(self):
+        res = self.call("get_warm_textures")
+        return list(res) if isinstance(res, list) else []
+
+    def hit_test(self, x, y, screen_id=None, is_physical=False):
+        kwargs = {
+            "x": float(x),
+            "y": float(y),
+            "is_physical": bool(is_physical),
+        }
+        if screen_id is not None:
+            kwargs["screen_id"] = to_utf8_str(screen_id)
+        return self.call("hit_test", **kwargs)
+
+    def get_rendered_rects(self, screen_id=None):
+        kwargs = {}
+        if screen_id is not None:
+            kwargs["screen_id"] = to_utf8_str(screen_id)
+        res = self.call("get_rendered_rects", **kwargs)
+        return list(res) if isinstance(res, list) else []
 
     def set_slider_value(self, screen_id, path, value):
         sid = to_utf8_str(screen_id)

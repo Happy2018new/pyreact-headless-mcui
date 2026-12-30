@@ -720,10 +720,18 @@ class ButtonUIControl(BaseUIControl):
             self._path, "button_touch_cancel", callback
         )
 
+    def SetHandleButtonMoveEvent(self, enabled=True):
+        return bool(
+            self._bridge.set_handle_button_move_event(
+                self._screen_id, self._path, bool(enabled)
+            )
+        )
+
     def SetButtonTouchMoveCallback(self, callback):
         self._screen._register_button_callback(
             self._path, "button_touch_move", callback
         )
+        self.SetHandleButtonMoveEvent(callback is not None)
 
     def SetButtonTouchMoveOutCallback(self, callback):
         self._screen._register_button_callback(

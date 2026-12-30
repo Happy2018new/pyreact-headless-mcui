@@ -327,6 +327,34 @@ class HeadlessSession(object):
     def get_texture_rgba(self, tex_id):
         return self.bridge.get_texture_rgba(tex_id)
 
+    def set_cold_texture_audit(self, enabled):
+        """Enable or disable 1-frame cold-texture blank simulation (``0x6f489d0``)."""
+        return self.bridge.set_cold_texture_audit(enabled)
+
+    def reset_warm_textures(self):
+        """Clear all warmed textures and pending cold misses for cold-texture auditing."""
+        return self.bridge.reset_warm_textures()
+
+    def take_cold_misses(self):
+        """Return deduplicated list of cold texture misses since last call and clear them."""
+        return self.bridge.take_cold_misses()
+
+    def get_warm_textures(self):
+        """Return sorted list of currently warmed texture paths."""
+        return self.bridge.get_warm_textures()
+
+    def hit_test(self, x, y, screen_id=None, is_physical=False):
+        """Query the first interactive/swallowing control at ``(x, y)`` (logical GUI units
+        by default, or physical pixels when ``is_physical=True``), plus ``all_hits``."""
+        return self.bridge.hit_test(
+            x, y, screen_id=screen_id, is_physical=is_physical
+        )
+
+    def get_rendered_rects(self, screen_id=None):
+        """Return visible rendered draw-command rects in logical GUI units (post-layout,
+        post-visibility, post-clipping, excluding transparent images)."""
+        return self.bridge.get_rendered_rects(screen_id=screen_id)
+
     def dump_tree(self, screen_id=None):
         sid = self._resolve_screen_id(screen_id)
         return self.bridge.call("dump_tree", screen_id=sid)

@@ -1,13 +1,15 @@
 //! Comprehensive white-box verification tests for `mcui-render`.
 
 use mcui_render::{
-    compute_diff, compute_display_list_dirty_rect, display_list_has_overlay, explain_pixel,
-    find_overlay_batch_split, flush_text_draw_origin, rasterize, rasterize_batches_into,
-    rasterize_into, rasterize_into_region, render_diff_montage, text_shadow_color,
-    text_shadow_offset, ClipDirection, ControlBbox, DiffConfig, DisplayList, ExcludedRect,
-    Framebuffer, GlyphQuadCmd, GuiData, NineSliceMode, PixelHitKind, PlaceholderDrawCmd,
-    RenderBatch, SpriteDrawCmd, SpriteMaterial, TextureImage, TextureStore, TiledMode, WrapMode,
-    GUI_SCALE_MOBILE_MIN, GUI_SCALE_TABLE, OVERLAY_LAYER_THRESHOLD,
+    compute_diff, compute_display_list_dirty_rect, decode_mudl_buffer, display_list_has_overlay,
+    explain_pixel, export_display_list_to_mudl, find_overlay_batch_split, flush_text_draw_origin,
+    rasterize, rasterize_batches_into, rasterize_into, rasterize_into_region,
+    rasterize_mudl_software, render_diff_montage, text_shadow_color, text_shadow_offset,
+    ClipDirection, ControlBbox, DiffConfig, DisplayList, ExcludedRect, Framebuffer, GlyphAtlas,
+    GlyphQuadCmd, GuiData, NineSliceMode, PixelHitKind, PlaceholderDrawCmd, RenderBatch,
+    SpriteDrawCmd, SpriteMaterial, TextureId, TextureImage, TextureStore, TiledMode, WrapMode,
+    GUI_SCALE_MOBILE_MIN, GUI_SCALE_TABLE, MUDL_HEADER_BYTES, MUDL_QUAD_BYTES, MUDL_VERSION,
+    OVERLAY_LAYER_THRESHOLD, TEX_ID_GLYPH_ATLAS, TEX_ID_STATIC_BASE,
 };
 
 fn approx_eq(a: f32, b: f32, eps: f32) -> bool {
@@ -1478,4 +1480,329 @@ fn test_bedrock_nineslice_zero_center_uv_fills_interior() {
         }
     }
     assert_eq!(filled, 138 * 24);
+}
+
+#[test]
+fn test_mudl_display_list_software_parity_all_features() {
+    let mut store = TextureStore::new();
+    // 1. 16x16 colorful 9-slice + UV sub-rect texture (4px borders, gradient interior)
+    let mut tex_px = vec![0u8; 16 * 16 * 4];
+    for y in 0..16u32 {
+        for x in 0..16u32 {
+            let rgba = if x < 4 || x >= 12 || y < 4 || y >= 12 {
+                [220, 180, 60, 255]
+            } else {
+                [(40 + x * 12) as u8, (60 + y * 10) as u8, 200, 255]
+            };
+            let idx = ((y * 16 + x) * 4) as usize;
+            tex_px[idx..idx + 4].copy_from_slice(&rgba);
+        }
+    }
+    let tex_ns = store.insert(TextureImage::new(16, 16, tex_px, "synthetic/ns_panel.png").unwrap());
+
+    // 2. 8x8 tile pattern texture with semi-transparent pixels
+    let mut tile_px = vec![0u8; 8 * 8 * 4];
+    for y in 0..8u32 {
+        for x in 0..8u32 {
+            let rgba = if (x + y) % 2 == 0 {
+                [90, 200, 120, 255]
+            } else {
+                [30, 80, 180, 180]
+            };
+            let idx = ((y * 8 + x) * 4) as usize;
+            tile_px[idx..idx + 4].copy_from_slice(&rgba);
+        }
+    }
+    let tex_tile = store.insert(TextureImage::new(8, 8, tile_px, "synthetic/tile.png").unwrap());
+
+    let gui = GuiData::new(320, 240, 2.0); // logical 160x120
+    let bg = [18, 22, 28, 255];
+    let mut dl = DisplayList::new();
+
+    // Solid opaque + translucent rects
+    dl.push_sprite(SpriteDrawCmd::solid([0.2, 0.3, 0.4, 1.0], [2.25, 2.75], [30.25, 18.5]));
+    dl.push_sprite(SpriteDrawCmd::solid([1.0, 0.0, 0.5, 0.5], [10.0, 8.0], [25.0, 16.0]));
+
+    // Bedrock 9-slice sprite (nearest)
+    dl.push_sprite(SpriteDrawCmd {
+        control_id: 2,
+        pos: [40.0, 4.0],
+        size: [44.0, 24.0],
+        texture_id: Some(tex_ns),
+        nineslice: NineSliceMode::Bedrock {
+            slices_ltrb: [4.0, 4.0, 4.0, 4.0],
+            base_size: None,
+            tiled: false,
+        },
+        ..Default::default()
+    });
+
+    // NetEaseOld 9-slice sprite (unclipped)
+    dl.push_sprite(SpriteDrawCmd {
+        control_id: 3,
+        pos: [90.0, 4.0],
+        size: [36.0, 24.0],
+        texture_id: Some(tex_ns),
+        nineslice: NineSliceMode::NetEaseOld {
+            top: 4.0,
+            bottom: 4.0,
+            left: 4.0,
+            right: 4.0,
+        },
+        ..Default::default()
+    });
+
+    // UV sub-rect + bilinear + grayscale
+    dl.push_sprite(SpriteDrawCmd {
+        control_id: 4,
+        pos: [4.0, 34.0],
+        size: [28.0, 20.0],
+        texture_id: Some(tex_ns),
+        uv: Some([2.0, 2.0]),
+        uv_size: Some([12.0, 12.0]),
+        color: [0.9, 0.8, 1.0, 0.85],
+        material: SpriteMaterial::GrayscaleBilinear,
+        ..Default::default()
+    });
+
+    // Clipped progress bars (Left & Right)
+    dl.push_sprite(SpriteDrawCmd {
+        control_id: 5,
+        pos: [38.0, 34.0],
+        size: [40.0, 10.0],
+        texture_id: Some(tex_tile),
+        clip_direction: ClipDirection::Left,
+        clip_ratio: 0.35,
+        clip_pixelperfect: true,
+        ..Default::default()
+    });
+    dl.push_sprite(SpriteDrawCmd {
+        control_id: 6,
+        pos: [38.0, 48.0],
+        size: [40.0, 10.0],
+        texture_id: Some(tex_tile),
+        clip_direction: ClipDirection::Right,
+        clip_ratio: 0.4,
+        clip_pixelperfect: false,
+        ..Default::default()
+    });
+
+    // Tiled sprite inside scissor rect
+    dl.push_sprite(SpriteDrawCmd {
+        control_id: 7,
+        pos: [86.0, 34.0],
+        size: [32.0, 24.0],
+        texture_id: Some(tex_tile),
+        tiled: TiledMode::Both,
+        tiled_scale: [1.0, 1.0],
+        scissor: Some([90.0, 38.0, 20.0, 16.0]),
+        ..Default::default()
+    });
+
+    // Degenerate / invisible / completely clipped-out quads (must be culled!)
+    dl.push_sprite(SpriteDrawCmd::solid([1.0, 1.0, 1.0, 0.0], [0.0, 0.0], [50.0, 50.0]));
+    dl.push_sprite(SpriteDrawCmd {
+        control_id: 8,
+        pos: [140.0, 100.0],
+        size: [10.0, 10.0],
+        color: [1.0, 0.0, 0.0, 1.0],
+        scissor: Some([0.0, 0.0, 20.0, 20.0]),
+        ..Default::default()
+    });
+
+    // Alpha8 smooth/TTF glyph (shadow + foreground) with bilinear filtering
+    let mut alpha_glyph = vec![0u8; 8 * 10];
+    for y in 0..10usize {
+        for x in 0..8usize {
+            let edge = x == 0 || x == 7 || y == 0 || y == 9;
+            let stroke = x == 1 || x == 6 || y == 4 || y == 1;
+            alpha_glyph[y * 8 + x] = if stroke {
+                255
+            } else if edge {
+                96
+            } else {
+                0
+            };
+        }
+    }
+    let fg_col = [1.0, 0.9, 0.2, 1.0];
+    let sh_col = text_shadow_color(fg_col);
+    let sh_off = text_shadow_offset(false);
+    dl.push_glyph(GlyphQuadCmd {
+        control_id: 20,
+        pos: [10.0 + sh_off[0], 70.0 + sh_off[1]],
+        size: [12.0, 16.0],
+        color: sh_col,
+        glyph_w: 8,
+        glyph_h: 10,
+        is_rgba: false,
+        pixels: alpha_glyph.clone(),
+        bilinear: true,
+        local_uv: [0.0, 0.0, 1.0, 1.0],
+        scissor: None,
+        ..Default::default()
+    });
+    dl.push_glyph(GlyphQuadCmd {
+        control_id: 20,
+        pos: [10.0, 70.0],
+        size: [12.0, 16.0],
+        color: fg_col,
+        glyph_w: 8,
+        glyph_h: 10,
+        is_rgba: false,
+        pixels: alpha_glyph,
+        bilinear: true,
+        local_uv: [0.0, 0.0, 1.0, 1.0],
+        scissor: None,
+        ..Default::default()
+    });
+
+    // Rgba8 color emoji/bitmap glyph with Bedrock BitmapFont local_uv inset + nearest
+    let mut emoji_px = vec![0u8; 8 * 8 * 4];
+    for y in 0..8usize {
+        for x in 0..8usize {
+            let rgba = if x >= 1 && x <= 6 && y >= 1 && y <= 6 {
+                [255, (x * 35) as u8, (y * 35) as u8, 255]
+            } else {
+                [0, 0, 0, 0]
+            };
+            let idx = (y * 8 + x) * 4;
+            emoji_px[idx..idx + 4].copy_from_slice(&rgba);
+        }
+    }
+    dl.push_glyph(GlyphQuadCmd {
+        control_id: 21,
+        pos: [34.0, 70.0],
+        size: [16.0, 16.0],
+        color: [1.0, 1.0, 1.0, 1.0],
+        glyph_w: 8,
+        glyph_h: 8,
+        is_rgba: true,
+        pixels: emoji_px,
+        bilinear: false,
+        local_uv: [0.1 / 16.0, 0.1 / 16.0, 15.9 / 16.0, 15.9 / 16.0],
+        scissor: Some([30.0, 68.0, 22.0, 20.0]),
+        ..Default::default()
+    });
+
+    // Reference CPU rasterization
+    let mut ref_fb = Framebuffer::with_clear_color(gui.phys_w, gui.phys_h, bg);
+    rasterize_into(&dl, &store, &gui, &mut ref_fb);
+
+    // Export binary MUDL v1 + software rasterize via texture registry
+    let mut atlas = GlyphAtlas::new();
+    let mut mudl_buf = Vec::new();
+    let qcount = export_display_list_to_mudl(&dl, &store, &gui, &mut atlas, false, &mut mudl_buf);
+    assert!(qcount > 10);
+    assert_eq!(mudl_buf.len(), MUDL_HEADER_BYTES + (qcount as usize) * MUDL_QUAD_BYTES);
+    let (hdr, quads) = decode_mudl_buffer(&mudl_buf).expect("decode MUDL");
+    assert_eq!(hdr.version, MUDL_VERSION);
+    assert_eq!((hdr.fb_w, hdr.fb_h, hdr.quad_count), (320, 240, qcount));
+    assert_eq!(hdr.atlas_gen, atlas.generation());
+    assert_eq!(atlas.glyph_count(), 2); // shadow + fg share the exact same Alpha8 glyph!
+    assert_eq!(quads.len(), qcount as usize);
+
+    let mudl_fb = rasterize_mudl_software(
+        &mudl_buf,
+        |tid| {
+            if tid == TEX_ID_GLYPH_ATLAS {
+                Some((atlas.width(), atlas.height(), atlas.pixels()))
+            } else if tid >= TEX_ID_STATIC_BASE {
+                let t = store.get(TextureId((tid - TEX_ID_STATIC_BASE) as u32))?;
+                Some((t.width, t.height, t.pixels.as_slice()))
+            } else {
+                None
+            }
+        },
+        bg,
+    )
+    .expect("software rasterize MUDL");
+
+    // Verify near-zero / zero pixel difference (<= 1 LSB from RGBA8 color quantization & Q16 blend)
+    let mut max_delta = 0i32;
+    let mut mismatch_gt1 = 0usize;
+    for (a, b) in mudl_fb.pixels.iter().zip(ref_fb.pixels.iter()) {
+        let d = (*a as i32 - *b as i32).abs();
+        if d > max_delta {
+            max_delta = d;
+        }
+        if d > 1 {
+            mismatch_gt1 += 1;
+        }
+    }
+    assert_eq!(
+        mismatch_gt1, 0,
+        "MUDL software parity mismatch (>1 LSB): {} channels, max_delta={}",
+        mismatch_gt1, max_delta
+    );
+    assert!(max_delta <= 1, "max channel delta too large: {}", max_delta);
+
+    // Re-exporting identical frame must NOT bump atlas_gen!
+    let gen_before = atlas.generation();
+    export_display_list_to_mudl(&dl, &store, &gui, &mut atlas, false, &mut mudl_buf);
+    assert_eq!(atlas.generation(), gen_before);
+
+    // `no_text = true` must omit all `tex_id == 1` glyph quads!
+    export_display_list_to_mudl(&dl, &store, &gui, &mut atlas, true, &mut mudl_buf);
+    let (_, quads_no_text) = decode_mudl_buffer(&mudl_buf).unwrap();
+    assert!(quads_no_text.iter().all(|q| q.tex_id != TEX_ID_GLYPH_ATLAS));
+}
+
+#[test]
+fn test_mudl_glyph_atlas_growth_uv_rescaling_bit_exact() {
+    let gui = GuiData::new(256, 64, 1.0);
+    let store = TextureStore::new();
+    let bg = [10, 12, 16, 255];
+    let mut dl = DisplayList::new();
+
+    // 20 distinct 12x12 glyphs packed into a tiny initial 32x32 atlas -> forces 32 -> 64 -> 128 growth mid-frame!
+    for i in 0..20u32 {
+        let mut pix = vec![0u8; 12 * 12];
+        for y in 0..12u32 {
+            for x in 0..12u32 {
+                pix[(y * 12 + x) as usize] = if ((x + y + i) % 3) == 0 { 255 } else { (i * 11) as u8 };
+            }
+        }
+        dl.push_glyph(GlyphQuadCmd {
+            control_id: i as u64,
+            pos: [(i * 12) as f32, 8.0],
+            size: [12.0, 12.0],
+            color: [1.0, 1.0, 1.0, 1.0],
+            glyph_w: 12,
+            glyph_h: 12,
+            is_rgba: false,
+            pixels: pix,
+            bilinear: true,
+            local_uv: [0.0, 0.0, 1.0, 1.0],
+            ..Default::default()
+        });
+    }
+
+    let mut ref_fb = Framebuffer::with_clear_color(gui.phys_w, gui.phys_h, bg);
+    rasterize_into(&dl, &store, &gui, &mut ref_fb);
+
+    let mut atlas = GlyphAtlas::with_initial_dim(32, 256);
+    let mut mudl_buf = Vec::new();
+    let qcount = export_display_list_to_mudl(&dl, &store, &gui, &mut atlas, false, &mut mudl_buf);
+    assert_eq!(qcount, 20);
+    assert!(atlas.width() >= 128, "expected atlas growth >= 128, got {}", atlas.width());
+    assert_eq!(atlas.generation(), 20);
+
+    let mudl_fb = rasterize_mudl_software(
+        &mudl_buf,
+        |tid| {
+            if tid == TEX_ID_GLYPH_ATLAS {
+                Some((atlas.width(), atlas.height(), atlas.pixels()))
+            } else {
+                None
+            }
+        },
+        bg,
+    )
+    .unwrap();
+
+    assert_eq!(
+        mudl_fb.pixels, ref_fb.pixels,
+        "mid-frame GlyphAtlas growth UV rescaling must be 100% bit-exact!"
+    );
 }

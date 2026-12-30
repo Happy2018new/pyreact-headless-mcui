@@ -214,7 +214,7 @@ impl Framebuffer {
 }
 
 #[inline]
-fn f32_to_u8(v: f32) -> u8 {
+pub(crate) fn f32_to_u8(v: f32) -> u8 {
     (v.clamp(0.0_f32, 1.0_f32) * 255.0_f32 + 0.5_f32) as u8
 }
 
@@ -435,16 +435,16 @@ pub fn apply_keep_ratio(pos: &mut [f32; 2], size: &mut [f32; 2], uv_size: [f32; 
 
 /// Internal quad submitted to `flushImages`.
 #[derive(Debug, Clone, Copy)]
-struct SubmittedQuad {
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-    u0: f32,
-    v0: f32,
-    u1: f32,
-    v1: f32,
-    rot: Option<[f32; 9]>,
+pub(crate) struct SubmittedQuad {
+    pub(crate) x: f32,
+    pub(crate) y: f32,
+    pub(crate) w: f32,
+    pub(crate) h: f32,
+    pub(crate) u0: f32,
+    pub(crate) v0: f32,
+    pub(crate) u1: f32,
+    pub(crate) v1: f32,
+    pub(crate) rot: Option<[f32; 9]>,
 }
 
 /// `UIRenderContext::drawImage` (`0x8afd204`): snaps `pos` via `truncf` and `size` via `ceilf`.
@@ -970,7 +970,7 @@ fn emit_netease_old_nineslice(
 }
 
 /// Expand a `SpriteDrawCmd` into exact `SubmittedQuad`s following `SpriteComponent::render` (`0x6f487b4`).
-fn expand_sprite_quads(
+pub(crate) fn expand_sprite_quads(
     cmd: &SpriteDrawCmd,
     texture: Option<&TextureImage>,
     gui_data: &GuiData,
@@ -1176,11 +1176,11 @@ fn expand_sprite_quads(
 
 /// Physical vertex with UV coordinates for general 2-triangle quad rasterization.
 #[derive(Debug, Clone, Copy)]
-struct PhysVert {
-    x: f32,
-    y: f32,
-    u: f32,
-    v: f32,
+pub(crate) struct PhysVert {
+    pub(crate) x: f32,
+    pub(crate) y: f32,
+    pub(crate) u: f32,
+    pub(crate) v: f32,
 }
 
 #[inline]
@@ -1250,7 +1250,7 @@ fn eval_triangle_uv(
 }
 
 /// Compute physical-pixel vertices `[TL, TR, BR, BL]` for a `SubmittedQuad`.
-fn submitted_quad_phys_verts(quad: &SubmittedQuad, gui_data: &GuiData) -> [PhysVert; 4] {
+pub(crate) fn submitted_quad_phys_verts(quad: &SubmittedQuad, gui_data: &GuiData) -> [PhysVert; 4] {
     let gs = gui_data.gui_scale;
     let corners_logical = [
         ([quad.x, quad.y], quad.u0, quad.v0),
@@ -1616,7 +1616,7 @@ fn rasterize_aligned_nearest_sprite(
 
 /// Compute effective physical clip rectangle `[x0, y0, x1, y1]` combining framebuffer bounds,
 /// batch scissor, and per-command scissor.
-fn resolve_clip_bounds(
+pub(crate) fn resolve_clip_bounds(
     fb_w: u32,
     fb_h: u32,
     gui_data: &GuiData,

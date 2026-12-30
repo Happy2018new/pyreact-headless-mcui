@@ -1784,6 +1784,148 @@ pub unsafe extern "C" fn mcui_render_rgba_tiles(
     }
 }
 
+/// Export the current visible screen stack as a little-endian binary `MUDL` v1 quad list.
+///
+/// Contract:
+/// - `out_len` must be non-null; receives the exact byte length on `0` or `-2`.
+/// - If `out_buf` is NULL: size-query mode — writes `needed` to `*out_len`, returns `0`.
+/// - If `out_buf` is non-NULL and `buf_cap >= needed`: copies `needed` bytes into `out_buf`,
+///   writes `needed` to `*out_len`, returns `0`.
+/// - If `out_buf` is non-NULL and `buf_cap < needed`: writes `needed` to `*out_len`, returns `-2`.
+/// - Returns `-1` on NULL `handle`, NULL `out_len`, or caught panic.
+///
+/// # Safety
+/// `handle` must be a valid `UiEngine` pointer; `out_len` must be writable; if `out_buf` is
+/// non-null, it must be writable for at least `buf_cap` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_export_display_list(
+    handle: *mut c_void,
+    out_buf: *mut u8,
+    buf_cap: usize,
+    out_len: *mut usize,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() || out_len.is_null() {
+            return -1;
+        }
+        let engine = &mut *(handle as *mut UiEngine);
+        let no_text = engine.no_text;
+        let bytes = engine.export_display_list(false, no_text);
+        let needed = bytes.len();
+        *out_len = needed;
+        if out_buf.is_null() {
+            return 0;
+        }
+        if buf_cap < needed {
+            return -2;
+        }
+        if needed > 0 {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf, needed);
+        }
+        0
+    }));
+    res.unwrap_or(-1)
+}
+
+/// Extended binary `MUDL` v1 display-list export allowing explicit `draw_placeholders` and `no_text`.
+///
+/// Return codes and buffer contract are identical to [`mcui_export_display_list`].
+///
+/// # Safety
+/// `handle` must be a valid `UiEngine` pointer; `out_len` must be writable; if `out_buf` is
+/// non-null, it must be writable for at least `buf_cap` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_export_display_list_ex(
+    handle: *mut c_void,
+    draw_placeholders: i32,
+    no_text: i32,
+    out_buf: *mut u8,
+    buf_cap: usize,
+    out_len: *mut usize,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() || out_len.is_null() {
+            return -1;
+        }
+        let engine = &mut *(handle as *mut UiEngine);
+        let bytes = engine.export_display_list(draw_placeholders != 0, no_text != 0);
+        let needed = bytes.len();
+        *out_len = needed;
+        if out_buf.is_null() {
+            return 0;
+        }
+        if buf_cap < needed {
+            return -2;
+        }
+        if needed > 0 {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf, needed);
+        }
+        0
+    }));
+    res.unwrap_or(-1)
+}
+
+/// Fetch raw RGBA8 texture pixels and metadata from the persistent texture registry.
+///
+/// - `tex_id == 0`: static `1x1` opaque white `[255, 255, 255, 255]` (`gen = 1`).
+/// - `tex_id == 1`: dynamic RGBA8 glyph atlas (`gen = atlas_gen`).
+/// - `tex_id >= 2`: static loaded texture (`gen = 1`).
+///
+/// Contract:
+/// - `out_len` must be non-null; optional `out_w`, `out_h`, `out_gen` are populated on `0` or `-2`.
+/// - If `out_buf` is NULL: size/metadata query mode — returns `0`.
+/// - If `out_buf` is non-NULL and `buf_cap >= needed`: copies `needed` bytes into `out_buf`, returns `0`.
+/// - If `out_buf` is non-NULL and `buf_cap < needed`: writes `needed` to `*out_len`, returns `-2`.
+/// - Returns `-1` on NULL `handle`, NULL `out_len`, unknown `tex_id`, or caught panic.
+///
+/// # Safety
+/// `handle` must be a valid `UiEngine` pointer; non-null output pointers must be writable; if
+/// `out_buf` is non-null, it must be writable for at least `buf_cap` bytes.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn mcui_get_texture_rgba(
+    handle: *mut c_void,
+    tex_id: u32,
+    out_w: *mut u32,
+    out_h: *mut u32,
+    out_gen: *mut u32,
+    out_buf: *mut u8,
+    buf_cap: usize,
+    out_len: *mut usize,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() || out_len.is_null() {
+            return -1;
+        }
+        let engine = &*(handle as *const UiEngine);
+        let Some((w, h, gen, pixels)) = engine.get_texture_rgba(tex_id) else {
+            return -1;
+        };
+        let needed = pixels.len();
+        if !out_w.is_null() {
+            *out_w = w;
+        }
+        if !out_h.is_null() {
+            *out_h = h;
+        }
+        if !out_gen.is_null() {
+            *out_gen = gen;
+        }
+        *out_len = needed;
+        if out_buf.is_null() {
+            return 0;
+        }
+        if buf_cap < needed {
+            return -2;
+        }
+        if needed > 0 {
+            std::ptr::copy_nonoverlapping(pixels.as_ptr(), out_buf, needed);
+        }
+        0
+    }));
+    res.unwrap_or(-1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2158,6 +2300,158 @@ mod tests {
             );
             assert!(p_null.is_null());
             assert_eq!(mode, -1);
+
+            mcui_engine_free(handle);
+        }
+    }
+
+    #[test]
+    fn test_c_abi_export_display_list_and_texture_registry_parity() {
+        unsafe {
+            let cfg =
+                CString::new(r#"{"phys_width":320,"phys_height":180,"gui_scale":2.0}"#).unwrap();
+            let handle = mcui_engine_new(cfg.as_ptr());
+            assert!(!handle.is_null());
+
+            let reg = CString::new(
+                r#"{"op":"register_ui_animations","json_str":"{\"namespace\":\"mudl_ffi\",\"scr\":{\"type\":\"screen\",\"controls\":[{\"bg\":{\"type\":\"image\",\"texture\":\"\",\"color\":[0.15,0.25,0.35,1.0],\"keep_ratio\":false,\"size\":[160,90],\"anchor_from\":\"top_left\",\"anchor_to\":\"top_left\"}},{\"bar\":{\"type\":\"image\",\"texture\":\"\",\"color\":[0.9,0.2,0.1,0.75],\"keep_ratio\":false,\"clip_direction\":\"left\",\"clip_ratio\":0.25,\"size\":[80,20],\"offset\":[10,15],\"anchor_from\":\"top_left\",\"anchor_to\":\"top_left\"}},{\"clipped\":{\"type\":\"panel\",\"size\":[40,30],\"offset\":[100,10],\"clips_children\":true,\"anchor_from\":\"top_left\",\"anchor_to\":\"top_left\",\"controls\":[{\"inner\":{\"type\":\"image\",\"texture\":\"\",\"color\":[0.2,0.8,0.4,1.0],\"keep_ratio\":false,\"grayscale\":true,\"size\":[80,60],\"anchor_from\":\"top_left\",\"anchor_to\":\"top_left\"}}]}}]}}","overwrite":true}"#,
+            )
+            .unwrap();
+            mcui_free_string(mcui_engine_call(handle, reg.as_ptr()));
+            let create = CString::new(
+                r#"{"op":"create_screen","screen_id":"s0","screen_def":"mudl_ffi.scr","is_hud":false,"push":true}"#,
+            )
+            .unwrap();
+            mcui_free_string(mcui_engine_call(handle, create.as_ptr()));
+
+            // 1. Null safety
+            let mut out_len: usize = 0;
+            assert_eq!(
+                mcui_export_display_list(std::ptr::null_mut(), std::ptr::null_mut(), 0, &mut out_len),
+                -1
+            );
+            assert_eq!(
+                mcui_export_display_list(handle, std::ptr::null_mut(), 0, std::ptr::null_mut()),
+                -1
+            );
+
+            // 2. Size query (out_buf == NULL -> rc == 0, out_len == needed)
+            assert_eq!(
+                mcui_export_display_list(handle, std::ptr::null_mut(), 0, &mut out_len),
+                0
+            );
+            assert_eq!(out_len, 24 + 3 * 48);
+
+            // 3. Too-small buffer -> rc == -2, out_len == needed
+            let mut small = [0u8; 16];
+            let mut needed = 0usize;
+            assert_eq!(
+                mcui_export_display_list(handle, small.as_mut_ptr(), small.len(), &mut needed),
+                -2
+            );
+            assert_eq!(needed, 24 + 3 * 48);
+
+            // 4. Exact export into preallocated buffer -> rc == 0
+            let mut buf = vec![0u8; needed + 64];
+            let mut actual = 0usize;
+            assert_eq!(
+                mcui_export_display_list(handle, buf.as_mut_ptr(), buf.len(), &mut actual),
+                0
+            );
+            assert_eq!(actual, needed);
+            buf.truncate(actual);
+
+            let (hdr, quads) = mcui_render::decode_mudl_buffer(&buf).expect("decode MUDL");
+            assert_eq!((hdr.version, hdr.fb_w, hdr.fb_h, hdr.quad_count), (1, 320, 180, 3));
+            assert_eq!(quads.len(), 3);
+            assert_eq!(quads[2].flags & mcui_render::QUAD_FLAG_GRAYSCALE, mcui_render::QUAD_FLAG_GRAYSCALE);
+
+            // 5. Texture registry C ABI: tex_id=0 (1x1 white), tex_id=1 (glyph atlas), unknown=9999 -> -1
+            let (mut tw, mut th, mut tgen) = (0u32, 0u32, 0u32);
+            let mut tlen = 0usize;
+            let mut tbuf = [0u8; 16];
+            assert_eq!(
+                mcui_get_texture_rgba(
+                    handle,
+                    0,
+                    &mut tw,
+                    &mut th,
+                    &mut tgen,
+                    tbuf.as_mut_ptr(),
+                    tbuf.len(),
+                    &mut tlen
+                ),
+                0
+            );
+            assert_eq!((tw, th, tgen, tlen), (1, 1, 1, 4));
+            assert_eq!(&tbuf[0..4], &[255, 255, 255, 255]);
+
+            // Buffer too small for tex_id=0 -> -2
+            let mut tiny = [0u8; 2];
+            assert_eq!(
+                mcui_get_texture_rgba(
+                    handle,
+                    0,
+                    &mut tw,
+                    &mut th,
+                    &mut tgen,
+                    tiny.as_mut_ptr(),
+                    tiny.len(),
+                    &mut tlen
+                ),
+                -2
+            );
+            assert_eq!(tlen, 4);
+
+            // tex_id=1 (empty atlas -> 1x1, gen=0)
+            assert_eq!(
+                mcui_get_texture_rgba(
+                    handle,
+                    1,
+                    &mut tw,
+                    &mut th,
+                    &mut tgen,
+                    tbuf.as_mut_ptr(),
+                    tbuf.len(),
+                    &mut tlen
+                ),
+                0
+            );
+            assert_eq!((tw, th, tgen, tlen), (1, 1, 0, 4));
+
+            // Unknown tex_id -> -1
+            assert_eq!(
+                mcui_get_texture_rgba(
+                    handle,
+                    9999,
+                    &mut tw,
+                    &mut th,
+                    &mut tgen,
+                    tbuf.as_mut_ptr(),
+                    tbuf.len(),
+                    &mut tlen
+                ),
+                -1
+            );
+
+            // 6. Parity check against mcui_render_rgba_fast!
+            let (mut rw_w, mut rw_h, mut dirty) = (0u32, 0u32, -1i32);
+            let (mut rx, mut ry, mut rw, mut rh) = (0u32, 0u32, 0u32, 0u32);
+            let mut flen = 0usize;
+            let fptr = mcui_render_rgba_fast(
+                handle, 0, 10, 15, 20, 255, 1,
+                &mut rw_w, &mut rw_h, &mut dirty, &mut rx, &mut ry, &mut rw, &mut rh, &mut flen,
+            );
+            let ref_px = std::slice::from_raw_parts(fptr, flen);
+            let mudl_fb = mcui_render::rasterize_mudl_software(&buf, |_| None, [10, 15, 20, 255])
+                .expect("software rasterize MUDL");
+            let mut mismatch_gt1 = 0usize;
+            for (a, b) in mudl_fb.pixels.iter().zip(ref_px.iter()) {
+                if (*a as i32 - *b as i32).abs() > 1 {
+                    mismatch_gt1 += 1;
+                }
+            }
+            assert_eq!(mismatch_gt1, 0);
 
             mcui_engine_free(handle);
         }

@@ -177,6 +177,15 @@ class NativeBridge(object):
         self._fn_get_toggle_state = None
         self._fn_render_rgba_fast = None
         self._fn_render_rgba_tiles = None
+        self._fn_export_display_list = None
+        self._fn_export_display_list_ex = None
+        self._fn_get_texture_rgba = None
+
+        # Reusable ctypes buffers for zero-churn binary MUDL / RGBA texture fetch
+        self._mudl_buf = ctypes.create_string_buffer(262144)  # 256 KB (>5,400 quads)
+        self._mudl_buf_cap = 262144
+        self._tex_buf = None
+        self._tex_buf_cap = 0
 
         if self._transport is None:
             self._load_dll(dll_path)
@@ -619,6 +628,33 @@ class NativeBridge(object):
                 c_size_t_p,
             ],
             c_void_p,
+        )
+        self._fn_export_display_list = _bind_optional(
+            dll,
+            "mcui_export_display_list",
+            [c_void_p, c_void_p, c_size_t, c_size_t_p],
+            c_int32,
+        )
+        self._fn_export_display_list_ex = _bind_optional(
+            dll,
+            "mcui_export_display_list_ex",
+            [c_void_p, c_int32, c_int32, c_void_p, c_size_t, c_size_t_p],
+            c_int32,
+        )
+        self._fn_get_texture_rgba = _bind_optional(
+            dll,
+            "mcui_get_texture_rgba",
+            [
+                c_void_p,
+                c_uint32,
+                c_uint32_p,
+                c_uint32_p,
+                c_uint32_p,
+                c_void_p,
+                c_size_t,
+                c_size_t_p,
+            ],
+            c_int32,
         )
 
     @property
@@ -1954,3 +1990,179 @@ class NativeBridge(object):
                 int(out_rh.value),
             ),
         }
+
+    def export_display_list(self, draw_placeholders=False, no_text=False):
+        """Export the current visible screen stack as binary ``MUDL`` v1 ``bytes``.
+
+        Uses a preallocated reusable ``ctypes`` buffer so steady-state frames
+        complete in a single C ABI call with zero buffer reallocation churn.
+        """
+        if self._transport is not None:
+            return self.call(
+                "export_display_list",
+                draw_placeholders=bool(draw_placeholders),
+                no_text=bool(no_text),
+            )
+
+        if self._closed or not self._handle:
+            raise NativeEngineError(
+                "Engine handle is not initialized or already closed",
+                op="export_display_list",
+            )
+
+        use_ex = bool(draw_placeholders) or bool(no_text)
+        if use_ex:
+            if self._fn_export_display_list_ex is None:
+                raise NativeEngineError(
+                    "Symbol mcui_export_display_list_ex is not exported by DLL",
+                    op="export_display_list",
+                )
+        elif self._fn_export_display_list is None:
+            raise NativeEngineError(
+                "Symbol mcui_export_display_list is not exported by DLL",
+                op="export_display_list",
+            )
+
+        out_len = ctypes.c_size_t(0)
+        if use_ex:
+            rc = self._fn_export_display_list_ex(
+                self._handle,
+                1 if draw_placeholders else 0,
+                1 if no_text else 0,
+                self._mudl_buf,
+                self._mudl_buf_cap,
+                ctypes.byref(out_len),
+            )
+        else:
+            rc = self._fn_export_display_list(
+                self._handle,
+                self._mudl_buf,
+                self._mudl_buf_cap,
+                ctypes.byref(out_len),
+            )
+
+        if rc == -2:
+            needed = int(out_len.value)
+            new_cap = max(needed, self._mudl_buf_cap * 2)
+            self._mudl_buf = ctypes.create_string_buffer(new_cap)
+            self._mudl_buf_cap = new_cap
+            if use_ex:
+                rc = self._fn_export_display_list_ex(
+                    self._handle,
+                    1 if draw_placeholders else 0,
+                    1 if no_text else 0,
+                    self._mudl_buf,
+                    self._mudl_buf_cap,
+                    ctypes.byref(out_len),
+                )
+            else:
+                rc = self._fn_export_display_list(
+                    self._handle,
+                    self._mudl_buf,
+                    self._mudl_buf_cap,
+                    ctypes.byref(out_len),
+                )
+
+        if rc != 0:
+            raise NativeEngineError(
+                "mcui_export_display_list failed (rc=%d)" % int(rc),
+                op="export_display_list",
+            )
+
+        length = int(out_len.value)
+        if length <= 0:
+            return ""
+        return ctypes.string_at(self._mudl_buf, length)
+
+    def get_texture_rgba(self, tex_id):
+        """Fetch ``(width, height, gen, rgba_bytes)`` for ``tex_id``, or ``None``.
+
+        - ``tex_id == 0``: static 1x1 white RGBA8
+        - ``tex_id == 1``: dynamic RGBA8 glyph atlas
+        - ``tex_id >= 2``: static loaded texture
+        """
+        tid = int(tex_id)
+        if tid < 0:
+            return None
+
+        if self._transport is not None:
+            return self.call("get_texture_rgba", tex_id=tid)
+
+        if self._closed or not self._handle:
+            raise NativeEngineError(
+                "Engine handle is not initialized or already closed",
+                op="get_texture_rgba",
+            )
+        if self._fn_get_texture_rgba is None:
+            raise NativeEngineError(
+                "Symbol mcui_get_texture_rgba is not exported by DLL",
+                op="get_texture_rgba",
+            )
+
+        out_w = ctypes.c_uint32(0)
+        out_h = ctypes.c_uint32(0)
+        out_gen = ctypes.c_uint32(0)
+        out_len = ctypes.c_size_t(0)
+
+        if self._tex_buf is None:
+            # Query required size first before lazily allocating reusable texture buffer.
+            rc = self._fn_get_texture_rgba(
+                self._handle,
+                tid,
+                ctypes.byref(out_w),
+                ctypes.byref(out_h),
+                ctypes.byref(out_gen),
+                None,
+                0,
+                ctypes.byref(out_len),
+            )
+            if rc < 0:
+                return None
+            needed = int(out_len.value)
+            if needed <= 0:
+                return (int(out_w.value), int(out_h.value), int(out_gen.value), "")
+            self._tex_buf = ctypes.create_string_buffer(needed)
+            self._tex_buf_cap = needed
+            rc = self._fn_get_texture_rgba(
+                self._handle,
+                tid,
+                ctypes.byref(out_w),
+                ctypes.byref(out_h),
+                ctypes.byref(out_gen),
+                self._tex_buf,
+                self._tex_buf_cap,
+                ctypes.byref(out_len),
+            )
+        else:
+            rc = self._fn_get_texture_rgba(
+                self._handle,
+                tid,
+                ctypes.byref(out_w),
+                ctypes.byref(out_h),
+                ctypes.byref(out_gen),
+                self._tex_buf,
+                self._tex_buf_cap,
+                ctypes.byref(out_len),
+            )
+            if rc == -2:
+                needed = int(out_len.value)
+                new_cap = max(needed, self._tex_buf_cap * 2)
+                self._tex_buf = ctypes.create_string_buffer(new_cap)
+                self._tex_buf_cap = new_cap
+                rc = self._fn_get_texture_rgba(
+                    self._handle,
+                    tid,
+                    ctypes.byref(out_w),
+                    ctypes.byref(out_h),
+                    ctypes.byref(out_gen),
+                    self._tex_buf,
+                    self._tex_buf_cap,
+                    ctypes.byref(out_len),
+                )
+
+        if rc != 0:
+            return None
+
+        length = int(out_len.value)
+        rgba = ctypes.string_at(self._tex_buf, length) if length > 0 else ""
+        return (int(out_w.value), int(out_h.value), int(out_gen.value), rgba)

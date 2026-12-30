@@ -1772,6 +1772,92 @@ class TestMockModSDKLifecycle(unittest.TestCase):
             self.assertEqual((r_res["width"], r_res["height"]), (640, 360))
             self.assertEqual(len(r_res["payload"]), 640 * 360 * 4)
 
+    def test_export_display_list_and_texture_registry_on_real_dll(self):
+        """Verify MUDL binary DisplayList & Texture Registry C ABI bindings in Python 2.7."""
+        import struct
+
+        cfg = {"phys_width": 640, "phys_height": 360, "gui_scale": 2.0}
+        with HeadlessSession(config=cfg, auto_install=False) as sess:
+            ui_json = (
+                '{"namespace":"pymudl","scr":{"type":"screen","controls":['
+                '{"root":{"type":"panel","size":[320,180],"controls":['
+                '{"bg":{"type":"image","texture":"","color":[0.1,0.2,0.3,1.0],"keep_ratio":false,"size":[320,180],"layer":1,"anchor_from":"top_left","anchor_to":"top_left"}},'
+                '{"clip_box":{"type":"panel","size":[100,60],"offset":[20,20],"clips_children":true,"layer":5,"anchor_from":"top_left","anchor_to":"top_left","controls":['
+                '{"bar":{"type":"image","texture":"","color":[1.0,0.5,0.0,0.5],"keep_ratio":false,"grayscale":true,"clip_direction":"left","clip_ratio":0.25,"clip_pixelperfect":false,"size":[80,20],"offset":[5,5],"layer":1,"anchor_from":"top_left","anchor_to":"top_left"}}'
+                ']}}'
+                ']}}]}}'
+            )
+            sess.bridge.call("register_ui_animations", json_str=ui_json, overwrite=True)
+            sess.bridge.call(
+                "create_screen",
+                screen_id="s0",
+                screen_def="pymudl.scr",
+                is_hud=False,
+                push=True,
+            )
+
+            # Intercept JSON-RPC: export_display_list & get_texture_rgba must use direct C ABI!
+            rpc_calls = []
+            orig_call = sess.bridge.call
+
+            def _trap(op, **kwargs):
+                rpc_calls.append(op)
+                return orig_call(op, **kwargs)
+
+            sess.bridge.call = _trap
+            try:
+                mudl = sess.export_display_list()
+                self.assertIsInstance(mudl, str)
+                self.assertGreaterEqual(len(mudl), 24)
+
+                magic, ver, fb_w, fb_h, qcount, atlas_gen = struct.unpack("<4sIIIII", mudl[:24])
+                self.assertEqual(magic, "MUDL")
+                self.assertEqual(ver, 1)
+                self.assertEqual((fb_w, fb_h), (640, 360))
+                self.assertEqual(qcount, 2)
+                self.assertEqual(len(mudl), 24 + qcount * 48)
+                self.assertEqual(atlas_gen, 0)
+
+                # Unpack quad 0 (bg) and quad 1 (clipped grayscale bar)
+                q0 = struct.unpack("<ffffffffhhhhIHH", mudl[24:72])
+                self.assertEqual(q0[0:4], (0.0, 0.0, 640.0, 360.0))
+                self.assertEqual(q0[8:12], (0, 0, 640, 360))
+                self.assertEqual(q0[13], 0)  # tex_id = 0 (solid white)
+                self.assertEqual(q0[14], 0)  # flags = 0
+
+                q1 = struct.unpack("<ffffffffhhhhIHH", mudl[72:120])
+                # bar logical pos=(25,25), size=(80*0.75=60, 20) @2x => phys (50,50,170,90)
+                self.assertEqual(q1[0:4], (50.0, 50.0, 170.0, 90.0))
+                # clip_box logical (20,20,100,60) @2x => phys (40,40,240,160)
+                self.assertEqual(q1[8:12], (40, 40, 240, 160))
+                self.assertEqual(q1[13], 0)
+                self.assertEqual(q1[14] & 0x02, 0x02)  # grayscale bit set
+
+                # Verify incremental SetPosition updates quad coordinates cleanly
+                sess.bridge.set_position("s0", "/root/clip_box/bar", 15.0, 10.0)
+                sess.bridge.update_screen("s0", True)
+                mudl2 = sess.export_display_list(no_text=True)
+                q1_moved = struct.unpack("<ffffffffhhhhIHH", mudl2[72:120])
+                self.assertEqual(q1_moved[0:4], (70.0, 60.0, 190.0, 100.0))
+
+                # Texture registry queries: tex_id=0 (white), tex_id=1 (atlas), unknown -> None
+                t0 = sess.get_texture_rgba(0)
+                self.assertIsNotNone(t0)
+                self.assertEqual(t0[0:3], (1, 1, 1))
+                self.assertEqual(t0[3], "\xff\xff\xff\xff")
+
+                t1 = sess.get_texture_rgba(1)
+                self.assertIsNotNone(t1)
+                self.assertEqual(t1[0:3], (1, 1, 0))
+                self.assertEqual(len(t1[3]), 4)
+
+                self.assertIsNone(sess.get_texture_rgba(9999))
+                self.assertIsNone(sess.get_texture_rgba(-1))
+            finally:
+                sess.bridge.call = orig_call
+
+            self.assertEqual(rpc_calls, [], "Expected 0 JSON-RPC calls, got: %r" % (rpc_calls,))
+
 
 if __name__ == "__main__":
     unittest.main()

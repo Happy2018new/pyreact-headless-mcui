@@ -284,6 +284,15 @@ class HeadlessSession(object):
             force_full=force_full,
         )
 
+    def export_display_list(self, draw_placeholders=False, no_text=False):
+        return self.bridge.export_display_list(
+            draw_placeholders=draw_placeholders,
+            no_text=no_text,
+        )
+
+    def get_texture_rgba(self, tex_id):
+        return self.bridge.get_texture_rgba(tex_id)
+
     def dump_tree(self, screen_id=None):
         sid = self._resolve_screen_id(screen_id)
         return self.bridge.call("dump_tree", screen_id=sid)

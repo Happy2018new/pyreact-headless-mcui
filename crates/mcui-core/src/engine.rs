@@ -374,6 +374,10 @@ pub struct UiEngine {
     pub no_text: bool,
     /// Optional cold-texture 1-frame blank simulation (`SpriteComponent::render 0x6f489d0`).
     pub cold_audit: ColdTextureAuditState,
+    /// Latest pointer position in UI logical coordinates (for `gui.get_mouse_position` / `ActorMotion.GetMousePosition`).
+    pub last_pointer_logical: [f32; 2],
+    /// Latest pointer-down position in UI logical coordinates (for `clientApi.GetTouchPos`).
+    pub last_touch_down_logical: [f32; 2],
 }
 
 /// Default UI texture subdirectories scanned by [`UiEngine::prewarm_textures`] when `dirs` is empty.
@@ -461,6 +465,8 @@ impl UiEngine {
             last_mudl_buf: Vec::new(),
             no_text: false,
             cold_audit: ColdTextureAuditState::new(),
+            last_pointer_logical: [0.0, 0.0],
+            last_touch_down_logical: [0.0, 0.0],
         };
         engine.sync_default_global_bindings();
         Ok(engine)
@@ -511,6 +517,8 @@ impl UiEngine {
             last_mudl_buf: Vec::new(),
             no_text: false,
             cold_audit: ColdTextureAuditState::new(),
+            last_pointer_logical: [0.0, 0.0],
+            last_touch_down_logical: [0.0, 0.0],
         };
         engine.sync_default_global_bindings();
         engine
@@ -3119,6 +3127,7 @@ impl UiEngine {
         path: &str,
         is_swallow: bool,
     ) -> bool {
+        let is_touch_mode = self.input_mode() == InputMode::Touch;
         self.screens
             .get_mut(screen_id)
             .and_then(|s| {
@@ -3126,12 +3135,17 @@ impl UiEngine {
                 let c = s.tree.get_mut(id)?;
                 let ic = c.input.get_or_insert_with(Default::default);
                 ic.is_swallow = is_swallow;
+                // Real NetEase 3.11 `AddTouchEventHandler` (`0x14b581aa0`): sets `enable_multi_touch`
+                // via `device_input_mgr.check_is_not_touch_mode()` -> ONLY enabled in Touch mode.
+                ic.enable_multi_touch = is_touch_mode;
                 Some(true)
             })
             .unwrap_or(false)
     }
 
-    /// Enable or disable `GestureComponent::handle_button_move_event` (`0x6fd1ce4`).
+    /// Enable or disable `GestureComponent::handle_button_move_event` (`0x14b597c20`).
+    /// Strictly matches Windows 3.11 `gui.set_handle_button_move_event`: returns `false`
+    /// if the control does NOT already own a `GestureComponent` (NEVER lazily creates one!).
     pub fn fast_set_handle_button_move_event(
         &mut self,
         screen_id: &str,
@@ -3145,9 +3159,9 @@ impl UiEngine {
                 let is_pressed = s.input_state.pressed_button == Some(id);
                 let last_pos = s.input_state.pointer_logical;
                 let c = s.tree.get_mut(id)?;
-                let g = c.gesture.get_or_insert_with(Default::default);
+                let g = c.gesture.as_mut()?;
                 g.handle_button_move_event = enabled;
-                if is_pressed {
+                if is_pressed && enabled {
                     g.tracking = true;
                     g.last_pos = last_pos;
                 }
@@ -3347,6 +3361,14 @@ impl UiEngine {
                 "touch_mode": self.touch_mode,
                 "platform": self.platform,
             })),
+            "get_mouse_position" => Ok(json!([
+                self.last_pointer_logical[0],
+                self.last_pointer_logical[1]
+            ])),
+            "get_touch_pos" => Ok(json!([
+                self.last_touch_down_logical[0],
+                self.last_touch_down_logical[1]
+            ])),
             "create_screen" => {
                 let sid = req_str(req, "screen_id")?;
                 let sdef = req_str(req, "screen_def")?;
@@ -3452,6 +3474,25 @@ impl UiEngine {
                     })
                     .unwrap_or_default();
                 Ok(json!(names))
+            }
+            "get_all_children_path" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let paths: Vec<String> = self
+                    .screens
+                    .get(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        let mut out = Vec::new();
+                        for cid in s.tree.dfs_preorder(id) {
+                            if cid != id {
+                                out.push(s.tree.get_path(cid));
+                            }
+                        }
+                        Some(out)
+                    })
+                    .unwrap_or_default();
+                Ok(json!(paths))
             }
             "clone_control" => {
                 let sid = req_str(req, "screen_id")?;
@@ -3626,11 +3667,186 @@ impl UiEngine {
                 let clips = req_bool(req, "clips")?;
                 Ok(json!(self.fast_set_clip_children(sid, path, clips)))
             }
+            "get_clips_children" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let clips = self
+                    .screens
+                    .get(sid)
+                    .and_then(|s| s.tree.get_by_path(path).and_then(|id| s.tree.get(id)))
+                    .map(|c| c.clips_children)
+                    .unwrap_or(false);
+                Ok(json!(clips))
+            }
             "set_clip_offset" => {
                 let sid = req_str(req, "screen_id")?;
                 let path = req_str(req, "path")?;
                 let off = req_vec2(req, "offset")?;
                 Ok(json!(self.fast_set_clip_offset(sid, path, off[0], off[1])))
+            }
+            "get_clip_offset" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let off = self
+                    .screens
+                    .get(sid)
+                    .and_then(|s| s.tree.get_by_path(path).and_then(|id| s.tree.get(id)))
+                    .map(|c| c.clip_offset)
+                    .unwrap_or([0.0, 0.0]);
+                Ok(json!([off[0], off[1]]))
+            }
+            "get_rotate_angle" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let angle = self
+                    .screens
+                    .get(sid)
+                    .and_then(|s| s.tree.get_by_path(path).and_then(|id| s.tree.get(id)))
+                    .and_then(|c| c.sprite.as_ref())
+                    .map(|sp| sp.rotate_angle)
+                    .unwrap_or(0.0);
+                Ok(json!(angle))
+            }
+            "get_rotate_pivot" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let pivot = self
+                    .screens
+                    .get(sid)
+                    .and_then(|s| s.tree.get_by_path(path).and_then(|id| s.tree.get(id)))
+                    .and_then(|c| c.sprite.as_ref())
+                    .map(|sp| sp.rotate_pivot)
+                    .unwrap_or([0.5, 0.5]);
+                Ok(json!([pivot[0], pivot[1]]))
+            }
+            "set_ignore_button_hover_style" => {
+                let sid = req_str(req, "screen_id")?;
+                let ignore = req_bool(req, "ignore")?;
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .map(|s| {
+                        let ids = s.tree.dfs_preorder(s.tree.root);
+                        for id in ids {
+                            if let Some(b) = s.tree.get_mut(id).and_then(|c| c.button.as_mut()) {
+                                b.allow_hover_style = !ignore;
+                            }
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "get_input_modal" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let modal = self
+                    .screens
+                    .get(sid)
+                    .and_then(|s| s.tree.get_by_path(path).and_then(|id| s.tree.get(id)))
+                    .and_then(|c| c.input.as_ref())
+                    .map(|ic| ic.modal)
+                    .unwrap_or(false);
+                Ok(json!(modal))
+            }
+            "set_input_modal" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let modal = req_bool(req, "modal")?;
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        let c = s.tree.get_mut(id)?;
+                        c.input.get_or_insert_with(Default::default).modal = modal;
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "get_input_swallow" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let swallow = self
+                    .screens
+                    .get(sid)
+                    .and_then(|s| s.tree.get_by_path(path).and_then(|id| s.tree.get(id)))
+                    .and_then(|c| c.input.as_ref())
+                    .map(|ic| ic.is_swallow)
+                    .unwrap_or(false);
+                Ok(json!(swallow))
+            }
+            "set_input_swallow" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let swallow = req_bool(req, "swallow")?;
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        let c = s.tree.get_mut(id)?;
+                        c.input.get_or_insert_with(Default::default).is_swallow = swallow;
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "get_offset_delta" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let delta = self
+                    .screens
+                    .get(sid)
+                    .and_then(|s| s.tree.get_by_path(path).and_then(|id| s.tree.get(id)))
+                    .and_then(|c| c.property_bag.get("#offset_delta"))
+                    .and_then(Value::as_array)
+                    .filter(|a| a.len() >= 2)
+                    .map(|a| {
+                        [
+                            a[0].as_f64().unwrap_or(0.0) as f32,
+                            a[1].as_f64().unwrap_or(0.0) as f32,
+                        ]
+                    })
+                    .unwrap_or([0.0, 0.0]);
+                Ok(json!([delta[0], delta[1]]))
+            }
+            "set_offset_delta" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let delta = req_vec2(req, "delta")?;
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        let c = s.tree.get_mut(id)?;
+                        c.property_bag
+                            .insert("#offset_delta".to_string(), json!([delta[0], delta[1]]));
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
+            }
+            "reset_drag" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let ok = self
+                    .screens
+                    .get_mut(sid)
+                    .and_then(|s| {
+                        let id = s.tree.get_by_path(path)?;
+                        let c = s.tree.get_mut(id)?;
+                        c.property_bag
+                            .insert("#offset_delta".to_string(), json!([0.0, 0.0]));
+                        if let Some(g) = c.gesture.as_mut() {
+                            g.tracking = false;
+                        }
+                        Some(true)
+                    })
+                    .unwrap_or(false);
+                Ok(json!(ok))
             }
             "set_alpha" => {
                 let sid = req_str(req, "screen_id")?;
@@ -4332,6 +4548,7 @@ impl UiEngine {
                     px * self.gui_data.inv_gui_scale,
                     py * self.gui_data.inv_gui_scale,
                 ];
+                self.last_pointer_logical = lpos;
                 let mut events = Vec::new();
                 let mode = self.input_mode();
                 if let Some(sid) = self.top_input_screen_id() {
@@ -4356,6 +4573,8 @@ impl UiEngine {
                     px * self.gui_data.inv_gui_scale,
                     py * self.gui_data.inv_gui_scale,
                 ];
+                self.last_pointer_logical = lpos;
+                self.last_touch_down_logical = lpos;
                 let mut events = Vec::new();
                 let mode = self.input_mode();
                 let frame = self.frame_index;
@@ -4387,6 +4606,7 @@ impl UiEngine {
                     px * self.gui_data.inv_gui_scale,
                     py * self.gui_data.inv_gui_scale,
                 ];
+                self.last_pointer_logical = lpos;
                 let mut events = Vec::new();
                 let mode = self.input_mode();
                 let now_s = self.sim_time_s;

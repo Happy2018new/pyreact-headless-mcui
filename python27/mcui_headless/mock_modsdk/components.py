@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""NetEase ModSDK ``EngineCompFactory``, ``GameComponent``, and ``CustomAudioComponent``."""
+"""NetEase ModSDK ``EngineCompFactory``, ``GameComponent``, ``CustomAudioComponent``, and ``ActorMotionComponent``."""
 
 from ..compat import to_utf8_str
 
@@ -67,6 +67,30 @@ class CustomAudioComponent(object):
         return True
 
 
+class ActorMotionComponent(object):
+    """Emulates ``clientApi.GetEngineCompFactory().CreateActorMotion(entityId)``."""
+
+    def __init__(self, context, entity_id):
+        self._context = context
+        self._entity_id = to_utf8_str(entity_id)
+
+    def GetEntityId(self):
+        return self._entity_id
+
+    def GetMousePosition(self):
+        """Return live cursor position ``(ui_x, ui_y)`` in UI logical coordinates on PC.
+
+        Matches NetEase 3.11 ``ActorMotionComponentClient.GetMousePosition``
+        (``if self.mIsPC: return gui.get_mouse_position(); return None``).
+        """
+        if self._context.platform != 0:
+            return None
+        pos = self._context.bridge.call("get_mouse_position")
+        if isinstance(pos, (list, tuple)) and len(pos) >= 2:
+            return (float(pos[0]), float(pos[1]))
+        return (0.0, 0.0)
+
+
 class EngineCompFactory(object):
     """Emulates ``clientApi.GetEngineCompFactory()``."""
 
@@ -78,3 +102,6 @@ class EngineCompFactory(object):
 
     def CreateCustomAudio(self, levelId):
         return CustomAudioComponent(self._context, levelId)
+
+    def CreateActorMotion(self, entityId):
+        return ActorMotionComponent(self._context, entityId)

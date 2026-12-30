@@ -27,7 +27,8 @@ _ADAPTER_TYPES = {
     "text_edit_box": frozenset(("edit_box", "text_edit_box", "input")),
     "slider": frozenset(("slider",)),
     "scroll_view": frozenset(("scroll_view",)),
-    "toggle": frozenset(("toggle",)),
+    "switch_toggle": frozenset(("toggle",)),
+    "input_panel": frozenset(("input_panel",)),
     "grid": frozenset(("grid", "stack_grid")),
     "stack_panel": frozenset(("stack_panel",)),
     "item_renderer": frozenset(
@@ -111,29 +112,12 @@ class BaseUIControl(object):
     def GetPath(self):
         return self._path
 
-    def GetName(self):
-        if self._path == "/":
-            return ""
-        return self._path.rsplit("/", 1)[-1]
-
     def GetChildByPath(self, relPath):
         full_path = join_control_path(self._path, relPath)
         return self._screen.GetBaseUIControl(full_path)
 
     def GetChildByName(self, childName):
         return self.GetChildByPath(childName)
-
-    def GetChildren(self):
-        names = self._call("get_children_names")
-        if not names:
-            return []
-        result = []
-        for name in names:
-            child_path = join_control_path(self._path, name)
-            ctrl = self._screen.GetBaseUIControl(child_path)
-            if ctrl is not None:
-                result.append(ctrl)
-        return result
 
     # ---- Visibility & layer (all ModSDK arities) ----
 
@@ -376,15 +360,24 @@ class BaseUIControl(object):
 
     # ---- Clipping, alpha, touch, property bag ----
 
-    def SetClipChildren(self, clips):
+    def SetClipsChildren(self, clips):
         return self._bridge.set_clip_children(
             self._screen_id, self._path, bool(clips)
         )
+
+    def GetClipsChildren(self):
+        return bool(self._call("get_clips_children"))
 
     def SetClipOffset(self, offset):
         return self._bridge.set_clip_offset(
             self._screen_id, self._path, float(offset[0]), float(offset[1])
         )
+
+    def GetClipOffset(self):
+        val = self._call("get_clip_offset")
+        if isinstance(val, (list, tuple)) and len(val) >= 2:
+            return (float(val[0]), float(val[1]))
+        return (0.0, 0.0)
 
     def SetAlpha(self, alpha):
         scr = self._screen
@@ -397,17 +390,6 @@ class BaseUIControl(object):
         if ok:
             scr._alpha_cache[path] = fa
         return ok
-
-    def GetAlpha(self):
-        scr = self._screen
-        scr._sync_bridge_gen()
-        path = self._path
-        cached = scr._alpha_cache.get(path)
-        if cached is not None:
-            return cached
-        val = float(self._bridge.get_alpha(self._screen_id, path))
-        scr._alpha_cache[path] = val
-        return val
 
     def SetTouchEnable(self, enabled):
         # Button SetTouchEnable resets /default, /hover, /pressed visibility in Rust!
@@ -427,16 +409,11 @@ class BaseUIControl(object):
         self._screen._invalidate_dynamic_caches(include_bindings=True)
         return bool(self._call("set_property_bag", bag=payload))
 
-    # ---- Animations & sound cancellation ----
+    # ---- Animations (strict NetEase 3.11 public names) ----
 
-    def ResetAnimation(self):
+    def resetAnimation(self):
         self._screen._invalidate_dynamic_caches(include_bindings=False)
         return bool(self._call("reset_animation"))
-
-    def AddPropertyAnimation(self, animName):
-        return bool(
-            self._call("add_property_anim", anim_name=to_utf8_str(animName))
-        )
 
     def SetAnimation(self, propertyName, namespace, animName, autoPlay=False):
         full_name = "%s.%s" % (to_utf8_str(namespace), to_utf8_str(animName))
@@ -446,39 +423,27 @@ class BaseUIControl(object):
             self._call("play_property_anim", anim_name=to_utf8_str(propertyName))
         return ok
 
-    def PlayPropertyAnimation(self, animName="all"):
+    def PlayAnimation(self, propertyName="all"):
         self._screen._invalidate_dynamic_caches(include_bindings=False)
         return bool(
-            self._call("play_property_anim", anim_name=to_utf8_str(animName))
-        )
-
-    def PlayAnimation(self, propertyName="all"):
-        return self.PlayPropertyAnimation(propertyName)
-
-    def PausePropertyAnimation(self, animName="all"):
-        return bool(
-            self._call("pause_property_anim", anim_name=to_utf8_str(animName))
+            self._call("play_property_anim", anim_name=to_utf8_str(propertyName))
         )
 
     def PauseAnimation(self, propertyName="all"):
-        return self.PausePropertyAnimation(propertyName)
-
-    def StopPropertyAnimation(self, animName="all"):
-        self._screen._invalidate_dynamic_caches(include_bindings=False)
         return bool(
-            self._call("stop_property_anim", anim_name=to_utf8_str(animName))
+            self._call("pause_property_anim", anim_name=to_utf8_str(propertyName))
         )
 
     def StopAnimation(self, propertyName="all"):
-        return self.StopPropertyAnimation(propertyName)
-
-    def RemovePropertyAnimation(self, animName="all"):
+        self._screen._invalidate_dynamic_caches(include_bindings=False)
         return bool(
-            self._call("remove_property_anim", anim_name=to_utf8_str(animName))
+            self._call("stop_property_anim", anim_name=to_utf8_str(propertyName))
         )
 
     def RemoveAnimation(self, propertyName="all"):
-        return self.RemovePropertyAnimation(propertyName)
+        return bool(
+            self._call("remove_property_anim", anim_name=to_utf8_str(propertyName))
+        )
 
     def SetAnimEndCallback(self, animName, callback):
         return self._screen._register_anim_callback(
@@ -494,9 +459,6 @@ class BaseUIControl(object):
         return self._screen._is_anim_callback_registered(
             self._path, to_utf8_str(animName)
         )
-
-    def SetUiSoundCancel(self):
-        return bool(self._call("set_ui_sound_cancel"))
 
     # ---- Type adapters ----
 
@@ -518,8 +480,11 @@ class BaseUIControl(object):
     def asScrollView(self):
         return self._cast("scroll_view", ScrollViewUIControl)
 
-    def asToggle(self):
-        return self._cast("toggle", ToggleUIControl)
+    def asSwitchToggle(self):
+        return self._cast("switch_toggle", SwitchToggleUIControl)
+
+    def asInputPanel(self):
+        return self._cast("input_panel", InputPanelUIControl)
 
     def asGrid(self):
         return self._cast("grid", GridUIControl)
@@ -635,17 +600,21 @@ class ImageUIControl(BaseUIControl):
             self._screen_id, self._path, float(pivot[0]), float(pivot[1])
         )
 
+    def GetRotatePivot(self):
+        val = self._call("get_rotate_pivot")
+        if isinstance(val, (list, tuple)) and len(val) >= 2:
+            return (float(val[0]), float(val[1]))
+        return (0.5, 0.5)
+
     def Rotate(self, deltaDeg):
         """Incremental rotation in degrees (matches ModSDK ``ImageUIControl.Rotate``)."""
         return self._bridge.rotate_sprite(
             self._screen_id, self._path, float(deltaDeg)
         )
 
-    def SetRotateAngle(self, angleDeg):
-        """Absolute rotation in degrees."""
-        return self._bridge.set_rotate_angle(
-            self._screen_id, self._path, float(angleDeg)
-        )
+    def GetRotateAngle(self):
+        val = self._call("get_rotate_angle")
+        return float(val) if val is not None else 0.0
 
     def SetSpriteGray(self, gray):
         return self._bridge.set_sprite_gray(
@@ -692,17 +661,24 @@ class ImageUIControl(BaseUIControl):
 
 
 class ButtonUIControl(BaseUIControl):
-    """Emulates NetEase ModSDK ``ButtonUIControl``."""
+    """Emulates NetEase ModSDK ``ButtonUIControl`` (strict NetEase 3.11 parity)."""
 
-    def AddTouchEventParams(self, params=None):
+    def AddTouchEventParams(self, args=None):
         is_swallow = True
-        if isinstance(params, dict) and "isSwallow" in params:
-            is_swallow = bool(params["isSwallow"])
+        if isinstance(args, dict) and "isSwallow" in args:
+            is_swallow = bool(args["isSwallow"])
+        self._screen._register_button_touch_params(self._path, args)
         return self._bridge.add_touch_event_params(
             self._screen_id, self._path, is_swallow
         )
 
-    def AddHoverEventParams(self):
+    def AddHoverEventParams(self, args=None):
+        # Real NetEase 3.11 `_addButtonHoverEventHandler` checks `self.mIsPC` (`platform == 0`)!
+        ctx = self._screen._context
+        is_pc = (ctx.platform == 0) if ctx is not None else True
+        if not is_pc:
+            return False
+        self._screen._register_button_hover_params(self._path, args)
         return True
 
     def SetButtonTouchUpCallback(self, callback):
@@ -720,18 +696,12 @@ class ButtonUIControl(BaseUIControl):
             self._path, "button_touch_cancel", callback
         )
 
-    def SetHandleButtonMoveEvent(self, enabled=True):
-        return bool(
-            self._bridge.set_handle_button_move_event(
-                self._screen_id, self._path, bool(enabled)
-            )
-        )
-
     def SetButtonTouchMoveCallback(self, callback):
+        # Real NetEase 3.11 ONLY stores the Python callback; it NEVER enables
+        # `handle_button_move_event` or mutates C++ GestureComponent!
         self._screen._register_button_callback(
             self._path, "button_touch_move", callback
         )
-        self.SetHandleButtonMoveEvent(callback is not None)
 
     def SetButtonTouchMoveOutCallback(self, callback):
         self._screen._register_button_callback(
@@ -741,6 +711,11 @@ class ButtonUIControl(BaseUIControl):
     def SetButtonTouchMoveInCallback(self, callback):
         self._screen._register_button_callback(
             self._path, "button_touch_move_in", callback
+        )
+
+    def SetButtonScreenExitCallback(self, callback):
+        self._screen._register_button_callback(
+            self._path, "button_screen_exit", callback
         )
 
     def SetButtonHoverInCallback(self, callback):
@@ -817,8 +792,8 @@ class ScrollViewUIControl(BaseUIControl):
         return self._screen.GetBaseUIControl(path)
 
 
-class ToggleUIControl(BaseUIControl):
-    """Emulates NetEase ModSDK ``ToggleUIControl``."""
+class SwitchToggleUIControl(BaseUIControl):
+    """Emulates NetEase ModSDK ``SwitchToggleUIControl``."""
 
     def SetToggleState(self, checked):
         self._screen._vis_cache.clear()
@@ -828,6 +803,39 @@ class ToggleUIControl(BaseUIControl):
 
     def GetToggleState(self):
         return self._bridge.get_toggle_state(self._screen_id, self._path)
+
+
+class InputPanelUIControl(BaseUIControl):
+    """Emulates NetEase ModSDK ``InputPanelUIControl``."""
+
+    def GetIsModal(self):
+        return bool(self._call("get_input_modal"))
+
+    def SetIsModal(self, isModal):
+        return bool(self._call("set_input_modal", modal=bool(isModal)))
+
+    def GetIsSwallow(self):
+        return bool(self._call("get_input_swallow"))
+
+    def SetIsSwallow(self, isSwallow):
+        return bool(self._call("set_input_swallow", swallow=bool(isSwallow)))
+
+    def GetOffsetDelta(self):
+        val = self._call("get_offset_delta")
+        if isinstance(val, (list, tuple)) and len(val) >= 2:
+            return (float(val[0]), float(val[1]))
+        return (0.0, 0.0)
+
+    def SetOffsetDelta(self, offsetDelta):
+        return bool(
+            self._call(
+                "set_offset_delta",
+                delta=[float(offsetDelta[0]), float(offsetDelta[1])],
+            )
+        )
+
+    def ResetDrag(self):
+        return bool(self._call("reset_drag"))
 
 
 class GridUIControl(BaseUIControl):
@@ -840,13 +848,6 @@ class GridUIControl(BaseUIControl):
             self._call(
                 "set_grid_dimension", dims=[int(dims[0]), int(dims[1])]
             )
-        )
-
-    def SetStackGridItemCount(self, count):
-        self._screen._invalidate_geometry_caches()
-        self._screen._purge_descendant_caches(self._path)
-        return bool(
-            self._call("set_stack_grid_item_count", count=int(count))
         )
 
     def GetGridItem(self, x, y):

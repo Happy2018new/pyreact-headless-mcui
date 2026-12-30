@@ -994,11 +994,21 @@ impl VisualTree {
             None
         };
 
-        // GestureComponent
-        let gesture = if ctype == "button" || props.contains_key("gesture_tracking_button") {
+        // GestureComponent (`0x1471d0680` / `0x1471d2370` / `0x1471db580`, `spec_02_win311_delta` §1):
+        // - `input_panel` (`case 8`): attached unconditionally (`is_handle_button_move_event` defaults false).
+        // - `button` (`case 0`): attached ONLY if JSON explicitly sets `"is_handle_button_move_event": true`!
+        // - Other controls: attached ONLY if JSON explicitly defines `gesture_tracking_button`.
+        let json_handle_move = props
+            .get("is_handle_button_move_event")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let gesture = if ctype == "input_panel"
+            || (ctype == "button" && json_handle_move)
+            || props.contains_key("gesture_tracking_button")
+        {
             Some(GestureComponent {
                 tracking: false,
-                handle_button_move_event: false,
+                handle_button_move_event: json_handle_move,
                 last_pos: [0.0, 0.0],
                 tracking_button: prop_str(props, "gesture_tracking_button", ""),
             })

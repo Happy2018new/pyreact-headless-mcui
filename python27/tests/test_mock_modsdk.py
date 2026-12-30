@@ -54,6 +54,8 @@ class InMemoryMockTransport(object):
         self.cold_audit_enabled = False
         self.warm_textures = set()
         self.cold_misses = []
+        self.pointer_logical = [0.0, 0.0]
+        self.last_touch_down_logical = [0.0, 0.0]
 
     def version(self):
         return "0.1.0-mock"
@@ -218,6 +220,12 @@ class InMemoryMockTransport(object):
                 },
             }
 
+        if op == "get_mouse_position":
+            return {"ok": True, "data": list(self.pointer_logical)}
+
+        if op == "get_touch_pos":
+            return {"ok": True, "data": list(self.last_touch_down_logical)}
+
         if op == "create_screen":
             sid = req["screen_id"]
             screen = {
@@ -266,6 +274,14 @@ class InMemoryMockTransport(object):
 
         if op in ("inject_pointer_move", "inject_pointer_down",
                   "inject_pointer_up", "inject_wheel", "inject_key"):
+            if op in ("inject_pointer_move", "inject_pointer_down", "inject_pointer_up"):
+                lpos = [
+                    float(req.get("phys_x", 0.0)) / self.gui_scale,
+                    float(req.get("phys_y", 0.0)) / self.gui_scale,
+                ]
+                self.pointer_logical = lpos
+                if op == "inject_pointer_down":
+                    self.last_touch_down_logical = list(lpos)
             evts = list(self.pending_input_events)
             del self.pending_input_events[:]
             return {"ok": True, "data": {"events": evts}}
@@ -442,8 +458,25 @@ class InMemoryMockTransport(object):
             return {"ok": True, "data": True}
         if op == "get_global_position":
             return {"ok": True, "data": list(ctrl["global_pos"])}
-        if op in ("set_anchor_from", "set_anchor_to", "set_clip_children",
-                  "set_clip_offset"):
+        if op == "set_clip_children":
+            ctrl["clips_children"] = bool(req["clips"])
+            return {"ok": True, "data": True}
+        if op == "get_clips_children":
+            return {"ok": True, "data": bool(ctrl.get("clips_children", False))}
+        if op == "set_clip_offset":
+            ctrl["clip_offset"] = [float(req["offset"][0]), float(req["offset"][1])]
+            return {"ok": True, "data": True}
+        if op == "get_clip_offset":
+            return {"ok": True, "data": list(ctrl.get("clip_offset", [0.0, 0.0]))}
+        if op in ("set_anchor_from", "set_anchor_to"):
+            return {"ok": True, "data": True}
+        if op == "get_all_children_path":
+            prefix = "/" if path == "/" else path + "/"
+            return {
+                "ok": True,
+                "data": sorted(p for p in ctrls if p != path and p.startswith(prefix)),
+            }
+        if op == "set_ignore_button_hover_style":
             return {"ok": True, "data": True}
         if op == "set_alpha":
             ctrl["alpha"] = float(req["alpha"])
@@ -509,9 +542,13 @@ class InMemoryMockTransport(object):
         if op == "set_rotate_pivot":
             ctrl["pivot"] = list(req["pivot"])
             return {"ok": True, "data": True}
+        if op == "get_rotate_pivot":
+            return {"ok": True, "data": list(ctrl.get("pivot", [0.5, 0.5]))}
         if op == "rotate_sprite":
             ctrl["angle"] += float(req["delta_deg"])
             return {"ok": True, "data": True}
+        if op == "get_rotate_angle":
+            return {"ok": True, "data": float(ctrl["angle"])}
         if op == "set_rotate_angle":
             ctrl["angle"] = float(req["angle_deg"])
             return {"ok": True, "data": True}
@@ -1170,7 +1207,19 @@ class TestMockModSDKLifecycle(unittest.TestCase):
         self.assertEqual(lbl_base.GetPosition(), (12.5, 34.5))
         self.assertEqual(lbl_base.GetGlobalPosition(), (12.5, 34.5))
         lbl_base.SetAlpha(0.5)
-        self.assertAlmostEqual(lbl_base.GetAlpha(), 0.5)
+        self.assertAlmostEqual(
+            self.transport.screens["ctrl_scr"]["controls"]["/root/label_tmpl"]["alpha"],
+            0.5,
+        )
+        self.assertFalse(hasattr(lbl_base, "GetAlpha"))
+        self.assertFalse(hasattr(lbl_base, "GetName"))
+        self.assertFalse(hasattr(lbl_base, "GetChildren"))
+        self.assertFalse(hasattr(lbl_base, "SetClipChildren"))
+        self.assertFalse(hasattr(lbl_base, "ResetAnimation"))
+        self.assertFalse(hasattr(lbl_base, "AddPropertyAnimation"))
+        self.assertFalse(hasattr(lbl_base, "PlayPropertyAnimation"))
+        self.assertFalse(hasattr(lbl_base, "SetUiSoundCancel"))
+        self.assertFalse(hasattr(lbl_base, "asToggle"))
         lbl_base.SetMaxSize((200.0, 99999.0))
         lbl_base.SetMinSize((10.0, 10.0))
         lbl_base.SetFullSize("x", {"followType": "parent", "relativeValue": 1.0, "absoluteValue": -8.0})
@@ -1179,31 +1228,27 @@ class TestMockModSDKLifecycle(unittest.TestCase):
         self.assertAlmostEqual(lbl_base.GetFullPosition("y")["relativeValue"], 0.5)
         lbl_base.SetAnchorFrom("top_left")
         lbl_base.SetAnchorTo("top_left")
-        lbl_base.SetClipChildren(True)
+        lbl_base.SetClipsChildren(True)
+        self.assertTrue(lbl_base.GetClipsChildren())
         lbl_base.SetClipOffset((1.0, 2.0))
+        self.assertEqual(lbl_base.GetClipOffset(), (1.0, 2.0))
         lbl_base.SetPropertyBag({"#k": u"值"})
         bag = lbl_base.GetPropertyBag()
         self.assertIsInstance(bag["#k"], str)
         self.assertEqual(bag["#k"], "值")
 
-        # Image: 1-arg and 2-arg SetImageAdaptionType + incremental Rotate vs SetRotateAngle
+        # Image: 1-arg and 2-arg SetImageAdaptionType + incremental Rotate + GetRotateAngle
         img = scr.GetBaseUIControl("/root/image_tmpl").asImage()
+        self.assertFalse(hasattr(img, "SetRotateAngle"))
         img.SetSprite("textures/ui/white_bg")
         img.SetSpriteColor((1.0, 0.5, 0.0))
         img.SetSpriteUV((4.0, 8.0))
         img.SetSpriteUVSize((16.0, 16.0))
         img.SetRotatePivot((0.5, 0.5))
+        self.assertEqual(img.GetRotatePivot(), (0.5, 0.5))
         img.Rotate(15.0)
         img.Rotate(30.0)
-        self.assertAlmostEqual(
-            self.transport.screens["ctrl_scr"]["controls"]["/root/image_tmpl"]["angle"],
-            45.0,
-        )
-        img.SetRotateAngle(90.0)
-        self.assertAlmostEqual(
-            self.transport.screens["ctrl_scr"]["controls"]["/root/image_tmpl"]["angle"],
-            90.0,
-        )
+        self.assertAlmostEqual(img.GetRotateAngle(), 45.0)
         img.SetSpriteGray(True)
         img.SetSpriteClipRatio(0.6)
         img.SetClipDirection("left")
@@ -1228,14 +1273,15 @@ class TestMockModSDKLifecycle(unittest.TestCase):
             "/root/scroll_tmpl/scroll_mouse/scroll_view/scrolling_content",
         )
 
-        # Toggle, Grid, StackPanel, ItemRenderer, PaperDoll
-        tog = scr.GetBaseUIControl("/root/toggle_tmpl").asToggle()
+        # SwitchToggle, Grid, StackPanel, ItemRenderer, PaperDoll
+        tog = scr.GetBaseUIControl("/root/toggle_tmpl").asSwitchToggle()
         tog.SetToggleState(True)
         self.assertTrue(tog.GetToggleState())
 
         grid = scr.GetBaseUIControl("/root/grid_tmpl").asGrid()
+        self.assertFalse(hasattr(grid, "SetStackGridItemCount"))
         grid.SetGridDimension((4, 3))
-        grid.SetStackGridItemCount(12)
+        scr.SetStackGridCount("/root/grid_tmpl", 12)
 
         sp = scr.GetBaseUIControl("/root/stack_tmpl").asStackPanel()
         sp.SetOrientation("horizontal")
@@ -1249,12 +1295,12 @@ class TestMockModSDKLifecycle(unittest.TestCase):
         self.assertTrue(doll.RenderSkeletonModel({"skeleton_model_name": "hero"}))
         self.assertTrue(doll.RenderBlockGeometryModel({"block_geometry_model_name": "geo"}))
 
-        # Animation callback (0 positional args per spec_03 §4.2)
+        # Animation callback (0 positional args per spec_03 §4.2) via real clientApi.RegisterUIAnimations
         anim_fired = []
-        lbl_base.RegisterUIAnimations = scr.RegisterUIAnimations
-        self.assertTrue(scr.RegisterUIAnimations({"namespace": "demo", "fade": {}}))
-        lbl_base.AddPropertyAnimation("demo.fade")
-        lbl_base.PlayPropertyAnimation("fade")
+        self.assertFalse(hasattr(scr, "RegisterUIAnimations"))
+        self.assertTrue(clientApi.RegisterUIAnimations({"namespace": "demo", "fade": {}}))
+        lbl_base.SetAnimation("alpha", "demo", "fade", autoPlay=True)
+        lbl_base.PlayAnimation("fade")
         lbl_base.SetAnimEndCallback("fade", lambda: anim_fired.append("done"))
         self.assertTrue(lbl_base.IsAnimEndCallbackRegistered("fade"))
         self.transport.pending_tick_events.append(
@@ -1560,7 +1606,7 @@ class TestMockModSDKLifecycle(unittest.TestCase):
         self.assertTrue(scr.RemoveChildControl(ephem))
         self.assertIsNone(scr.GetBaseUIControl("/root/ephem"))
 
-        # 4. SetGridDimension / SetStackGridItemCount purge descendant caches under grid
+        # 4. SetGridDimension / ScreenNode.SetStackGridCount purge descendant caches under grid
         grid_ctrl = scr.GetBaseUIControl("/root/grid_tmpl").asGrid()
         self.assertTrue(scr.Clone("/root/panel_tmpl", "/root/grid_tmpl", "cell_0", False, False))
         self.assertIsNotNone(scr.GetBaseUIControl("/root/grid_tmpl/cell_0"))
@@ -1570,7 +1616,7 @@ class TestMockModSDKLifecycle(unittest.TestCase):
         self.assertIn("/root/grid_tmpl", scr._control_cache)
 
         self.assertIsNotNone(scr.GetBaseUIControl("/root/grid_tmpl/cell_0"))
-        grid_ctrl.SetStackGridItemCount(4)
+        scr.SetStackGridCount("/root/grid_tmpl", 4)
         self.assertNotIn("/root/grid_tmpl/cell_0", scr._control_cache)
 
         # 5. NativeBridge fast typed get_position & get_visible via real compiled DLL
@@ -2039,16 +2085,14 @@ class TestMockModSDKLifecycle(unittest.TestCase):
         self.assertEqual(_count_op("set_layer"), 1)
         self.assertEqual(_count_op("set_sprite"), 1)
 
-        # 2. Subsequent GetPosition/GetSize/GetVisible/GetAlpha/GetLayer hit cache (0 FFI)!
+        # 2. Subsequent GetPosition/GetSize/GetVisible/GetLayer hit cache (0 FFI)!
         self.assertEqual(img_base.GetPosition(), (12.0, 34.0))
         self.assertEqual(img_base.GetSize(), (80.0, 40.0))
         self.assertFalse(img_base.GetVisible())
-        self.assertAlmostEqual(img_base.GetAlpha(), 0.65)
         self.assertEqual(img_base.GetLayer(), 7)
         self.assertEqual(_count_op("get_position"), 0)
         self.assertEqual(_count_op("get_size"), 0)
         self.assertEqual(_count_op("get_visible"), 0)
-        self.assertEqual(_count_op("get_alpha"), 0)
         self.assertEqual(_count_op("get_layer"), 0)
 
         # 3. Changing resizeChildren flag (True -> False) MUST NOT be deduped (sets lock flag in Rust!)
@@ -2325,6 +2369,11 @@ class TestMockModSDKLifecycle(unittest.TestCase):
                     '{"pressed":{"type":"image","texture":"textures/pyreact_ore/skin/btn","size":["100%","100%"]}},'
                     '{"trans":{"type":"image","texture":"textures/pyreact_ore/skin/transparent","size":["100%","100%"]}}'
                     ']}},'
+                    '{"gbtn":{"type":"button","is_handle_button_move_event":true,"anchor_from":"top_left","anchor_to":"top_left","offset":[90,10],"size":[60,24],"layer":5,"controls":['
+                    '{"default":{"type":"image","texture":"textures/pyreact_ore/skin/btn","size":["100%","100%"]}},'
+                    '{"hover":{"type":"image","texture":"textures/pyreact_ore/skin/hover_warm","size":["100%","100%"]}},'
+                    '{"pressed":{"type":"image","texture":"textures/pyreact_ore/skin/btn","size":["100%","100%"]}}'
+                    ']}},'
                     '{"preloader":{"type":"image","texture":"textures/pyreact_ore/skin/hover_warm","anchor_from":"top_left","anchor_to":"top_left","offset":[0,0],"size":[1,1],"alpha":0.002}},'
                     '{"sld":{"type":"slider","anchor_from":"top_left","anchor_to":"top_left","offset":[10,60],"size":[100,16],"slider_name":"vol","slider_direction":"horizontal"}}'
                     ']}}'
@@ -2344,38 +2393,93 @@ class TestMockModSDKLifecycle(unittest.TestCase):
                 api.RegisterUI("W1ANs", "w1a_scr", Wave1AScreen, "w1apy.scr")
                 scr = api.PushScreen("W1ANs", "w1a_scr", {})
 
-                # 1. ButtonUIControl.SetButtonTouchMoveCallback auto-enables HandleButtonMoveEvent
-                #    and emits exact TouchPosX/TouchPosY even outside button rect!
+                # 1. Strict Windows 3.11 parity (`spec_02_win311_delta`):
+                #    - Normal `btn` has NO `is_handle_button_move_event: true` -> NO GestureComponent!
+                #      - `SetHandleButtonMoveEvent` does NOT exist on ButtonUIControl.
+                #      - Dragging OUT while held clears `/pressed` -> `/default` with ZERO move_out / touch_move!
+                #      - Dragging BACK IN while held shows `/hover` (RAISED, NEVER `/pressed`)!
+                #      - Releasing inside fires `TouchUp`!
+                #    - Gesture `gbtn` (`is_handle_button_move_event: true`):
+                #      - In PC Mouse mode: emits ZERO `button_touch_move(4)` (`0x147549250` + `0x1475499b0`)!
+                #      - In Touch mode: emits `button_touch_move(4)` even outside rect with exact TouchPosX/Y!
                 move_events = []
+                move_out_events = []
                 up_events = []
                 cancel_events = []
+                hover_in_events = []
                 btn = scr.GetBaseUIControl("/btn").asButton()
+                self.assertFalse(hasattr(btn, "SetHandleButtonMoveEvent"))
                 btn.AddTouchEventParams({"isSwallow": True})
+                btn.AddHoverEventParams({"tag": "h1"})
                 btn.SetButtonTouchMoveCallback(move_events.append)
+                btn.SetButtonTouchMoveOutCallback(move_out_events.append)
                 btn.SetButtonTouchUpCallback(up_events.append)
                 btn.SetButtonTouchCancelCallback(cancel_events.append)
+                btn.SetButtonHoverInCallback(hover_in_events.append)
 
                 rsess.move_mouse(40.0, 40.0)
+                self.assertEqual(len(hover_in_events), 1)
+                self.assertEqual(hover_in_events[0]["AddHoverEventParams"], {"tag": "h1"})
                 rsess.mouse_down(40.0, 40.0)
-                # Move far outside button rect: phys (300, 200) -> logical (150, 100)
+                self.assertTrue(scr.GetBaseUIControl("/btn/pressed").GetVisible())
+                # Drag OUT while held -> skin pops UP to /default, ZERO move_out, ZERO touch_move!
                 rsess.move_mouse(300.0, 200.0)
-                self.assertEqual(len(move_events), 1)
-                self.assertEqual(move_events[0]["TouchEvent"], 4)
-                self.assertEqual(move_events[0]["ButtonState"], 1)
-                self.assertAlmostEqual(move_events[0]["TouchPosX"], 150.0, places=3)
-                self.assertAlmostEqual(move_events[0]["TouchPosY"], 100.0, places=3)
-                rsess.mouse_up(300.0, 200.0)
-                self.assertEqual(len(cancel_events), 1)
-
-                # Release inside button in PC mode restores /hover; in Touch mode clears to /default
+                self.assertEqual(move_events, [])
+                self.assertEqual(move_out_events, [])
+                self.assertTrue(scr.GetBaseUIControl("/btn/default").GetVisible())
+                self.assertFalse(scr.GetBaseUIControl("/btn/pressed").GetVisible())
+                # Drag BACK IN while held -> skin stays RAISED (/hover), NOT /pressed!
                 rsess.move_mouse(40.0, 40.0)
-                rsess.mouse_down(40.0, 40.0)
+                self.assertTrue(scr.GetBaseUIControl("/btn/hover").GetVisible())
+                self.assertFalse(scr.GetBaseUIControl("/btn/pressed").GetVisible())
+                # Release back inside -> TouchUp (NOT cancel)!
                 rsess.mouse_up(40.0, 40.0)
                 self.assertEqual(len(up_events), 1)
-                self.assertTrue(scr.GetBaseUIControl("/btn/hover").GetVisible())
+                self.assertEqual(len(cancel_events), 0)
+                self.assertEqual(up_events[0]["AddTouchEventParams"], {"isSwallow": True})
 
+                # Gesture button `gbtn`: PC Mouse mode MUST block TouchMove(4); Touch mode emits it!
+                # Meanwhile official ActorMotionComponent.GetMousePosition() MUST track live UI
+                # logical coords during PC held drag (and return None on non-PC platform != 0)!
+                g_moves = []
+                g_cancels = []
+                gbtn = scr.GetBaseUIControl("/gbtn").asButton()
+                gbtn.AddTouchEventParams({"isSwallow": True})
+                gbtn.SetButtonTouchMoveCallback(g_moves.append)
+                gbtn.SetButtonTouchCancelCallback(g_cancels.append)
+
+                pid = api.GetLocalPlayerId()
+                motion_comp = api.GetEngineCompFactory().CreateActorMotion(pid)
+                self.assertEqual(motion_comp.GetEntityId(), pid)
+
+                rsess.move_mouse(220.0, 40.0)   # inside gbtn logical [90..150, 10..34] -> phys [180..300, 20..68]
+                self.assertAlmostEqual(motion_comp.GetMousePosition()[0], 110.0, places=3)
+                self.assertAlmostEqual(motion_comp.GetMousePosition()[1], 20.0, places=3)
+                rsess.mouse_down(220.0, 40.0)
+                self.assertAlmostEqual(api.GetTouchPos()[0], 110.0, places=3)
+                self.assertAlmostEqual(api.GetTouchPos()[1], 20.0, places=3)
+                rsess.move_mouse(300.0, 200.0)
+                self.assertEqual(g_moves, [])   # PC Mouse mode double-blocks TouchMove(4)!
+                self.assertAlmostEqual(motion_comp.GetMousePosition()[0], 150.0, places=3)
+                self.assertAlmostEqual(motion_comp.GetMousePosition()[1], 100.0, places=3)
+                self.assertAlmostEqual(api.GetTouchPos()[0], 110.0, places=3)  # still press point!
+                rsess.context.platform = 1
+                self.assertIsNone(motion_comp.GetMousePosition())
+                rsess.context.platform = 0
+                rsess.mouse_up(300.0, 200.0)
+                self.assertEqual(len(g_cancels), 1)
+
+                # Switch to Touch mode: `gbtn` DOES emit TouchMove(4) outside rect, and `btn` clears hover!
                 rsess.set_viewport(640, 360, gui_scale=2.0, touch_mode=True)
                 self.assertFalse(scr.GetBaseUIControl("/btn/hover").GetVisible())
+                rsess.mouse_down(220.0, 40.0)
+                rsess.move_mouse(300.0, 200.0)  # logical (150, 100)
+                self.assertEqual(len(g_moves), 1)
+                self.assertEqual(g_moves[0]["TouchEvent"], 4)
+                self.assertEqual(g_moves[0]["ButtonState"], 1)
+                self.assertAlmostEqual(g_moves[0]["TouchPosX"], 150.0, places=3)
+                self.assertAlmostEqual(g_moves[0]["TouchPosY"], 100.0, places=3)
+                rsess.mouse_up(300.0, 200.0)
                 rsess.mouse_down(40.0, 40.0)
                 rsess.mouse_up(40.0, 40.0)
                 self.assertFalse(scr.GetBaseUIControl("/btn/hover").GetVisible())
@@ -2439,6 +2543,183 @@ class TestMockModSDKLifecycle(unittest.TestCase):
                 self.assertNotIn("/btn/trans", rect_paths)
         finally:
             shutil.rmtree(tmp_pack, ignore_errors=True)
+
+    def test_strict_netease_311_public_api_whitelist_and_button_gating(self):
+        """Every public attr on mock_modsdk controls & ScreenNode MUST exist in real NetEase 3.11."""
+        from mcui_headless.mock_modsdk import (
+            ActorMotionComponent,
+            BaseUIControl,
+            ButtonUIControl,
+            GridUIControl,
+            ImageUIControl,
+            InputPanelUIControl,
+            ItemRendererUIControl,
+            LabelUIControl,
+            NeteasePaperDollUIControl,
+            ScreenNode,
+            ScrollViewUIControl,
+            SliderUIControl,
+            StackPanelUIControl,
+            SwitchToggleUIControl,
+            TextEditBoxUIControl,
+        )
+
+        # Reflected directly from live NetEase 3.11.0.499929 (`docs/spec_02_win311_delta.md` §3.4)
+        base_whitelist = frozenset((
+            "FullPath", "GetAnchorFrom", "GetAnchorTo", "GetChildByName",
+            "GetChildByPath", "GetClipOffset", "GetClipsChildren",
+            "GetFullPosition", "GetFullSize", "GetGlobalPosition", "GetLayer",
+            "GetMaxSize", "GetMinSize", "GetPath", "GetPosition",
+            "GetPropertyBag", "GetSize", "GetVisible",
+            "IsAnimEndCallbackRegistered", "PauseAnimation", "PlayAnimation",
+            "RemoveAnimEndCallback", "RemoveAnimation", "SetAlpha",
+            "SetAnchorFrom", "SetAnchorTo", "SetAnimEndCallback",
+            "SetAnimation", "SetClipOffset", "SetClipsChildren",
+            "SetFullPosition", "SetFullSize", "SetGlobalPosition", "SetLayer",
+            "SetMaxSize", "SetMinSize", "SetPosition", "SetPropertyBag",
+            "SetSize", "SetTouchEnable", "SetVisible", "StopAnimation",
+            "SupportedAnimProperties", "asButton", "asGrid", "asImage",
+            "asInputPanel", "asItemRenderer", "asLabel", "asMiniMap",
+            "asNeteaseComboBox", "asNeteasePaperDoll", "asProgressBar",
+            "asScrollView", "asSelectionWheel", "asSlider", "asStackPanel",
+            "asSwitchToggle", "asTextEditBox", "getUISubClasses",
+            "resetAnimation",
+        ))
+        class_whitelists = {
+            BaseUIControl: base_whitelist,
+            ButtonUIControl: base_whitelist | frozenset((
+                "AddHoverEventParams", "AddTouchEventParams",
+                "OnButtonHoverCallback", "OnButtonTouchCallback",
+                "SetButtonHoverInCallback", "SetButtonHoverOutCallback",
+                "SetButtonScreenExitCallback", "SetButtonTouchCancelCallback",
+                "SetButtonTouchDownCallback", "SetButtonTouchMoveCallback",
+                "SetButtonTouchMoveInCallback", "SetButtonTouchMoveOutCallback",
+                "SetButtonTouchUpCallback",
+            )),
+            GridUIControl: base_whitelist | frozenset((
+                "GetGridItem", "SetGridDimension",
+            )),
+            ImageUIControl: base_whitelist | frozenset((
+                "GetClipDirection", "GetGlobalRotateAngle",
+                "GetGlobalRotatePoint", "GetRotateAngle", "GetRotatePivot",
+                "GetRotateRect", "Rotate", "RotateAround", "SetClipDirection",
+                "SetImageAdaptionType", "SetRotatePivot", "SetSprite",
+                "SetSpriteClipRatio", "SetSpriteColor", "SetSpriteGray",
+                "SetSpritePlatformFrame", "SetSpritePlatformHead",
+                "SetSpritePlatformHeadById", "SetSpriteUV", "SetSpriteUVSize",
+                "SetUiAnimFlipbookEndEventEnabled",
+            )),
+            InputPanelUIControl: base_whitelist | frozenset((
+                "GetIsModal", "GetIsSwallow", "GetOffsetDelta", "ResetDrag",
+                "SetIsModal", "SetIsSwallow", "SetOffsetDelta",
+            )),
+            ItemRendererUIControl: base_whitelist | frozenset((
+                "GetUiItem", "SetUiItem",
+            )),
+            LabelUIControl: base_whitelist | frozenset((
+                "DisableTextShadow", "EnableTextShadow", "GetText",
+                "GetTextAlignment", "GetTextColor", "GetTextLinePadding",
+                "IsTextShadowEnabled", "SetText", "SetTextAlignment",
+                "SetTextColor", "SetTextFont", "SetTextFontSize",
+                "SetTextLinePadding",
+            )),
+            NeteasePaperDollUIControl: base_whitelist | frozenset((
+                "GetModelId", "RenderBlockGeometryModel", "RenderEntity",
+                "RenderSkeletonModel",
+            )),
+            ScrollViewUIControl: base_whitelist | frozenset((
+                "GetScrollViewContentControl", "GetScrollViewContentPath",
+                "GetScrollViewPercentValue", "GetScrollViewPos",
+                "SetScrollViewPercentValue", "SetScrollViewPos",
+            )),
+            SliderUIControl: base_whitelist | frozenset((
+                "GetSliderValue", "SetSliderValue",
+            )),
+            StackPanelUIControl: base_whitelist | frozenset((
+                "GetOrientation", "SetOrientation",
+            )),
+            SwitchToggleUIControl: base_whitelist | frozenset((
+                "GetToggleState", "SetToggleState",
+            )),
+            TextEditBoxUIControl: base_whitelist | frozenset((
+                "GetEditText", "SetEditBoxReturnKeyType", "SetEditText",
+                "SetEditTextMaxLength",
+            )),
+            ScreenNode: frozenset((
+                "Clone", "Create", "Destroy", "GetAllChildrenPath",
+                "GetBaseUIControl", "GetChildrenName", "OnActive", "OnDeactive",
+                "RemoveChildControl", "SetIgnoreButtonHoverStyle", "SetRemove",
+                "SetScreenVisible", "SetStackGridCount", "Update",
+                "UpdateScreen",
+            )),
+            ActorMotionComponent: frozenset((
+                "BeginSprinting", "Destroy", "EndSprinting", "GetEntityId",
+                "GetInputVector", "GetKey", "GetMotion", "GetMousePosition",
+                "GetTag", "LockInputVector", "LockVerticalMove", "SetKey",
+                "SetMotion", "SetRotationSpeed", "SetSpeedInLiquid", "SetTag",
+                "UnLockVerticalMove", "UnlockInputVector", "inputMoveVector",
+                "mEntityId", "mIsPC", "motion",
+            )),
+        }
+
+        for cls, allowed in class_whitelists.iteritems():
+            public = set(a for a in dir(cls) if not a.startswith("_"))
+            illegal = sorted(public - allowed)
+            self.assertEqual(
+                illegal,
+                [],
+                "%s exposes non-NetEase-3.11 public attrs: %r" % (cls.__name__, illegal),
+            )
+
+        # Verify AddTouchEventParams / AddHoverEventParams / mIsPC / TouchMode gating
+        import mod.client.extraClientApi as clientApi
+        ScreenNodeCls = clientApi.GetScreenNodeCls()
+        clientApi.RegisterUI("GateNs", "gate_scr", ScreenNodeCls, "ns.gate_scr")
+        scr = clientApi.PushScreen("GateNs", "gate_scr", {})
+        btn = scr.GetBaseUIControl("/root/button_tmpl").asButton()
+
+        hits = []
+        btn.SetButtonTouchUpCallback(lambda a: hits.append(("up", a)))
+        btn.SetButtonHoverInCallback(lambda a: hits.append(("hover_in", a)))
+
+        # WITHOUT AddTouchEventParams / AddHoverEventParams -> ZERO callbacks fire!
+        self.transport.pending_input_events.extend([
+            {"kind": "button_touch_up", "screen_id": "gate_scr", "control_path": "/root/button_tmpl", "payload": {}},
+            {"kind": "button_hover_in", "screen_id": "gate_scr", "control_path": "/root/button_tmpl", "payload": {"isHoverIn": True}},
+        ])
+        self.session.mouse_up(10.0, 10.0)
+        self.assertEqual(hits, [])
+
+        # Non-PC platform (`platform != 0`): AddHoverEventParams returns False and never registers!
+        self.session.context.platform = 1
+        self.assertFalse(btn.AddHoverEventParams({"p": 1}))
+        self.transport.pending_input_events.append(
+            {"kind": "button_hover_in", "screen_id": "gate_scr", "control_path": "/root/button_tmpl", "payload": {"isHoverIn": True}}
+        )
+        self.session.move_mouse(10.0, 10.0)
+        self.assertEqual(hits, [])
+
+        # PC platform (`platform == 0`): AddHoverEventParams succeeds; suppressed in touch_mode, fires in Mouse mode!
+        self.session.context.platform = 0
+        self.assertTrue(btn.AddHoverEventParams({"p": 2}))
+        self.assertTrue(btn.AddTouchEventParams({"isSwallow": True}))
+
+        self.session.context.touch_mode = True
+        self.transport.pending_input_events.append(
+            {"kind": "button_hover_in", "screen_id": "gate_scr", "control_path": "/root/button_tmpl", "payload": {"isHoverIn": True}}
+        )
+        self.session.move_mouse(10.0, 10.0)
+        self.assertEqual(hits, [])
+
+        self.session.context.touch_mode = False
+        self.transport.pending_input_events.extend([
+            {"kind": "button_hover_in", "screen_id": "gate_scr", "control_path": "/root/button_tmpl", "payload": {"isHoverIn": True}},
+            {"kind": "button_touch_up", "screen_id": "gate_scr", "control_path": "/root/button_tmpl", "payload": {}},
+        ])
+        self.session.mouse_up(10.0, 10.0)
+        self.assertEqual([h[0] for h in hits], ["hover_in", "up"])
+        self.assertEqual(hits[0][1]["AddHoverEventParams"], {"p": 2})
+        self.assertEqual(hits[1][1]["AddTouchEventParams"], {"isSwallow": True})
 
 
 if __name__ == "__main__":

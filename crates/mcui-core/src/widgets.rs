@@ -551,6 +551,7 @@ pub struct FocusContainerComponent {
 #[derive(Debug, Clone, Default)]
 pub struct ScreenInputState {
     pub pointer_logical: [f32; 2],
+    pub last_touch_down_logical: [f32; 2],
     pub pointer_down: bool,
     pub active_button: i32,
     pub hovered_controls: Vec<ControlId>,
@@ -1769,7 +1770,19 @@ pub fn handle_pointer_move(
         }
     }
 
-    // 3. Active pressed button move / move-in / move-out tracking (`0x6fd1ce4`)
+    // 3. Active pressed button move / move-in / move-out tracking
+    //    Strict Windows 3.11 semantics (`spec_02_win311_delta` §2.1–§2.2):
+    //    - `ButtonComponent::receive` (`0x147989fc0`) Event 6 (Hover): dragging OUT while held
+    //      clears `mPressed = 0` (skin pops UP to `/default`); dragging BACK IN sets `mHovered = 1`
+    //      in Mouse mode while leaving `mPressed = 0` (skin stays RAISED `/hover`, NEVER `/pressed`!).
+    //    - `GestureComponent::receive` (`0x147549250`) Case 6 (Hover): `TouchMoveIn(5)` /
+    //      `TouchMoveOut(6)` ONLY fire when the control actually owns a `GestureComponent` with
+    //      `handle_button_move_event == true`!
+    //    - `GestureComponent::receive` (`0x147549250`) Case 7 + `checkMultiTouch` (`0x1475499b0`):
+    //      `TouchMove(4)` is DOUBLE-BLOCKED in PC Mouse mode (`enable_multi_touch == 0` AND
+    //      `currentTouchId == -1`); it ONLY fires in `InputMode::Touch` when `GestureComponent`
+    //      has `tracking && handle_button_move_event` and `|dx| > 0.001 || |dy| > 0.001`.
+    let mut gesture_hover_emitted_for: Option<ControlId> = None;
     if let Some(btn_id) = input_state.pressed_button {
         let inside = point_in_control(tree, btn_id, logical_pos)
             && passes_clipping_ancestor(tree, btn_id, logical_pos);
@@ -1780,31 +1793,47 @@ pub fn handle_pointer_move(
         let path = tree.get_path(btn_id);
 
         if inside != prev_inside {
-            if let Some(b) = tree.get_mut(btn_id).and_then(|c| c.button.as_mut()) {
-                b.pointer_inside_while_pressed = inside;
-                b.pressed = inside;
+            let has_gesture_move = tree
+                .get(btn_id)
+                .and_then(|c| c.gesture.as_ref())
+                .is_some_and(|g| g.handle_button_move_event);
+            if let Some(c) = tree.get_mut(btn_id) {
+                let hover_vis = inside && input_mode == InputMode::Mouse;
+                c.hovered = hover_vis;
+                if let Some(b) = c.button.as_mut() {
+                    b.pointer_inside_while_pressed = inside;
+                    if !inside {
+                        b.pressed = false;
+                        b.hovered = false;
+                    } else {
+                        // Never restore `b.pressed = true` on drag-back-in (`0x147989fc0`)!
+                        b.hovered = hover_vis && b.allow_hover_style;
+                    }
+                }
             }
             sync_button_visuals(tree, btn_id);
-            events.push(EngineEvent {
-                kind: if inside {
-                    "button_touch_move_in".to_string()
-                } else {
-                    "button_touch_move_out".to_string()
-                },
-                screen_id: screen_id.to_string(),
-                control_path: path.clone(),
-                payload: build_touch_payload(
-                    tree,
-                    btn_id,
-                    if inside { 1 } else { 2 },
-                    if inside { 5 } else { 6 },
-                    logical_pos,
-                ),
-            });
+            if has_gesture_move {
+                gesture_hover_emitted_for = Some(btn_id);
+                events.push(EngineEvent {
+                    kind: if inside {
+                        "button_touch_move_in".to_string()
+                    } else {
+                        "button_touch_move_out".to_string()
+                    },
+                    screen_id: screen_id.to_string(),
+                    control_path: path.clone(),
+                    payload: build_touch_payload(
+                        tree,
+                        btn_id,
+                        if inside { 5 } else { 6 },
+                        if inside { 5 } else { 6 },
+                        logical_pos,
+                    ),
+                });
+            }
         }
-        // GestureComponent::receive (`0x6fd1ce4`): while `mTracking == true`, emit `TouchMove`
-        // (`TouchEvent=4`, `ButtonState=1`) whenever `mHandleButtonMoveEvent == true` and
-        // `|x - last_x| > 0.001 || |y - last_y| > 0.001`, EVEN WHEN outside the button rect!
+        // GestureComponent::receive (`0x147549250` Case 7): update delta bag while tracking,
+        // and emit `TouchMove` (`TouchEvent=4`, `ButtonState=1`) ONLY in `InputMode::Touch`!
         let gesture_state = tree.get(btn_id).and_then(|c| {
             let g = c.gesture.as_ref()?;
             if !g.tracking {
@@ -1823,7 +1852,10 @@ pub fn handle_pointer_move(
                 c.property_bag
                     .insert("#gesture_delta_source".to_string(), json!(7));
             }
-            if handle_move && (dx.abs() > 0.001_f32 || dy.abs() > 0.001_f32) {
+            if input_mode == InputMode::Touch
+                && handle_move
+                && (dx.abs() > 0.001_f32 || dy.abs() > 0.001_f32)
+            {
                 if let Some(g) = tree.get_mut(btn_id).and_then(|c| c.gesture.as_mut()) {
                     g.last_pos = logical_pos;
                 }
@@ -1874,13 +1906,29 @@ pub fn handle_pointer_move(
         let old_hovered = std::mem::take(&mut input_state.hovered_controls);
         for &old_id in &old_hovered {
             if !new_hovered.contains(&old_id) {
-                set_control_hover(tree, old_id, false, screen_id, logical_pos, events);
+                set_control_hover(
+                    tree,
+                    old_id,
+                    false,
+                    screen_id,
+                    logical_pos,
+                    gesture_hover_emitted_for,
+                    events,
+                );
             }
         }
         // Hover enters
         for &new_id in &new_hovered {
             if !old_hovered.contains(&new_id) {
-                set_control_hover(tree, new_id, true, screen_id, logical_pos, events);
+                set_control_hover(
+                    tree,
+                    new_id,
+                    true,
+                    screen_id,
+                    logical_pos,
+                    gesture_hover_emitted_for,
+                    events,
+                );
             }
         }
         input_state.hovered_controls = new_hovered;
@@ -1893,6 +1941,7 @@ fn set_control_hover(
     hovered: bool,
     screen_id: &str,
     pos: [f32; 2],
+    skip_gesture_hover: Option<ControlId>,
     events: &mut Vec<EngineEvent>,
 ) {
     let Some(c) = tree.get_mut(id) else { return };
@@ -1901,10 +1950,17 @@ fn set_control_hover(
     let is_toggle = c.toggle.is_some();
     let is_slider = c.slider.is_some();
     let is_edit = c.text_edit.is_some();
+    let has_gesture_move = c
+        .gesture
+        .as_ref()
+        .is_some_and(|g| g.handle_button_move_event);
     let allow_hover = c.button.as_ref().is_none_or(|b| b.allow_hover_style);
     if let Some(b) = &mut c.button {
         if allow_hover {
             b.hovered = hovered;
+        }
+        if !hovered && b.pressed {
+            b.pressed = false;
         }
     }
     if let Some(t) = &mut c.toggle {
@@ -1932,8 +1988,46 @@ fn set_control_hover(
                 "button_hover_out".to_string()
             },
             screen_id: screen_id.to_string(),
-            control_path: path,
+            control_path: path.clone(),
             payload: build_hover_payload(tree, id, hovered, pos),
+        });
+        // `0x147549250` Case 6: `GestureComponent` with `handle_button_move_event == true`
+        // also emits `TouchMoveIn(5)` / `TouchMoveOut(6)` on Hover transitions (even before press)!
+        if has_gesture_move && skip_gesture_hover != Some(id) {
+            events.push(EngineEvent {
+                kind: if hovered {
+                    "button_touch_move_in".to_string()
+                } else {
+                    "button_touch_move_out".to_string()
+                },
+                screen_id: screen_id.to_string(),
+                control_path: path,
+                payload: build_touch_payload(
+                    tree,
+                    id,
+                    if hovered { 5 } else { 6 },
+                    if hovered { 5 } else { 6 },
+                    pos,
+                ),
+            });
+        }
+    } else if has_gesture_move && skip_gesture_hover != Some(id) {
+        let path = tree.get_path(id);
+        events.push(EngineEvent {
+            kind: if hovered {
+                "button_touch_move_in".to_string()
+            } else {
+                "button_touch_move_out".to_string()
+            },
+            screen_id: screen_id.to_string(),
+            control_path: path,
+            payload: build_touch_payload(
+                tree,
+                id,
+                if hovered { 5 } else { 6 },
+                if hovered { 5 } else { 6 },
+                pos,
+            ),
         });
     }
     if is_toggle {
@@ -1964,6 +2058,7 @@ pub fn handle_pointer_down(
     events: &mut Vec<EngineEvent>,
 ) {
     input_state.pointer_logical = logical_pos;
+    input_state.last_touch_down_logical = logical_pos;
     input_state.pointer_down = true;
     input_state.active_button = button;
 
@@ -2134,10 +2229,6 @@ pub fn handle_pointer_down(
                 .and_then(|c| c.button.as_ref())
                 .is_none_or(|b| b.consume_event)
                 || is_swallow;
-            let handles_move = tree
-                .get(id)
-                .and_then(|c| c.gesture.as_ref())
-                .is_some_and(|g| g.handle_button_move_event);
             if let Some(b) = tree.get_mut(id).and_then(|c| c.button.as_mut()) {
                 b.pressed = true;
                 b.pointer_inside_while_pressed = true;
@@ -2149,9 +2240,10 @@ pub fn handle_pointer_down(
             sync_button_visuals(tree, id);
             input_state.pressed_button = Some(id);
 
-            // If this normal button sits inside a scrollable ancestor in Touch / gesture mode,
-            // also arm the ancestor ScrollView so dragging > 5px scrolls and cancels the click (`0x6f3efcc`).
-            if input_state.active_scroll.is_none() && !handles_move {
+            // If this button sits inside a scrollable ancestor in Touch / gesture mode,
+            // also arm the ancestor ScrollView so dragging > 5px along its scroll axis
+            // scrolls and cancels the click (`0x6f3efcc`), matching the hit-order path above.
+            if input_state.active_scroll.is_none() {
                 let mut anc = tree.get(id).and_then(|c| c.parent);
                 while let Some(aid) = anc {
                     let can_touch_scroll = tree.get(aid).is_some_and(|ac| {

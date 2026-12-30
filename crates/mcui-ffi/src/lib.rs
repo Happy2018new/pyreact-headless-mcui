@@ -2736,7 +2736,7 @@ mod tests {
             assert!(!handle.is_null());
 
             let reg = CString::new(
-                r#"{"op":"register_ui_animations","json_str":"{\"namespace\":\"w1a\",\"scr\":{\"type\":\"screen\",\"controls\":[{\"btn\":{\"type\":\"button\",\"anchor_from\":\"top_left\",\"anchor_to\":\"top_left\",\"offset\":[10,10],\"size\":[40,20],\"controls\":[{\"bg\":{\"type\":\"image\",\"texture\":\"textures/ui/btn\",\"size\":[\"100%\",\"100%\"]}}]}}]}}","overwrite":true}"#,
+                r#"{"op":"register_ui_animations","json_str":"{\"namespace\":\"w1a\",\"scr\":{\"type\":\"screen\",\"controls\":[{\"btn\":{\"type\":\"button\",\"anchor_from\":\"top_left\",\"anchor_to\":\"top_left\",\"offset\":[10,10],\"size\":[40,20],\"controls\":[{\"bg\":{\"type\":\"image\",\"texture\":\"textures/ui/btn\",\"size\":[\"100%\",\"100%\"]}}]}},{\"gbtn\":{\"type\":\"button\",\"is_handle_button_move_event\":true,\"anchor_from\":\"top_left\",\"anchor_to\":\"top_left\",\"offset\":[60,10],\"size\":[40,20]}}]}}","overwrite":true}"#,
             )
             .unwrap();
             mcui_free_string(mcui_engine_call(handle, reg.as_ptr()));
@@ -2748,8 +2748,15 @@ mod tests {
 
             let sid = CString::new("s0").unwrap();
             let btn = CString::new("/btn").unwrap();
+            let gbtn = CString::new("/gbtn").unwrap();
+            // Strict Windows 3.11 (`0x14b597c20`): button without `is_handle_button_move_event: true`
+            // has NO GestureComponent -> returns 0; button WITH GestureComponent returns 1!
             assert_eq!(
                 mcui_set_handle_button_move_event(handle, sid.as_ptr(), btn.as_ptr(), 1),
+                0
+            );
+            assert_eq!(
+                mcui_set_handle_button_move_event(handle, sid.as_ptr(), gbtn.as_ptr(), 1),
                 1
             );
             assert_eq!(mcui_set_cold_texture_audit(handle, 1), 1);

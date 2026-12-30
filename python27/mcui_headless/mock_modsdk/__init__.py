@@ -6,20 +6,26 @@ import types
 
 from .binder import ViewBinder, ViewRequest
 from .client_system import ClientSystem, EventBus
-from .components import CustomAudioComponent, EngineCompFactory, GameComponent
+from .components import (
+    ActorMotionComponent,
+    CustomAudioComponent,
+    EngineCompFactory,
+    GameComponent,
+)
 from .controls import (
     BaseUIControl,
     ButtonUIControl,
     GridUIControl,
     ImageUIControl,
+    InputPanelUIControl,
     ItemRendererUIControl,
     LabelUIControl,
     NeteasePaperDollUIControl,
     ScrollViewUIControl,
     SliderUIControl,
     StackPanelUIControl,
+    SwitchToggleUIControl,
     TextEditBoxUIControl,
-    ToggleUIControl,
 )
 from .extra_client_api import (
     ENGINE_NAMESPACE,
@@ -129,6 +135,7 @@ __all__ = [
     "EngineCompFactory",
     "GameComponent",
     "CustomAudioComponent",
+    "ActorMotionComponent",
     "ViewBinder",
     "ViewRequest",
     "Mod",
@@ -141,7 +148,8 @@ __all__ = [
     "TextEditBoxUIControl",
     "SliderUIControl",
     "ScrollViewUIControl",
-    "ToggleUIControl",
+    "SwitchToggleUIControl",
+    "InputPanelUIControl",
     "GridUIControl",
     "StackPanelUIControl",
     "ItemRendererUIControl",

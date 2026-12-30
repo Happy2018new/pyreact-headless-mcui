@@ -3,7 +3,7 @@
 
 import types
 
-from ..compat import to_utf8_str
+from ..compat import to_json_utf8, to_utf8_str
 from .binder import ViewBinder, ViewRequest
 from .client_system import ClientSystem, EventBus
 from .components import EngineCompFactory
@@ -83,13 +83,14 @@ class ModSDKContext(object):
     """Holds all runtime ModSDK state for a single ``HeadlessSession``."""
 
     def __init__(self, bridge, platform=0, touch_mode=False, fps=60.0,
-                 level_id="headless_level"):
+                 level_id="headless_level", local_player_id="-1"):
         self.bridge = bridge
         self.event_bus = EventBus()
         self.platform = int(platform)
         self.touch_mode = bool(touch_mode)
         self.fps = float(fps)
         self.level_id = to_utf8_str(level_id)
+        self.local_player_id = to_utf8_str(local_player_id)
         self.clipboard = ""
         self.hud_hidden = False
 
@@ -478,6 +479,15 @@ def build_extra_client_api_module(get_context):
     def GetLevelId():
         return _ctx().level_id
 
+    def GetLocalPlayerId():
+        return _ctx().local_player_id
+
+    def GetTouchPos():
+        pos = _ctx().bridge.call("get_touch_pos")
+        if isinstance(pos, (list, tuple)) and len(pos) >= 2:
+            return (float(pos[0]), float(pos[1]))
+        return (0.0, 0.0)
+
     def GetEngineCompFactory():
         return EngineCompFactory(_ctx())
 
@@ -519,6 +529,19 @@ def build_extra_client_api_module(get_context):
         _ctx().hud_hidden = bool(hide)
         return True
 
+    def RegisterUIAnimations(data, override=True):
+        if isinstance(data, dict):
+            json_str = to_json_utf8(data)
+        else:
+            json_str = to_utf8_str(data)
+        return bool(
+            _ctx().bridge.call(
+                "register_ui_animations",
+                json_str=json_str,
+                overwrite=bool(override),
+            )
+        )
+
     exports = {
         "GetScreenNodeCls": GetScreenNodeCls,
         "GetViewBinderCls": GetViewBinderCls,
@@ -527,6 +550,8 @@ def build_extra_client_api_module(get_context):
         "GetEngineNamespace": GetEngineNamespace,
         "GetEngineSystemName": GetEngineSystemName,
         "GetLevelId": GetLevelId,
+        "GetLocalPlayerId": GetLocalPlayerId,
+        "GetTouchPos": GetTouchPos,
         "GetEngineCompFactory": GetEngineCompFactory,
         "RegisterUI": RegisterUI,
         "CreateUI": CreateUI,
@@ -540,6 +565,7 @@ def build_extra_client_api_module(get_context):
         "GetPlatform": GetPlatform,
         "IsTouchWithMouse": IsTouchWithMouse,
         "HideHudGUI": HideHudGUI,
+        "RegisterUIAnimations": RegisterUIAnimations,
     }
     for name, fn in exports.iteritems():
         setattr(mod_api, name, fn)

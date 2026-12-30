@@ -2600,6 +2600,9 @@ mod tests {
 
     #[test]
     fn test_button_gesture_touch_move_outside_rect_and_hover_restore() {
+        // Strict Windows 3.11 parity (`spec_02_win311_delta` §1–§2):
+        // - `btn`: normal button WITHOUT `"is_handle_button_move_event": true` -> NO GestureComponent!
+        // - `gbtn`: button WITH `"is_handle_button_move_event": true` -> owns GestureComponent!
         let ui = r#"{
             "namespace": "btn_re",
             "scr": {
@@ -2618,58 +2621,142 @@ mod tests {
                                 { "pressed": { "type": "image", "texture": "", "size": ["100%", "100%"] } }
                             ]
                         }
+                    },
+                    {
+                        "gbtn": {
+                            "type": "button",
+                            "is_handle_button_move_event": true,
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "offset": [60, 10],
+                            "size": [40, 20],
+                            "controls": [
+                                { "default": { "type": "image", "texture": "", "size": ["100%", "100%"] } },
+                                { "hover": { "type": "image", "texture": "", "size": ["100%", "100%"] } },
+                                { "pressed": { "type": "image", "texture": "", "size": ["100%", "100%"] } }
+                            ]
+                        }
                     }
                 ]
             }
         }"#;
         let mut eng = engine_with_ui(ui, "btn_re.scr");
 
-        // 1. Default handle_button_move_event == false: moving while pressed does NOT emit button_touch_move
+        // 1. Normal button (`btn`): NO GestureComponent (`0x1471d2370`), so
+        //    `set_handle_button_move_event` returns `false` (`0x14b597c20`)!
+        assert_eq!(
+            eng.handle_rpc_value(&json!({
+                "op": "set_handle_button_move_event",
+                "screen_id": "main",
+                "path": "/btn",
+                "enabled": true
+            }))
+            .unwrap(),
+            json!(false)
+        );
+
+        // Press `btn`, drag OUT while held, drag BACK IN while held, then release INSIDE:
+        // - Drag OUT: `0x147989fc0` clears `mPressed = 0` -> skin pops UP to `/default`,
+        //   AND emits ZERO `button_touch_move_out` (only `button_hover_out`)!
+        // - Drag BACK IN while held: `0x147989fc0` sets `mHovered = 1` WITHOUT restoring
+        //   `mPressed = 1` -> skin stays RAISED `/hover` (NEVER `/pressed`!), ZERO `button_touch_move_in`!
+        // - Release INSIDE: `0x14754e8d0` emits `button_touch_up` (NOT cancel) and keeps `/hover`!
         eng.handle_rpc_value(&json!({"op": "inject_pointer_move", "phys_x": 40.0, "phys_y": 40.0}))
             .unwrap();
         eng.handle_rpc_value(
             &json!({"op": "inject_pointer_down", "phys_x": 40.0, "phys_y": 40.0, "button": 0}),
         )
         .unwrap();
-        let mv_off = eng
-            .handle_rpc_value(&json!({"op": "inject_pointer_move", "phys_x": 50.0, "phys_y": 40.0}))
+        assert_eq!(eng.fast_get_visible("main", "/btn/pressed"), Some(true));
+
+        let drag_out = eng
+            .handle_rpc_value(&json!({"op": "inject_pointer_move", "phys_x": 240.0, "phys_y": 160.0}))
             .unwrap();
-        assert!(
-            !mv_off["events"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|e| e["kind"] == "button_touch_move")
-        );
-        // Release inside button in Mouse mode restores hover visual!
-        let up_pc = eng
+        let out_evs = drag_out["events"].as_array().unwrap();
+        assert!(!out_evs.iter().any(|e| e["kind"] == "button_touch_move_out"));
+        assert!(!out_evs.iter().any(|e| e["kind"] == "button_touch_move"));
+        assert!(out_evs.iter().any(|e| e["kind"] == "button_hover_out"));
+        assert_eq!(eng.fast_get_visible("main", "/btn/default"), Some(true));
+        assert_eq!(eng.fast_get_visible("main", "/btn/pressed"), Some(false));
+
+        let drag_back = eng
+            .handle_rpc_value(&json!({"op": "inject_pointer_move", "phys_x": 40.0, "phys_y": 40.0}))
+            .unwrap();
+        let back_evs = drag_back["events"].as_array().unwrap();
+        assert!(!back_evs.iter().any(|e| e["kind"] == "button_touch_move_in"));
+        assert!(back_evs.iter().any(|e| e["kind"] == "button_hover_in"));
+        assert_eq!(eng.fast_get_visible("main", "/btn/hover"), Some(true));
+        assert_eq!(eng.fast_get_visible("main", "/btn/pressed"), Some(false));
+
+        let up_back = eng
             .handle_rpc_value(
-                &json!({"op": "inject_pointer_up", "phys_x": 50.0, "phys_y": 40.0, "button": 0}),
+                &json!({"op": "inject_pointer_up", "phys_x": 40.0, "phys_y": 40.0, "button": 0}),
             )
             .unwrap();
-        assert_eq!(up_pc["events"][0]["kind"], json!("button_touch_up"));
+        assert_eq!(up_back["events"][0]["kind"], json!("button_touch_up"));
         assert_eq!(eng.fast_get_visible("main", "/btn/hover"), Some(true));
-        assert_eq!(eng.fast_get_visible("main", "/btn/default"), Some(false));
 
-        // 2. Enable handle_button_move_event via RPC -> emits button_touch_move EVEN OUTSIDE button rect!
-        let set_res = eng
-            .handle_rpc_value(&json!({
-                "op": "set_handle_button_move_event",
-                "screen_id": "main",
-                "path": "/btn",
-                "enabled": true
-            }))
+        // 2. Gesture-enabled button (`gbtn`, `"is_handle_button_move_event": true`):
+        //    In PC Mouse mode (`0x147549250` + `0x1475499b0`):
+        //    - Passive hover enter emits BOTH `button_hover_in` AND `button_touch_move_in` (`Case 6`)!
+        //    - Dragging while held emits ZERO `button_touch_move` (`TouchEvent=4` double-blocked in PC Mouse)!
+        //    - Dragging OUT emits `button_touch_move_out` ONCE (no duplicate from hover pass)!
+        let hover_g = eng
+            .handle_rpc_value(&json!({"op": "inject_pointer_move", "phys_x": 150.0, "phys_y": 40.0}))
             .unwrap();
-        assert_eq!(set_res, json!(true));
+        let hg_evs = hover_g["events"].as_array().unwrap();
+        assert!(hg_evs.iter().any(|e| e["kind"] == "button_hover_in" && e["control_path"] == "/gbtn"));
+        assert_eq!(
+            hg_evs
+                .iter()
+                .filter(|e| e["kind"] == "button_touch_move_in" && e["control_path"] == "/gbtn")
+                .count(),
+            1
+        );
 
         eng.handle_rpc_value(
-            &json!({"op": "inject_pointer_down", "phys_x": 40.0, "phys_y": 40.0, "button": 0}),
+            &json!({"op": "inject_pointer_down", "phys_x": 150.0, "phys_y": 40.0, "button": 0}),
+        )
+        .unwrap();
+        let pc_drag = eng
+            .handle_rpc_value(&json!({"op": "inject_pointer_move", "phys_x": 240.0, "phys_y": 160.0}))
+            .unwrap();
+        let pc_evs = pc_drag["events"].as_array().unwrap();
+        assert!(
+            !pc_evs.iter().any(|e| e["kind"] == "button_touch_move"),
+            "PC Mouse mode MUST NEVER emit button_touch_move(4) (`0x147549250` + `0x1475499b0`)"
+        );
+        assert_eq!(
+            pc_evs
+                .iter()
+                .filter(|e| e["kind"] == "button_touch_move_out" && e["control_path"] == "/gbtn")
+                .count(),
+            1
+        );
+        let pc_up_out = eng
+            .handle_rpc_value(
+                &json!({"op": "inject_pointer_up", "phys_x": 240.0, "phys_y": 160.0, "button": 0}),
+            )
+            .unwrap();
+        assert_eq!(pc_up_out["events"][0]["kind"], json!("button_touch_cancel"));
+
+        // 3. Touch mode (`touch_mode: true`):
+        //    - `gbtn` DOES emit `button_touch_move(4)` even outside rect (threshold > 0.001 logical)!
+        //    - `btn` (no GestureComponent) STILL emits ZERO `button_touch_move(4)` & ZERO `move_out`!
+        //    - Releasing inside `btn` returns to `/default` (no sticky hover in Touch mode)!
+        eng.handle_rpc_value(
+            &json!({"op": "set_viewport", "phys_width": 640, "phys_height": 360, "gui_scale": 2.0, "touch_mode": true}),
+        )
+        .unwrap();
+
+        eng.handle_rpc_value(
+            &json!({"op": "inject_pointer_down", "phys_x": 150.0, "phys_y": 40.0, "button": 0}),
         )
         .unwrap();
         // Sub-threshold move (<= 0.001 logical) MUST NOT emit button_touch_move
         let mv_tiny = eng
             .handle_rpc_value(
-                &json!({"op": "inject_pointer_move", "phys_x": 40.001, "phys_y": 40.0}),
+                &json!({"op": "inject_pointer_move", "phys_x": 150.001, "phys_y": 40.0}),
             )
             .unwrap();
         assert!(
@@ -2679,8 +2766,8 @@ mod tests {
                 .iter()
                 .any(|e| e["kind"] == "button_touch_move")
         );
-        // Move far outside button rect (logical 120.0, 80.0 => phys 240.0, 160.0):
-        // emits button_touch_move_out AND button_touch_move with exact TouchPosX/Y, TouchEvent=4, ButtonState=1!
+        // Move far outside rect (logical 120.0, 80.0 => phys 240.0, 160.0) in Touch mode:
+        // emits `button_touch_move_out` AND `button_touch_move` (`TouchEvent=4`, `ButtonState=1`)!
         let mv_out = eng
             .handle_rpc_value(&json!({"op": "inject_pointer_move", "phys_x": 240.0, "phys_y": 160.0}))
             .unwrap();
@@ -2689,13 +2776,12 @@ mod tests {
         let move_ev = evs
             .iter()
             .find(|e| e["kind"] == "button_touch_move")
-            .expect("button_touch_move must fire outside button rect while tracking");
+            .expect("Touch mode button_touch_move must fire outside rect while tracking");
         assert_eq!(move_ev["payload"]["TouchEvent"], json!(4));
         assert_eq!(move_ev["payload"]["ButtonState"], json!(1));
         assert!((move_ev["payload"]["TouchPosX"].as_f64().unwrap() - 120.0).abs() < 1e-4);
         assert!((move_ev["payload"]["TouchPosY"].as_f64().unwrap() - 80.0).abs() < 1e-4);
 
-        // Continue moving outside button rect -> keeps emitting button_touch_move!
         let mv_out2 = eng
             .handle_rpc_value(&json!({"op": "inject_pointer_move", "phys_x": 260.0, "phys_y": 170.0}))
             .unwrap();
@@ -2704,24 +2790,33 @@ mod tests {
             .unwrap()
             .iter()
             .find(|e| e["kind"] == "button_touch_move")
-            .expect("second outside button_touch_move");
+            .expect("second outside Touch button_touch_move");
         assert!((move_ev2["payload"]["TouchPosX"].as_f64().unwrap() - 130.0).abs() < 1e-4);
         assert!((move_ev2["payload"]["TouchPosY"].as_f64().unwrap() - 85.0).abs() < 1e-4);
 
-        // Release outside -> button_touch_cancel and default visual
         let up_cancel = eng
             .handle_rpc_value(
                 &json!({"op": "inject_pointer_up", "phys_x": 260.0, "phys_y": 170.0, "button": 0}),
             )
             .unwrap();
         assert_eq!(up_cancel["events"][0]["kind"], json!("button_touch_cancel"));
-        assert_eq!(eng.fast_get_visible("main", "/btn/default"), Some(true));
+        assert_eq!(eng.fast_get_visible("main", "/gbtn/default"), Some(true));
 
-        // 3. Touch mode: releasing inside button MUST clear hover (returns to /default, NOT /hover)!
+        // Normal `btn` in Touch mode: drag out clears pressed to `/default` with zero move events; tap returns `/default`
         eng.handle_rpc_value(
-            &json!({"op": "set_viewport", "phys_width": 640, "phys_height": 360, "gui_scale": 2.0, "touch_mode": true}),
+            &json!({"op": "inject_pointer_down", "phys_x": 40.0, "phys_y": 40.0, "button": 0}),
         )
         .unwrap();
+        let btn_t_out = eng
+            .handle_rpc_value(&json!({"op": "inject_pointer_move", "phys_x": 240.0, "phys_y": 160.0}))
+            .unwrap();
+        assert_eq!(btn_t_out["events"], json!([]));
+        assert_eq!(eng.fast_get_visible("main", "/btn/default"), Some(true));
+        eng.handle_rpc_value(
+            &json!({"op": "inject_pointer_up", "phys_x": 240.0, "phys_y": 160.0, "button": 0}),
+        )
+        .unwrap();
+
         eng.handle_rpc_value(
             &json!({"op": "inject_pointer_down", "phys_x": 40.0, "phys_y": 40.0, "button": 0}),
         )

@@ -26,7 +26,7 @@ from .binder import ViewBinder
 from .controls import BaseUIControl
 
 
-_BUTTON_EVENT_KINDS = frozenset(
+_BUTTON_TOUCH_EVENT_KINDS = frozenset(
     (
         "button_touch_up",
         "button_touch_down",
@@ -34,10 +34,18 @@ _BUTTON_EVENT_KINDS = frozenset(
         "button_touch_move_in",
         "button_touch_move_out",
         "button_touch_cancel",
+        "button_screen_exit",
+    )
+)
+
+_BUTTON_HOVER_EVENT_KINDS = frozenset(
+    (
         "button_hover_in",
         "button_hover_out",
     )
 )
+
+_BUTTON_EVENT_KINDS = _BUTTON_TOUCH_EVENT_KINDS | _BUTTON_HOVER_EVENT_KINDS
 
 
 class ScreenNode(object):
@@ -73,6 +81,8 @@ class ScreenNode(object):
         self._control_cache = {}
         self._control_type_cache = {}
         self._button_callbacks = {}  # (path, kind) -> callback
+        self._button_touch_params = {}  # path -> args (AddTouchEventParams registered)
+        self._button_hover_params = {}  # path -> args (AddHoverEventParams registered on PC)
         self._anim_callbacks = {}  # (path, anim_name) -> callback
         self._view_binders = []  # [{"func", "flags", "name", "screen_name"}]
         self._full_size_cache = {}
@@ -309,6 +319,8 @@ class ScreenNode(object):
         full_pos = self._full_pos_cache
         btn_cbs = self._button_callbacks
         btn_kinds = self._button_cb_kinds
+        btn_touch_params = self._button_touch_params
+        btn_hover_params = self._button_hover_params
         anim_cbs = self._anim_callbacks
         anim_names = self._anim_cb_names
 
@@ -341,6 +353,8 @@ class ScreenNode(object):
             if kinds:
                 for k in kinds:
                     btn_cbs.pop((p, k), None)
+            btn_touch_params.pop(p, None)
+            btn_hover_params.pop(p, None)
             anames = anim_names.pop(p, None)
             if anames:
                 for a in anames:
@@ -396,18 +410,55 @@ class ScreenNode(object):
             )
         )
 
-    def RegisterUIAnimations(self, jsonData, overwrite=True):
+    def GetChildrenName(self, parentPath):
+        if self._bridge is None:
+            return []
+        norm = normalize_control_path(parentPath)
+        names = self._bridge.call(
+            "get_children_names",
+            screen_id=self._screen_id,
+            path=norm,
+        )
+        if not names:
+            return []
+        return [to_utf8_str(n) for n in names]
+
+    def GetAllChildrenPath(self, parentPath):
+        if self._bridge is None:
+            return []
+        norm = normalize_control_path(parentPath)
+        paths = self._bridge.call(
+            "get_all_children_path",
+            screen_id=self._screen_id,
+            path=norm,
+        )
+        if not paths:
+            return []
+        return [to_utf8_str(p) for p in paths]
+
+    def SetStackGridCount(self, componentPath, count):
         if self._bridge is None:
             return False
-        if isinstance(jsonData, dict):
-            json_str = to_json_utf8(jsonData)
-        else:
-            json_str = to_utf8_str(jsonData)
+        norm = normalize_control_path(componentPath)
+        self._invalidate_geometry_caches()
+        self._purge_descendant_caches(norm)
         return bool(
             self._bridge.call(
-                "register_ui_animations",
-                json_str=json_str,
-                overwrite=bool(overwrite),
+                "set_stack_grid_item_count",
+                screen_id=self._screen_id,
+                path=norm,
+                count=int(count),
+            )
+        )
+
+    def SetIgnoreButtonHoverStyle(self, ignore):
+        if self._bridge is None:
+            return False
+        return bool(
+            self._bridge.call(
+                "set_ignore_button_hover_style",
+                screen_id=self._screen_id,
+                ignore=bool(ignore),
             )
         )
 
@@ -458,6 +509,16 @@ class ScreenNode(object):
         self._view_binders = kept
 
     # ---- Internal callback registration ----
+
+    def _register_button_touch_params(self, path, args):
+        norm = normalize_control_path(path)
+        self._track_path(norm)
+        self._button_touch_params[norm] = args
+
+    def _register_button_hover_params(self, path, args):
+        norm = normalize_control_path(path)
+        self._track_path(norm)
+        self._button_hover_params[norm] = args
 
     def _register_button_callback(self, path, kind, callback):
         norm = normalize_control_path(path)
@@ -543,10 +604,32 @@ class ScreenNode(object):
             args = dict(payload)
             args.setdefault("ButtonPath", control_path)
             dispatched = False
-            cb = self._button_callbacks.get((control_path, kind))
-            if callable(cb):
-                cb(args)
-                dispatched = True
+            if kind in _BUTTON_HOVER_EVENT_KINDS:
+                # Real NetEase 3.11 `OnButtonHoverCallback` checks:
+                # 1. `AddHoverEventParams()` was registered on PC (`platform == 0`)
+                # 2. Current `OptionId.INPUT_MODE != 1` (Touch mode suppresses hover!)
+                is_touch = (
+                    self._context is not None and bool(self._context.touch_mode)
+                )
+                if (not is_touch) and (control_path in self._button_hover_params):
+                    cb = self._button_callbacks.get((control_path, kind))
+                    if callable(cb):
+                        args["AddHoverEventParams"] = self._button_hover_params[
+                            control_path
+                        ]
+                        cb(args)
+                        dispatched = True
+            else:
+                # Real NetEase 3.11 `OnButtonTouchCallback` only fires if
+                # `AddTouchEventParams()` was called on this button!
+                if control_path in self._button_touch_params:
+                    cb = self._button_callbacks.get((control_path, kind))
+                    if callable(cb):
+                        args["AddTouchEventParams"] = self._button_touch_params[
+                            control_path
+                        ]
+                        cb(args)
+                        dispatched = True
             # Also notify ViewBinder button handlers if registered
             bflag = None
             if kind == "button_touch_up":
@@ -620,6 +703,8 @@ class ScreenNode(object):
         self._control_type_cache.clear()
         self._button_callbacks.clear()
         self._button_cb_kinds.clear()
+        self._button_touch_params.clear()
+        self._button_hover_params.clear()
         self._anim_callbacks.clear()
         self._anim_cb_names.clear()
         del self._view_binders[:]

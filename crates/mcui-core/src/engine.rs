@@ -3,6 +3,7 @@
 //! interactive widgets, `UIAnimationController`, `SoundEventRecorder`, and JSON-RPC dispatch).
 
 use std::collections::hash_map::DefaultHasher;
+use std::collections::HashSet;
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -10,16 +11,19 @@ use std::path::{Path, PathBuf};
 use indexmap::IndexMap;
 use mcui_font::{FontAssetProvider, FontEngine, TextAlignment};
 use mcui_json::{
-    default_env_vars, LangTable, ResourcePackStack, SoundDefinitions, UiRegistry,
+    default_env_vars, parse_texture_sidecar, LangTable, ResourcePackStack, SoundDefinitions,
+    TextureSidecar, UiRegistry,
 };
 use mcui_render::{
     compute_batches_dirty_rect, compute_diff, compute_display_list_dirty_rect,
     display_list_has_overlay, explain_pixel, find_overlay_batch_split, rasterize_batches_into,
     rasterize_batches_into_region, rasterize_into, rasterize_into_region, render_diff_montage,
     ClipDirection, ControlBbox, DiffConfig, DisplayList, ExcludedRect, Framebuffer, GlyphAtlas,
-    GpuQuad, GuiData, NineSliceMode, PixelHitKind, RenderBatch, TextureId, TextureStore,
-    OVERLAY_LAYER_THRESHOLD, TEX_ID_GLYPH_ATLAS, TEX_ID_STATIC_BASE, TEX_ID_WHITE, WHITE_1X1_RGBA,
+    GpuQuad, GuiData, NineSliceMode, PixelHitKind, RenderBatch, StaticAtlas, TextureId,
+    TextureImage, TextureStore, OVERLAY_LAYER_THRESHOLD, TEX_ID_GLYPH_ATLAS, TEX_ID_STATIC_ATLAS,
+    TEX_ID_STATIC_BASE, TEX_ID_WHITE, WHITE_1X1_RGBA,
 };
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -32,7 +36,9 @@ use crate::layout::{
     build_modsdk_full_axis, measure_text_control, process_layout, refresh_grid_items, Anchor,
     LayoutAxisExpr, LayoutAxisPair, DEFAULT_MAX_BOUND, DEFAULT_MIN_BOUND,
 };
-use crate::render_bridge::{build_display_list, export_screens_to_mudl, TextureCache};
+use crate::render_bridge::{
+    build_display_list, export_screens_to_mudl, CachedTextureEntry, TextureCache,
+};
 use crate::widgets::{
     handle_key, handle_pointer_down, handle_pointer_move, handle_pointer_up, handle_wheel,
     reset_button_visual_to_default, resolve_scroll_parts, scroll_view_axis,
@@ -354,15 +360,30 @@ pub struct UiEngine {
     pub backdrop_batches: Vec<RenderBatch>,
     pub backdrop_cache_key: Option<(RenderStateKey, u64)>,
     pub backdrop_cache_hits: u64,
-    /// Dynamic shelf-packed RGBA8 glyph atlas (`tex_id = 1`) for binary `MUDL` export.
+    /// Dynamic shelf-packed RGBA8 glyph atlas (`tex_id = 1`) for binary `MUDL` v2 export.
     pub glyph_atlas: GlyphAtlas,
-    /// Reusable quad staging buffer for zero-allocation `MUDL` export.
+    /// Dynamic shelf-packed RGBA8 small-texture / movable-type atlas (`tex_id = 2`).
+    pub static_atlas: StaticAtlas,
+    /// Reusable quad staging buffer for zero-allocation `MUDL` v2 export.
     mudl_quads: Vec<GpuQuad>,
-    /// Reusable binary `MUDL` v1 output buffer.
+    /// Reusable binary `MUDL` v2 output buffer.
     pub last_mudl_buf: Vec<u8>,
     /// Default `no_text` toggle respected by `mcui_export_display_list`.
     pub no_text: bool,
 }
+
+/// Default UI texture subdirectories scanned by [`UiEngine::prewarm_textures`] when `dirs` is empty.
+pub const DEFAULT_PREWARM_DIRS: &[&str] = &[
+    "textures/pyreact_ore/skin",
+    "textures/pyreact_ore/hbui",
+    "textures/pyreact_ore/vanilla",
+    "textures/pyreact_ore/cover",
+    "textures/pyreact_ore/gradients",
+    "textures/pyreact_ore/protocol_fallbacks",
+    "textures/pyreact_ore/type",
+    "textures/hbui",
+    "textures/ui",
+];
 
 impl UiEngine {
     /// Construct a new `UiEngine` from an [`EngineConfig`].
@@ -431,6 +452,7 @@ impl UiEngine {
             backdrop_cache_key: None,
             backdrop_cache_hits: 0,
             glyph_atlas: GlyphAtlas::new(),
+            static_atlas: StaticAtlas::new(),
             mudl_quads: Vec::new(),
             last_mudl_buf: Vec::new(),
             no_text: false,
@@ -479,6 +501,7 @@ impl UiEngine {
             backdrop_cache_key: None,
             backdrop_cache_hits: 0,
             glyph_atlas: GlyphAtlas::new(),
+            static_atlas: StaticAtlas::new(),
             mudl_quads: Vec::new(),
             last_mudl_buf: Vec::new(),
             no_text: false,
@@ -959,7 +982,230 @@ impl UiEngine {
         (dl, bboxes, stats.sprite_cmds, stats.glyph_cmds)
     }
 
-    /// Export the current visible screen stack directly into the binary `MUDL` v1 quad list
+    /// Parallel-decode and cache all `.png` files under requested texture subdirectories
+    /// across `self.packs` (in priority order, higher-priority packs winning on duplicate keys)
+    /// using `rayon`.
+    ///
+    /// Registers every decoded image into BOTH `self.textures` (under normalized logical key,
+    /// `<logical_key>.png`, and exact disk path) and `self.texture_cache` (with parsed sibling
+    /// 9-slice `.json` sidecar) so later `resolve_and_load` / `get_or_load` calls hit RAM in 0 ms.
+    ///
+    /// When `dirs` is empty, scans [`DEFAULT_PREWARM_DIRS`]. Returns the count of newly decoded
+    /// textures.
+    pub fn prewarm_textures(&mut self, dirs: &[&str]) -> usize {
+        let effective_dirs: &[&str] = if dirs.is_empty() {
+            DEFAULT_PREWARM_DIRS
+        } else {
+            dirs
+        };
+
+        let packs = self.packs.packs();
+        if packs.is_empty() {
+            return 0;
+        }
+
+        // Collect winning `(logical_key, disk_path, file_size, pack_index, sidecar_path)` across the pack stack.
+        let mut seen_keys: HashSet<String> = HashSet::new();
+        let mut candidates: Vec<(String, PathBuf, u64, usize, Option<PathBuf>)> = Vec::new();
+        let mut json_sidecars_by_key: HashSet<String> = HashSet::new();
+
+        for &raw_dir in effective_dirs {
+            let norm = raw_dir.replace('\\', "/");
+            let norm = norm.trim_matches('/');
+            if norm.is_empty() {
+                continue;
+            }
+            let mut matched_any_dir = false;
+            for (pack_idx, pack_root) in packs.iter().enumerate() {
+                let mut sub_dir = pack_root.clone();
+                for seg in norm.split('/') {
+                    if !seg.is_empty() && seg != "." {
+                        sub_dir.push(seg);
+                    }
+                }
+                if sub_dir.is_dir() {
+                    matched_any_dir = true;
+                    let mut found_pngs: Vec<(String, PathBuf, u64)> = Vec::new();
+                    let mut found_jsons: HashSet<String> = HashSet::new();
+                    collect_pack_pngs_and_jsons(pack_root, &sub_dir, &mut found_pngs, &mut found_jsons);
+                    found_pngs.sort_by(|a, b| a.0.cmp(&b.0));
+                    for jkey in &found_jsons {
+                        json_sidecars_by_key.insert(jkey.clone());
+                    }
+                    for (logical_key, disk_path, file_len) in found_pngs {
+                        if seen_keys.insert(logical_key.clone()) {
+                            let same_pack_json = if found_jsons.contains(&logical_key) {
+                                Some(disk_path.with_extension("json"))
+                            } else {
+                                None
+                            };
+                            candidates.push((logical_key, disk_path, file_len, pack_idx, same_pack_json));
+                        }
+                    }
+                }
+            }
+            if !matched_any_dir {
+                if let Some(res) = self.packs.resolve_texture(norm) {
+                    if seen_keys.insert(res.logical_path.clone()) {
+                        let file_len = fs::metadata(&res.image_path).map(|m| m.len()).unwrap_or(0);
+                        candidates.push((
+                            res.logical_path,
+                            res.image_path,
+                            file_len,
+                            res.pack_index,
+                            res.sidecar_path,
+                        ));
+                    }
+                }
+            }
+        }
+
+        // Filter out keys already present in TextureCache or TextureStore.
+        let mut to_decode: Vec<(usize, u64, String, PathBuf, String, usize, Option<PathBuf>)> =
+            Vec::new();
+        for (logical_key, disk_path, file_len, pack_idx, same_pack_json) in candidates {
+            if self.texture_cache.contains(&logical_key) {
+                continue;
+            }
+            let disk_str = disk_path.to_string_lossy().into_owned();
+            if let Some(existing_id) = self
+                .textures
+                .id_by_key(&logical_key)
+                .or_else(|| self.textures.id_by_key(&disk_str))
+            {
+                self.textures.alias_key(logical_key.clone(), existing_id);
+                self.textures.alias_key(disk_str, existing_id);
+                if !logical_key.ends_with(".png") {
+                    self.textures
+                        .alias_key(format!("{}.png", logical_key), existing_id);
+                }
+                let dims = self
+                    .textures
+                    .get(existing_id)
+                    .map(|img| [img.width, img.height])
+                    .unwrap_or([0, 0]);
+                let sidecar = resolve_sidecar_fast(
+                    packs,
+                    pack_idx,
+                    &logical_key,
+                    same_pack_json.as_deref(),
+                    &json_sidecars_by_key,
+                );
+                self.texture_cache.insert_prewarmed(
+                    logical_key,
+                    CachedTextureEntry {
+                        texture_id: existing_id,
+                        sidecar,
+                        dims,
+                    },
+                );
+                continue;
+            }
+            let orig_idx = to_decode.len();
+            to_decode.push((
+                orig_idx,
+                file_len,
+                logical_key,
+                disk_path,
+                disk_str,
+                pack_idx,
+                same_pack_json,
+            ));
+        }
+
+        if to_decode.is_empty() {
+            return 0;
+        }
+
+        // Longest-Processing-Time-First scheduling: decode largest PNGs first so all CPU cores
+        // stay saturated and no huge 4K PNG sits alone on 1 core at the tail!
+        to_decode.sort_by(|a, b| b.1.cmp(&a.1));
+
+        let mut decoded: Vec<(usize, String, String, TextureImage, Option<TextureSidecar>)> =
+            to_decode
+                .into_par_iter()
+                .filter_map(
+                    |(orig_idx, _, logical_key, disk_path, disk_str, pack_idx, same_pack_json)| {
+                        let bytes = fs::read(&disk_path).ok()?;
+                        let is_png = disk_path
+                            .extension()
+                            .and_then(|e| e.to_str())
+                            .is_some_and(|e| e.eq_ignore_ascii_case("png"));
+                        let img = if is_png {
+                            TextureImage::from_png_bytes(&bytes, disk_str.clone()).ok()?
+                        } else {
+                            TextureImage::from_bytes(&bytes, disk_str.clone()).ok()?
+                        };
+                        let sidecar = resolve_sidecar_fast(
+                            packs,
+                            pack_idx,
+                            &logical_key,
+                            same_pack_json.as_deref(),
+                            &json_sidecars_by_key,
+                        );
+                        Some((orig_idx, logical_key, disk_str, img, sidecar))
+                    },
+                )
+                .collect();
+
+        // Restore deterministic insertion order so TextureId assignments are 100% reproducible.
+        decoded.sort_by_key(|(orig_idx, _, _, _, _)| *orig_idx);
+
+        let count = decoded.len();
+        for (_, logical_key, disk_str, img, sidecar) in decoded {
+            let dims = [img.width, img.height];
+            let id = self.textures.insert_with_key(logical_key.clone(), img);
+            self.textures.alias_key(disk_str, id);
+            if !logical_key.ends_with(".png") {
+                self.textures.alias_key(format!("{}.png", logical_key), id);
+            }
+            self.texture_cache.insert_prewarmed(
+                logical_key,
+                CachedTextureEntry {
+                    texture_id: id,
+                    sidecar,
+                    dims,
+                },
+            );
+        }
+
+        count
+    }
+
+    /// Resize the viewport in-place without destroying `TextureStore`, `TextureCache`,
+    /// `FontEngine`, `GlyphAtlas`, or `StaticAtlas`.
+    ///
+    /// Updates `GuiData`, invalidates display list & software framebuffer caches, marks all
+    /// live screens dirty, and runs layout convergence immediately.
+    pub fn resize(&mut self, phys_w: u32, phys_h: u32, gui_scale: Option<f32>) -> bool {
+        if phys_w == 0 || phys_h == 0 {
+            return false;
+        }
+        self.gui_data = compute_gui_data(phys_w, phys_h, gui_scale, self.platform);
+        self.last_display_list = None;
+        self.last_framebuffer = None;
+        self.last_dl_fingerprint = None;
+        self.last_render_state = None;
+        self.last_dl_has_overlay = false;
+        self.last_sent_rgba.clear();
+        self.last_sent_fb_gen = 0;
+        self.backdrop_framebuffer = None;
+        self.backdrop_batches.clear();
+        self.backdrop_cache_key = None;
+        self.sync_default_global_bindings();
+        self.apply_safe_area_to_screens();
+        let sids: Vec<String> = self.screens.keys().cloned().collect();
+        for sid in sids {
+            if let Some(scr) = self.screens.get_mut(&sid) {
+                scr.tree.mark_dirty(VisualTree::DIRTY_LAYOUT);
+                scr.tree.bindings_dirty = true;
+            }
+            self.update_visual_tree(&sid, true);
+        }
+        true
+    }
+
+    /// Export the current visible screen stack directly into the binary `MUDL` v2 quad list
     /// stored in `self.last_mudl_buf` (zero CPU framebuffer rasterization, zero steady-state alloc).
     pub fn export_display_list(&mut self, draw_placeholders: bool, no_text: bool) -> &[u8] {
         let order = self.render_screen_order();
@@ -986,6 +1232,7 @@ impl UiEngine {
             self.font_engine.as_ref(),
             &self.gui_data,
             &mut self.glyph_atlas,
+            &mut self.static_atlas,
             draw_placeholders,
             no_text,
             &mut self.mudl_quads,
@@ -998,7 +1245,8 @@ impl UiEngine {
     /// texture registry:
     /// - `tex_id == 0`: static `1x1` opaque white (`gen = 1`)
     /// - `tex_id == 1`: dynamic RGBA8 glyph atlas (`gen = glyph_atlas.generation()`)
-    /// - `tex_id >= 2`: static loaded texture at `TextureId(tex_id - 2)` (`gen = 1`)
+    /// - `tex_id == 2`: dynamic RGBA8 static small-texture/movable-type atlas (`gen = static_atlas.generation()`)
+    /// - `tex_id >= 3`: large/repeating static texture at `TextureId(tex_id - 3)` (`gen = 1`)
     pub fn get_texture_rgba(&self, tex_id: u32) -> Option<(u32, u32, u32, &[u8])> {
         if tex_id == TEX_ID_WHITE as u32 {
             return Some((1, 1, 1, &WHITE_1X1_RGBA));
@@ -1009,6 +1257,14 @@ impl UiEngine {
                 self.glyph_atlas.height(),
                 self.glyph_atlas.generation(),
                 self.glyph_atlas.pixels(),
+            ));
+        }
+        if tex_id == TEX_ID_STATIC_ATLAS as u32 {
+            return Some((
+                self.static_atlas.width(),
+                self.static_atlas.height(),
+                self.static_atlas.generation(),
+                self.static_atlas.pixels(),
             ));
         }
         let idx = tex_id.checked_sub(TEX_ID_STATIC_BASE as u32)?;
@@ -1989,7 +2245,7 @@ impl UiEngine {
         };
         if changed {
             scr.tree.mark_visual_dirty();
-            if scr.tree.has_alpha_view_bindings() {
+            if !scr.tree.bindings_dirty && scr.tree.has_alpha_view_bindings() {
                 scr.tree.bindings_dirty = true;
             }
         }
@@ -2018,10 +2274,12 @@ impl UiEngine {
             };
             let ch = scr.tree.set_visible(id, visible);
             if ch {
-                if scr.tree.parent_layout_depends_on_child_visibility(id) {
+                if (scr.tree.dirty_flags & VisualTree::DIRTY_LAYOUT) == 0
+                    && scr.tree.parent_layout_depends_on_child_visibility(id)
+                {
                     scr.tree.mark_dirty(VisualTree::DIRTY_LAYOUT);
                 }
-                if scr.tree.visibility_change_affects_bindings(id) {
+                if !scr.tree.bindings_dirty && scr.tree.visibility_change_affects_bindings(id) {
                     scr.tree.bindings_dirty = true;
                 }
             }
@@ -2278,7 +2536,7 @@ impl UiEngine {
             .and_then(|s| {
                 let id = s.tree.get_by_path(path)?;
                 let ch = s.tree.set_enabled(id, enabled);
-                if ch && s.tree.has_enabled_view_bindings() {
+                if ch && !s.tree.bindings_dirty && s.tree.has_enabled_view_bindings() {
                     s.tree.bindings_dirty = true;
                 }
                 let is_btn = s.tree.get(id).is_some_and(|c| c.button.is_some());
@@ -2487,43 +2745,80 @@ impl UiEngine {
             .and_then(|s| {
                 let id = s.tree.get_by_path(path)?;
                 let sp = s.tree.get_mut(id)?.sprite.as_mut()?;
-                match mode {
+                let changed = match mode {
                     "normal" => {
+                        let ch = !sp.keep_ratio
+                            || sp.fill
+                            || sp.is_new_nine_slice
+                            || sp.nineslice_size != [0.0; 4]
+                            || sp.has_explicit_nineslice;
                         sp.keep_ratio = true;
                         sp.fill = false;
                         sp.is_new_nine_slice = false;
                         sp.nineslice_size = [0.0; 4];
                         sp.has_explicit_nineslice = false;
+                        ch
                     }
                     "filled" => {
+                        let ch = sp.keep_ratio
+                            || !sp.fill
+                            || sp.is_new_nine_slice
+                            || sp.nineslice_size != [0.0; 4]
+                            || sp.has_explicit_nineslice;
                         sp.keep_ratio = false;
                         sp.fill = true;
                         sp.is_new_nine_slice = false;
                         sp.nineslice_size = [0.0; 4];
                         sp.has_explicit_nineslice = false;
+                        ch
                     }
                     "oldNineSlice" => {
                         // ModSDK order (L, R, T, B) truncated to i32 (`0x98b6f40`)
                         let [l, r, t, b] = nine_slice_lrtb.unwrap_or([0.0; 4]);
+                        let nl = (l as i32) as f32;
+                        let nr = (r as i32) as f32;
+                        let nt = (t as i32) as f32;
+                        let nb = (b as i32) as f32;
+                        let ch = sp.keep_ratio
+                            || sp.fill
+                            || !sp.is_new_nine_slice
+                            || sp.nine_slice_left != nl
+                            || sp.nine_slice_right != nr
+                            || sp.nine_slice_top != nt
+                            || sp.nine_slice_bottom != nb
+                            || sp.has_explicit_nineslice;
                         sp.keep_ratio = false;
                         sp.fill = false;
                         sp.is_new_nine_slice = true;
-                        sp.nine_slice_left = (l as i32) as f32;
-                        sp.nine_slice_right = (r as i32) as f32;
-                        sp.nine_slice_top = (t as i32) as f32;
-                        sp.nine_slice_bottom = (b as i32) as f32;
+                        sp.nine_slice_left = nl;
+                        sp.nine_slice_right = nr;
+                        sp.nine_slice_top = nt;
+                        sp.nine_slice_bottom = nb;
                         sp.has_explicit_nineslice = false;
+                        ch
                     }
                     "originNineSlice" => {
                         // Quirk #4 (`0x98b7038`): SWAPS ModSDK `(L, R, T, B)` into Bedrock `[L, T, R, B]`!
                         let [l, r, t, b] = nine_slice_lrtb.unwrap_or([0.0; 4]);
+                        let next_ns = [l, t, r, b];
+                        let next_explicit = next_ns.iter().any(|&v| v != 0.0);
+                        let ch = sp.keep_ratio
+                            || sp.fill
+                            || sp.is_new_nine_slice
+                            || sp.nineslice_size != next_ns
+                            || sp.has_explicit_nineslice != next_explicit;
                         sp.keep_ratio = false;
                         sp.fill = false;
                         sp.is_new_nine_slice = false;
-                        sp.nineslice_size = [l, t, r, b];
-                        sp.has_explicit_nineslice = [l, t, r, b].iter().any(|&v| v != 0.0);
+                        sp.nineslice_size = next_ns;
+                        sp.has_explicit_nineslice = next_explicit;
+                        ch
                     }
                     _ => return Some(false),
+                };
+                if changed {
+                    // Sprite adaption only changes rendering/9-slice geometry, NEVER layout!
+                    s.tree.mark_visual_dirty();
                 }
                 Some(true)
             })
@@ -2593,9 +2888,12 @@ impl UiEngine {
             .and_then(|s| {
                 let id = s.tree.get_by_path(path)?;
                 let tc = s.tree.get_mut(id)?.text.as_mut()?;
-                tc.color[0] = r;
-                tc.color[1] = g;
-                tc.color[2] = b;
+                if tc.color[0] != r || tc.color[1] != g || tc.color[2] != b {
+                    tc.color[0] = r;
+                    tc.color[1] = g;
+                    tc.color[2] = b;
+                    s.tree.mark_visual_dirty();
+                }
                 Some(true)
             })
             .unwrap_or(false)
@@ -2651,7 +2949,11 @@ impl UiEngine {
             .get_mut(screen_id)
             .and_then(|s| {
                 let id = s.tree.get_by_path(path)?;
-                s.tree.get_mut(id)?.text.as_mut()?.alignment = align;
+                let tc = s.tree.get_mut(id)?.text.as_mut()?;
+                if tc.alignment != align {
+                    tc.alignment = align;
+                    s.tree.mark_visual_dirty();
+                }
                 Some(true)
             })
             .unwrap_or(false)
@@ -2662,7 +2964,11 @@ impl UiEngine {
             .get_mut(screen_id)
             .and_then(|s| {
                 let id = s.tree.get_by_path(path)?;
-                s.tree.get_mut(id)?.text.as_mut()?.shadow = enabled;
+                let tc = s.tree.get_mut(id)?.text.as_mut()?;
+                if tc.shadow != enabled {
+                    tc.shadow = enabled;
+                    s.tree.mark_visual_dirty();
+                }
                 Some(true)
             })
             .unwrap_or(false)
@@ -2842,24 +3148,22 @@ impl UiEngine {
                         ];
                     }
                 }
-                self.gui_data = compute_gui_data(pw, ph, gs, self.platform);
-                self.last_dl_fingerprint = None;
-                self.last_render_state = None;
-                self.last_dl_has_overlay = false;
-                self.last_sent_rgba.clear();
-                self.last_sent_fb_gen = 0;
-                self.backdrop_framebuffer = None;
-                self.backdrop_batches.clear();
-                self.backdrop_cache_key = None;
-                self.sync_default_global_bindings();
-                self.apply_safe_area_to_screens();
-                let sids: Vec<String> = self.screens.keys().cloned().collect();
-                for sid in sids {
-                    if let Some(scr) = self.screens.get_mut(&sid) {
-                        scr.tree.mark_dirty(VisualTree::DIRTY_LAYOUT);
-                        scr.tree.bindings_dirty = true;
-                    }
-                    self.update_visual_tree(&sid, true);
+                self.resize(pw, ph, gs);
+                Ok(json!({
+                    "phys_size": [self.gui_data.phys_w, self.gui_data.phys_h],
+                    "logical_size": [self.gui_data.logical_w, self.gui_data.logical_h],
+                    "gui_scale": self.gui_data.gui_scale,
+                    "inv_gui_scale": self.gui_data.inv_gui_scale,
+                }))
+            }
+            "resize" => {
+                let pw = req_u32(req, "phys_width")?;
+                let ph = req_u32(req, "phys_height")?;
+                let gs = req.get("gui_scale").and_then(Value::as_f64).map(|v| v as f32);
+                if !self.resize(pw, ph, gs) {
+                    return Err(CoreError::InvalidArg(
+                        "phys_width and phys_height must be > 0".to_string(),
+                    ));
                 }
                 Ok(json!({
                     "phys_size": [self.gui_data.phys_w, self.gui_data.phys_h],
@@ -2867,6 +3171,21 @@ impl UiEngine {
                     "gui_scale": self.gui_data.gui_scale,
                     "inv_gui_scale": self.gui_data.inv_gui_scale,
                 }))
+            }
+            "prewarm_textures" => {
+                let dirs_owned: Vec<String> = req
+                    .get("dirs")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(Value::as_str)
+                            .map(ToString::to_string)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let dir_refs: Vec<&str> = dirs_owned.iter().map(String::as_str).collect();
+                let count = self.prewarm_textures(&dir_refs);
+                Ok(json!(count))
             }
             "get_screen_info" => Ok(json!({
                 "phys_size": [self.gui_data.phys_w, self.gui_data.phys_h],
@@ -4155,6 +4474,84 @@ impl UiEngine {
             other => Err(CoreError::UnknownOp(other.to_string())),
         }
     }
+}
+
+fn collect_pack_pngs_and_jsons(
+    pack_root: &Path,
+    cur_dir: &Path,
+    out_pngs: &mut Vec<(String, PathBuf, u64)>,
+    out_jsons: &mut HashSet<String>,
+) {
+    let Ok(rd) = fs::read_dir(cur_dir) else {
+        return;
+    };
+    for entry in rd.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        let path = entry.path();
+        if ft.is_dir() {
+            collect_pack_pngs_and_jsons(pack_root, &path, out_pngs, out_jsons);
+        } else if ft.is_file() {
+            let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+                continue;
+            };
+            if ext.eq_ignore_ascii_case("png") {
+                if let Ok(rel) = path.strip_prefix(pack_root) {
+                    let norm = rel.to_string_lossy().replace('\\', "/");
+                    let trimmed = norm.trim_start_matches('/');
+                    let logical_key = trimmed[..trimmed.len().saturating_sub(4)].to_string();
+                    if !logical_key.is_empty() {
+                        let len = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                        out_pngs.push((logical_key, path, len));
+                    }
+                }
+            } else if ext.eq_ignore_ascii_case("json") {
+                if let Ok(rel) = path.strip_prefix(pack_root) {
+                    let norm = rel.to_string_lossy().replace('\\', "/");
+                    let trimmed = norm.trim_start_matches('/');
+                    let logical_key = trimmed[..trimmed.len().saturating_sub(5)].to_string();
+                    if !logical_key.is_empty() {
+                        out_jsons.insert(logical_key);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn resolve_sidecar_fast(
+    packs: &[PathBuf],
+    start_pack_idx: usize,
+    logical_key: &str,
+    same_pack_json: Option<&Path>,
+    known_json_keys: &HashSet<String>,
+) -> Option<TextureSidecar> {
+    if let Some(p) = same_pack_json {
+        if let Ok(Some(parsed)) = parse_texture_sidecar(p) {
+            return Some(parsed);
+        }
+    }
+    // Only probe lower-priority packs when a `.json` with this logical key was observed
+    // (or when multiple packs are stacked and the key wasn't walked across lower packs).
+    if packs.len() <= start_pack_idx + 1 || !known_json_keys.contains(logical_key) {
+        return None;
+    }
+    let sidecar_rel = format!("{}.json", logical_key);
+    for pack in packs.get(start_pack_idx + 1..)? {
+        let mut candidate = pack.clone();
+        for seg in sidecar_rel.split('/') {
+            if !seg.is_empty() && seg != "." {
+                candidate.push(seg);
+            }
+        }
+        if candidate.is_file() {
+            if let Ok(Some(parsed)) = parse_texture_sidecar(&candidate) {
+                return Some(parsed);
+            }
+        }
+    }
+    None
 }
 
 fn compute_gui_data(phys_w: u32, phys_h: u32, gui_scale: Option<f32>, platform: i32) -> GuiData {

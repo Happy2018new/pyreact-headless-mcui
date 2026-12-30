@@ -52,6 +52,7 @@ pub use control::{
 };
 pub use engine::{
     EngineConfig, FastFrameMeta, PackStackFontProvider, ScreenInstance, TileFrameMeta, UiEngine,
+    DEFAULT_PREWARM_DIRS,
 };
 pub use layout::{
     build_modsdk_full_axis, factory_create_control, factory_destroy_all_controls,
@@ -1997,7 +1998,10 @@ mod tests {
         }
         let exp_avg_ms = t3.elapsed().as_secs_f64() * 1000.0 / (exp_iters as f64);
         let (hdr, _) = mcui_render::decode_mudl_buffer(&eng.last_mudl_buf).unwrap();
-        assert!(hdr.quad_count > 100 && last_bytes == 24 + (hdr.quad_count as usize) * 48);
+        assert!(
+            hdr.quad_count > 100
+                && last_bytes == mcui_render::MUDL_HEADER_BYTES + (hdr.quad_count as usize) * 48
+        );
 
         eprintln!(
             "[2500-node 1920x1080 bench] nodes={} quads={} mudl_bytes={} | pos={:.4}ms alpha={:.4}ms warm_tab={:.4}ms export={:.4}ms",
@@ -2135,11 +2139,13 @@ mod tests {
 
         let mudl_bytes = eng.export_display_list(false, false).to_vec();
         let (hdr, quads) = mcui_render::decode_mudl_buffer(&mudl_bytes).expect("decode MUDL");
-        assert!(hdr.atlas_gen > 0, "expected real glyphs packed into atlas");
+        assert_eq!(hdr.version, mcui_render::MUDL_VERSION);
+        assert!(hdr.glyph_atlas_gen > 0, "expected real glyphs packed into glyph atlas");
+        assert!(hdr.static_atlas_gen > 0, "expected small greyBorder packed into StaticAtlas");
         assert!(quads.iter().any(|q| q.tex_id == mcui_render::TEX_ID_GLYPH_ATLAS));
-        assert!(quads.iter().any(|q| q.tex_id >= mcui_render::TEX_ID_STATIC_BASE));
+        assert!(quads.iter().any(|q| q.tex_id == mcui_render::TEX_ID_STATIC_ATLAS));
 
-        let mudl_fb = mcui_render::rasterize_mudl_software(
+        let mudl_fb = mcui_render::rasterize_mudl_reference(
             &mudl_bytes,
             |tid| eng.get_texture_rgba(tid as u32).map(|(w, h, _, px)| (w, h, px)),
             bg,
@@ -2162,5 +2168,310 @@ mod tests {
             "Real font (ASCII+CJK+shadow) + 9-slice + clip + scissor MUDL parity mismatch (>1 LSB): {} channels, max_delta={}",
             mismatch_gt1, max_delta
         );
+    }
+
+    #[test]
+    fn test_resize_preserves_textures_atlases_and_updates_layout() {
+        let mut eng = UiEngine::new_headless_empty(640, 360, 2.0);
+        // Seed a small 16x16 texture into TextureStore & TextureCache
+        let mut px = vec![0u8; 16 * 16 * 4];
+        for y in 0..16u32 {
+            for x in 0..16u32 {
+                let idx = ((y * 16 + x) * 4) as usize;
+                px[idx..idx + 4].copy_from_slice(&[(x * 15) as u8, (y * 15) as u8, 200, 255]);
+            }
+        }
+        let img = mcui_render::TextureImage::new(16, 16, px, "textures/ui/resize_icon").unwrap();
+        let tid = eng
+            .textures
+            .insert_with_key("textures/ui/resize_icon", img);
+        eng.texture_cache.insert_prewarmed(
+            "textures/ui/resize_icon".to_string(),
+            crate::render_bridge::CachedTextureEntry {
+                texture_id: tid,
+                sidecar: None,
+                dims: [16, 16],
+            },
+        );
+
+        let ui = r#"{
+            "namespace": "rsz",
+            "scr": {
+                "type": "screen",
+                "controls": [
+                    {
+                        "full_bg": {
+                            "type": "panel",
+                            "size": ["100%", "100%"],
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "controls": [
+                                {
+                                    "icon": {
+                                        "type": "image",
+                                        "texture": "textures/ui/resize_icon",
+                                        "size": [16, 16],
+                                        "anchor_from": "bottom_right",
+                                        "anchor_to": "bottom_right",
+                                        "offset": [-4, -4]
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        }"#;
+        eng.registry.load_ui_str(ui).expect("load resize ui");
+        eng.create_screen("main", "rsz.scr", false, true, None)
+            .expect("create screen");
+
+        // Initial export populates StaticAtlas & software framebuffer cache
+        assert_eq!(eng.fast_get_size("main", "/full_bg"), Some([320.0, 180.0]));
+        assert_eq!(
+            eng.fast_get_global_position("main", "/full_bg/icon"),
+            Some([300.0, 160.0])
+        );
+        let mudl_before = eng.export_display_list(false, false).to_vec();
+        let (hdr_before, _) = mcui_render::decode_mudl_buffer(&mudl_before).unwrap();
+        assert_eq!((hdr_before.fb_w, hdr_before.fb_h), (640, 360));
+        assert_eq!(hdr_before.static_atlas_gen, 1);
+        let _ = eng.render_rgba_fast(false, [0, 0, 0, 255], false);
+        assert!(eng.last_framebuffer.is_some());
+
+        let tex_count_before = eng.textures.len();
+        let static_gen_before = eng.static_atlas.generation();
+        let glyph_gen_before = eng.glyph_atlas.generation();
+
+        // Invalid dimensions rejected
+        assert!(!eng.resize(0, 720, Some(2.0)));
+        assert!(!eng.resize(1280, 0, Some(2.0)));
+
+        // Valid in-place resize -> updates GuiData, clears FB cache, runs layout, PRESERVES textures & atlases!
+        assert!(eng.resize(1280, 720, Some(4.0)));
+        assert_eq!(eng.gui_data.phys_w, 1280);
+        assert_eq!(eng.gui_data.phys_h, 720);
+        assert_eq!(eng.gui_data.gui_scale, 4.0);
+        assert_eq!(eng.gui_data.logical_w, 320.0);
+        assert_eq!(eng.gui_data.logical_h, 180.0);
+        assert!(eng.last_framebuffer.is_none());
+
+        // Resize again to different logical dimensions (1500x900 @ 3x => 500x300)
+        assert!(eng.resize(1500, 900, Some(3.0)));
+        assert_eq!(eng.fast_get_size("main", "/full_bg"), Some([500.0, 300.0]));
+        assert_eq!(
+            eng.fast_get_global_position("main", "/full_bg/icon"),
+            Some([480.0, 280.0])
+        );
+
+        // Textures & atlases MUST be untouched!
+        assert_eq!(eng.textures.len(), tex_count_before);
+        assert_eq!(eng.textures.id_by_key("textures/ui/resize_icon"), Some(tid));
+        assert_eq!(eng.static_atlas.generation(), static_gen_before);
+        assert_eq!(eng.glyph_atlas.generation(), glyph_gen_before);
+
+        // Re-export after resize produces new fb dimensions while reusing StaticAtlas without repacking!
+        let mudl_after = eng.export_display_list(false, false).to_vec();
+        let (hdr_after, _) = mcui_render::decode_mudl_buffer(&mudl_after).unwrap();
+        assert_eq!((hdr_after.fb_w, hdr_after.fb_h), (1500, 900));
+        assert_eq!(hdr_after.static_atlas_gen, static_gen_before);
+    }
+
+    #[test]
+    fn test_prewarm_textures_parallel_hits_memory_and_parses_sidecar() {
+        let tmp_root = std::env::temp_dir().join("mcui_core_prewarm_test_pack");
+        let _ = std::fs::remove_dir_all(&tmp_root);
+        let skin_dir = tmp_root.join("textures").join("pyreact_ore").join("skin");
+        let ui_dir = tmp_root.join("textures").join("ui");
+        std::fs::create_dir_all(&skin_dir).unwrap();
+        std::fs::create_dir_all(&ui_dir).unwrap();
+
+        // Write 12 small PNGs + 1 9-slice JSON sidecar
+        for i in 0..12u8 {
+            let fb = mcui_render::Framebuffer::with_clear_color(
+                16,
+                16,
+                [i.wrapping_mul(20), 120, 240u8.saturating_sub(i * 15), 255],
+            );
+            fb.save_png(skin_dir.join(format!("icon_{:02}.png", i)))
+                .unwrap();
+        }
+        std::fs::write(
+            skin_dir.join("icon_00.json"),
+            r#"{"nineslice_size": [3, 4, 3, 4], "base_size": [16, 16]}"#,
+        )
+        .unwrap();
+        mcui_render::Framebuffer::with_clear_color(4, 4, [255, 255, 255, 255])
+            .save_png(ui_dir.join("white_bg.png"))
+            .unwrap();
+
+        let cfg = EngineConfig {
+            extra_packs: vec![tmp_root.to_string_lossy().into_owned()],
+            phys_width: 320,
+            phys_height: 180,
+            gui_scale: Some(2.0),
+            ..EngineConfig::default()
+        };
+        let mut eng = UiEngine::new(cfg).expect("init engine");
+
+        let n = eng.prewarm_textures(&["textures/pyreact_ore", "textures/ui"]);
+        assert_eq!(n, 13);
+        // Second call is idempotent (0 newly decoded)
+        assert_eq!(eng.prewarm_textures(&["textures/pyreact_ore", "textures/ui"]), 0);
+
+        // Verify normalized logical resource keys hit TextureStore & TextureCache in RAM
+        let id0 = eng
+            .textures
+            .id_by_key("textures/pyreact_ore/skin/icon_00")
+            .expect("normalized logical key registered");
+        assert_eq!(
+            eng.textures
+                .id_by_key("textures/pyreact_ore/skin/icon_00.png"),
+            Some(id0)
+        );
+        // Even if the file is removed from disk, get_or_load & TextureCache still hit memory!
+        let _ = std::fs::remove_dir_all(&tmp_root);
+
+        let entry = eng
+            .texture_cache
+            .resolve_and_load(
+                "textures/pyreact_ore/skin/icon_00",
+                &eng.packs,
+                &mut eng.textures,
+            )
+            .expect("must hit prewarmed TextureCache in RAM");
+        assert_eq!(entry.texture_id, id0);
+        assert_eq!(entry.dims, [16, 16]);
+        let sc = entry.sidecar.as_ref().expect("9-slice sidecar parsed in parallel");
+        assert_eq!(sc.nineslice_size, Some([3.0, 4.0, 3.0, 4.0]));
+        assert_eq!(sc.base_size, Some([16.0, 16.0]));
+
+        // `.png` suffix form also hits RAM with zero disk access
+        let entry_ext = eng
+            .texture_cache
+            .resolve_and_load(
+                "textures/pyreact_ore/skin/icon_05.png",
+                &eng.packs,
+                &mut eng.textures,
+            )
+            .expect(".png key must hit prewarmed cache");
+        assert_eq!(entry_ext.dims, [16, 16]);
+    }
+
+    #[test]
+    fn test_hot_path_sprite_adaption_and_leaf_set_size_avoid_dirty_layout() {
+        let ui = r#"{
+            "namespace": "hotpath",
+            "scr": {
+                "type": "screen",
+                "controls": [
+                    {
+                        "box": {
+                            "type": "panel",
+                            "size": [100, 40],
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "controls": [
+                                {
+                                    "thumb": {
+                                        "type": "image",
+                                        "texture": "textures/ui/a",
+                                        "size": [16, 16],
+                                        "anchor_from": "top_left",
+                                        "anchor_to": "top_left"
+                                    }
+                                },
+                                {
+                                    "parent_box": {
+                                        "type": "panel",
+                                        "size": [60, 20],
+                                        "anchor_from": "top_left",
+                                        "anchor_to": "top_left",
+                                        "controls": [
+                                            {
+                                                "child_pct": {
+                                                    "type": "image",
+                                                    "texture": "",
+                                                    "size": ["50%", "100%"],
+                                                    "anchor_from": "top_left",
+                                                    "anchor_to": "top_left"
+                                                }
+                                            }
+                                        ]
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    {
+                        "stk": {
+                            "type": "stack_panel",
+                            "orientation": "vertical",
+                            "size": [100, 100],
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "controls": [
+                                { "s0": { "type": "image", "texture": "", "size": [100, 20] } },
+                                { "s1": { "type": "image", "texture": "", "size": [100, 20] } }
+                            ]
+                        }
+                    }
+                ]
+            }
+        }"#;
+        let mut eng = engine_with_ui(ui, "hotpath.scr");
+        assert!(!eng.screens.get("main").unwrap().tree.needs_layout_or_binding_pass());
+
+        // 1. SetSprite & SetImageAdaptionType mark ONLY DIRTY_VISUAL, NEVER DIRTY_LAYOUT!
+        assert!(eng.fast_set_sprite("main", "/box/thumb", "textures/ui/b"));
+        {
+            let tree = &eng.screens.get("main").unwrap().tree;
+            assert_eq!(tree.dirty_flags & VisualTree::DIRTY_LAYOUT, 0);
+            assert!(!tree.needs_layout_or_binding_pass());
+            assert_ne!(tree.dirty_flags & VisualTree::DIRTY_VISUAL, 0);
+        }
+        assert!(eng.fast_set_image_adaption_type(
+            "main",
+            "/box/thumb",
+            "originNineSlice",
+            Some([2.0, 2.0, 3.0, 3.0])
+        ));
+        {
+            let tree = &eng.screens.get("main").unwrap().tree;
+            assert_eq!(tree.dirty_flags & VisualTree::DIRTY_LAYOUT, 0);
+            assert!(!tree.needs_layout_or_binding_pass());
+            let id = tree.get_by_path("/box/thumb").unwrap();
+            let sp = tree.get(id).unwrap().sprite.as_ref().unwrap();
+            assert_eq!(sp.nineslice_size, [2.0, 3.0, 2.0, 3.0]); // ModSDK (L,R,T,B) -> Bedrock [L,T,R,B]
+        }
+
+        // 2. Isolated leaf image SetSize(..., true) skips DIRTY_LAYOUT and updates size immediately!
+        assert!(eng.fast_set_position("main", "/box/thumb", 3.0, 0.0));
+        assert!(eng.fast_set_size("main", "/box/thumb", 20.0, 16.0, true));
+        {
+            let tree = &eng.screens.get("main").unwrap().tree;
+            assert_eq!(tree.dirty_flags & VisualTree::DIRTY_LAYOUT, 0);
+            assert!(!tree.needs_layout_or_binding_pass());
+        }
+        assert_eq!(eng.fast_get_size("main", "/box/thumb"), Some([20.0, 16.0]));
+
+        // 3. Container with % children SetSize(..., true) MUST STILL mark DIRTY_LAYOUT & resize child!
+        assert!(eng.fast_set_size("main", "/box/parent_box", 80.0, 24.0, true));
+        {
+            let tree = &eng.screens.get("main").unwrap().tree;
+            assert_ne!(tree.dirty_flags & VisualTree::DIRTY_LAYOUT, 0);
+        }
+        eng.update_visual_tree("main", false);
+        assert_eq!(eng.fast_get_size("main", "/box/parent_box/child_pct"), Some([40.0, 24.0]));
+
+        // 4. StackPanel child SetSize(..., true) MUST STILL mark DIRTY_LAYOUT & shift next sibling!
+        assert_eq!(eng.fast_get_position("main", "/stk/s1"), Some([0.0, 20.0]));
+        assert!(eng.fast_set_size("main", "/stk/s0", 100.0, 35.0, true));
+        {
+            let tree = &eng.screens.get("main").unwrap().tree;
+            assert_ne!(tree.dirty_flags & VisualTree::DIRTY_LAYOUT, 0);
+        }
+        eng.update_visual_tree("main", false);
+        assert_eq!(eng.fast_get_position("main", "/stk/s1"), Some([0.0, 35.0]));
     }
 }

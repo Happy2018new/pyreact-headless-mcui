@@ -1784,7 +1784,70 @@ pub unsafe extern "C" fn mcui_render_rgba_tiles(
     }
 }
 
-/// Export the current visible screen stack as a little-endian binary `MUDL` v1 quad list.
+/// Parallel-decode and cache all `.png` textures under the requested pack-relative
+/// subdirectories using `rayon`.
+///
+/// `dirs_json` may be NULL or empty to scan the default UI texture directories, or a UTF-8 JSON
+/// array of pack-relative directory strings (e.g. `["textures/pyreact_ore","textures/ui"]`).
+/// Returns the number of newly prewarmed textures (`>= 0`), or `-1` on invalid arguments / panic.
+///
+/// # Safety
+/// `handle` must be a valid `UiEngine` pointer; `dirs_json` may be NULL or a NUL-terminated UTF-8 string.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_prewarm_textures(
+    handle: *mut c_void,
+    dirs_json: *const c_char,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return -1;
+        }
+        let dirs_owned: Vec<String> = match cstr_to_str(dirs_json) {
+            None => Vec::new(),
+            Some(s) if s.trim().is_empty() => Vec::new(),
+            Some(s) => match serde_json::from_str::<Vec<String>>(s) {
+                Ok(v) => v,
+                Err(_) => return -1,
+            },
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        let dir_refs: Vec<&str> = dirs_owned.iter().map(String::as_str).collect();
+        engine.prewarm_textures(&dir_refs) as i32
+    }));
+    res.unwrap_or(-1)
+}
+
+/// Resize the viewport in-place without destroying `TextureStore`, `FontEngine`, `GlyphAtlas`,
+/// or `StaticAtlas`.
+///
+/// Pass `gui_scale <= 0.0` (or non-finite) to auto-compute `gui_scale` from `(phys_w, phys_h)`.
+/// Returns `1` on success, `0` on invalid dimensions / NULL handle / panic.
+///
+/// # Safety
+/// `handle` must be a valid `UiEngine` pointer.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_resize(
+    handle: *mut c_void,
+    phys_w: u32,
+    phys_h: u32,
+    gui_scale: f32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let engine = &mut *(handle as *mut UiEngine);
+        let gs = if gui_scale.is_finite() && gui_scale > 0.0 {
+            Some(gui_scale)
+        } else {
+            None
+        };
+        i32::from(engine.resize(phys_w, phys_h, gs))
+    }));
+    res.unwrap_or(0)
+}
+
+/// Export the current visible screen stack as a little-endian binary `MUDL` v2 quad list.
 ///
 /// Contract:
 /// - `out_len` must be non-null; receives the exact byte length on `0` or `-2`.
@@ -1868,8 +1931,9 @@ pub unsafe extern "C" fn mcui_export_display_list_ex(
 /// Fetch raw RGBA8 texture pixels and metadata from the persistent texture registry.
 ///
 /// - `tex_id == 0`: static `1x1` opaque white `[255, 255, 255, 255]` (`gen = 1`).
-/// - `tex_id == 1`: dynamic RGBA8 glyph atlas (`gen = atlas_gen`).
-/// - `tex_id >= 2`: static loaded texture (`gen = 1`).
+/// - `tex_id == 1`: dynamic RGBA8 glyph atlas (`gen = glyph_atlas_gen`).
+/// - `tex_id == 2`: dynamic RGBA8 static small-texture / movable-type atlas (`gen = static_atlas_gen`).
+/// - `tex_id >= 3`: large/repeating static loaded texture (`TextureId(tex_id - 3)`, `gen = 1`).
 ///
 /// Contract:
 /// - `out_len` must be non-null; optional `out_w`, `out_h`, `out_gen` are populated on `0` or `-2`.
@@ -2340,7 +2404,7 @@ mod tests {
                 mcui_export_display_list(handle, std::ptr::null_mut(), 0, &mut out_len),
                 0
             );
-            assert_eq!(out_len, 24 + 3 * 48);
+            assert_eq!(out_len, 28 + 3 * 48);
 
             // 3. Too-small buffer -> rc == -2, out_len == needed
             let mut small = [0u8; 16];
@@ -2349,7 +2413,7 @@ mod tests {
                 mcui_export_display_list(handle, small.as_mut_ptr(), small.len(), &mut needed),
                 -2
             );
-            assert_eq!(needed, 24 + 3 * 48);
+            assert_eq!(needed, 28 + 3 * 48);
 
             // 4. Exact export into preallocated buffer -> rc == 0
             let mut buf = vec![0u8; needed + 64];
@@ -2362,7 +2426,10 @@ mod tests {
             buf.truncate(actual);
 
             let (hdr, quads) = mcui_render::decode_mudl_buffer(&buf).expect("decode MUDL");
-            assert_eq!((hdr.version, hdr.fb_w, hdr.fb_h, hdr.quad_count), (1, 320, 180, 3));
+            assert_eq!(
+                (hdr.version, hdr.fb_w, hdr.fb_h, hdr.quad_count, hdr.glyph_atlas_gen, hdr.static_atlas_gen),
+                (2, 320, 180, 3, 0, 0)
+            );
             assert_eq!(quads.len(), 3);
             assert_eq!(quads[2].flags & mcui_render::QUAD_FLAG_GRAYSCALE, mcui_render::QUAD_FLAG_GRAYSCALE);
 
@@ -2403,11 +2470,27 @@ mod tests {
             );
             assert_eq!(tlen, 4);
 
-            // tex_id=1 (empty atlas -> 1x1, gen=0)
+            // tex_id=1 (empty glyph atlas -> 1x1, gen=0)
             assert_eq!(
                 mcui_get_texture_rgba(
                     handle,
                     1,
+                    &mut tw,
+                    &mut th,
+                    &mut tgen,
+                    tbuf.as_mut_ptr(),
+                    tbuf.len(),
+                    &mut tlen
+                ),
+                0
+            );
+            assert_eq!((tw, th, tgen, tlen), (1, 1, 0, 4));
+
+            // tex_id=2 (empty static atlas -> 1x1, gen=0)
+            assert_eq!(
+                mcui_get_texture_rgba(
+                    handle,
+                    2,
                     &mut tw,
                     &mut th,
                     &mut tgen,
@@ -2443,7 +2526,7 @@ mod tests {
                 &mut rw_w, &mut rw_h, &mut dirty, &mut rx, &mut ry, &mut rw, &mut rh, &mut flen,
             );
             let ref_px = std::slice::from_raw_parts(fptr, flen);
-            let mudl_fb = mcui_render::rasterize_mudl_software(&buf, |_| None, [10, 15, 20, 255])
+            let mudl_fb = mcui_render::rasterize_mudl_reference(&buf, |_| None, [10, 15, 20, 255])
                 .expect("software rasterize MUDL");
             let mut mismatch_gt1 = 0usize;
             for (a, b) in mudl_fb.pixels.iter().zip(ref_px.iter()) {
@@ -2454,6 +2537,115 @@ mod tests {
             assert_eq!(mismatch_gt1, 0);
 
             mcui_engine_free(handle);
+        }
+    }
+
+    #[test]
+    fn test_c_abi_prewarm_textures_and_inplace_resize() {
+        unsafe {
+            let tmp_root = std::env::temp_dir().join("mcui_ffi_prewarm_resize_pack");
+            let _ = std::fs::remove_dir_all(&tmp_root);
+            let ui_dir = tmp_root.join("textures").join("ui");
+            std::fs::create_dir_all(&ui_dir).unwrap();
+            mcui_render::Framebuffer::with_clear_color(16, 16, [200, 100, 50, 255])
+                .save_png(ui_dir.join("badge.png"))
+                .unwrap();
+
+            let cfg_val = serde_json::json!({
+                "extra_packs": [tmp_root.to_string_lossy().into_owned()],
+                "phys_width": 640,
+                "phys_height": 360,
+                "gui_scale": 2.0
+            });
+            let cfg = CString::new(cfg_val.to_string()).unwrap();
+            let handle = mcui_engine_new(cfg.as_ptr());
+            assert!(!handle.is_null());
+
+            // Prewarm via C ABI
+            assert_eq!(mcui_prewarm_textures(std::ptr::null_mut(), std::ptr::null()), -1);
+            let bad_json = CString::new("not json").unwrap();
+            assert_eq!(mcui_prewarm_textures(handle, bad_json.as_ptr()), -1);
+            let dirs = CString::new(r#"["textures/ui"]"#).unwrap();
+            assert_eq!(mcui_prewarm_textures(handle, dirs.as_ptr()), 1);
+            assert_eq!(mcui_prewarm_textures(handle, dirs.as_ptr()), 0);
+
+            // Create screen using the prewarmed 16x16 badge -> packed into StaticAtlas (tex_id == 2)
+            let reg = CString::new(
+                r#"{"op":"register_ui_animations","json_str":"{\"namespace\":\"prw\",\"scr\":{\"type\":\"screen\",\"controls\":[{\"root\":{\"type\":\"panel\",\"size\":[\"100%\",\"100%\"],\"anchor_from\":\"top_left\",\"anchor_to\":\"top_left\",\"controls\":[{\"badge\":{\"type\":\"image\",\"texture\":\"textures/ui/badge\",\"size\":[16,16],\"anchor_from\":\"bottom_right\",\"anchor_to\":\"bottom_right\"}}]}}]}}","overwrite":true}"#,
+            )
+            .unwrap();
+            mcui_free_string(mcui_engine_call(handle, reg.as_ptr()));
+            let create = CString::new(
+                r#"{"op":"create_screen","screen_id":"s0","screen_def":"prw.scr","is_hud":false,"push":true}"#,
+            )
+            .unwrap();
+            mcui_free_string(mcui_engine_call(handle, create.as_ptr()));
+
+            // Export MUDL v2 -> populates StaticAtlas (tex_id = 2, gen = 1)
+            let mut out_len = 0usize;
+            assert_eq!(
+                mcui_export_display_list(handle, std::ptr::null_mut(), 0, &mut out_len),
+                0
+            );
+            let mut buf = vec![0u8; out_len];
+            assert_eq!(
+                mcui_export_display_list(handle, buf.as_mut_ptr(), buf.len(), &mut out_len),
+                0
+            );
+            let (hdr, quads) = mcui_render::decode_mudl_buffer(&buf).unwrap();
+            assert_eq!(hdr.version, 2);
+            assert_eq!(hdr.static_atlas_gen, 1);
+            assert_eq!(quads.len(), 1);
+            assert_eq!(quads[0].tex_id, mcui_render::TEX_ID_STATIC_ATLAS);
+
+            // Verify mcui_get_texture_rgba(tex_id=2) returns StaticAtlas (1024x1024, gen=1)
+            let (mut sw, mut sh, mut sgen) = (0u32, 0u32, 0u32);
+            let mut slen = 0usize;
+            assert_eq!(
+                mcui_get_texture_rgba(
+                    handle,
+                    2,
+                    &mut sw,
+                    &mut sh,
+                    &mut sgen,
+                    std::ptr::null_mut(),
+                    0,
+                    &mut slen
+                ),
+                0
+            );
+            assert_eq!((sw, sh, sgen, slen), (1024, 1024, 1, 1024 * 1024 * 4));
+
+            // In-place resize via C ABI mcui_resize
+            assert_eq!(mcui_resize(std::ptr::null_mut(), 1280, 720, 2.0), 0);
+            assert_eq!(mcui_resize(handle, 0, 720, 2.0), 0);
+            assert_eq!(mcui_resize(handle, 1280, 720, 2.0), 1);
+
+            // Layout updated to logical 640x360 and StaticAtlas preserved (gen still 1)!
+            let sid = CString::new("s0").unwrap();
+            let root_p = CString::new("/root").unwrap();
+            let (mut rw, mut rh) = (0.0f32, 0.0f32);
+            assert_eq!(mcui_get_size(handle, sid.as_ptr(), root_p.as_ptr(), &mut rw, &mut rh), 1);
+            assert_eq!((rw, rh), (640.0, 360.0));
+
+            let mut sgen2 = 0u32;
+            assert_eq!(
+                mcui_get_texture_rgba(
+                    handle,
+                    2,
+                    &mut sw,
+                    &mut sh,
+                    &mut sgen2,
+                    std::ptr::null_mut(),
+                    0,
+                    &mut slen
+                ),
+                0
+            );
+            assert_eq!(sgen2, 1);
+
+            mcui_engine_free(handle);
+            let _ = std::fs::remove_dir_all(&tmp_root);
         }
     }
 }

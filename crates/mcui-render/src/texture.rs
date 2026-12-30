@@ -1,10 +1,12 @@
 //! Self-contained RGBA8 `TextureImage`, `TextureStore`, exact nearest/bilinear
 //! sampling, and Bedrock `ui_grayscale` shader conversion.
 
-use std::collections::HashMap;
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
 
-use image::RgbaImage;
+use image::{ImageFormat, RgbaImage};
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::error::RenderError;
@@ -167,14 +169,27 @@ impl TextureImage {
     /// Load a `.png`, `.tga`, or `.jpg` image from disk into RGBA8.
     pub fn from_file(path: impl AsRef<Path>) -> Result<Self, RenderError> {
         let p = path.as_ref();
-        let img = image::open(p)?.to_rgba8();
+        let img = image::open(p)?.into_rgba8();
         Ok(Self::from_rgba_image(img, p.to_string_lossy().into_owned()))
     }
 
     /// Decode a `.png`, `.tga`, or `.jpg` image from in-memory bytes into RGBA8.
     pub fn from_bytes(bytes: &[u8], path: impl Into<String>) -> Result<Self, RenderError> {
-        let img = image::load_from_memory(bytes)?.to_rgba8();
+        let img = image::load_from_memory(bytes)?.into_rgba8();
         Ok(Self::from_rgba_image(img, path))
+    }
+
+    /// Fast-path PNG decoder from in-memory bytes (skips image format guessing and avoids RGBA8 clone).
+    pub fn from_png_bytes(bytes: &[u8], path: impl Into<String>) -> Result<Self, RenderError> {
+        let img = image::load_from_memory_with_format(bytes, ImageFormat::Png)?.into_rgba8();
+        Ok(Self::from_rgba_image(img, path))
+    }
+
+    /// Fast-path PNG loader from disk via single `fs::read` + direct `ImageFormat::Png` decode.
+    pub fn from_png_file(path: impl AsRef<Path>) -> Result<Self, RenderError> {
+        let p = path.as_ref();
+        let bytes = fs::read(p)?;
+        Self::from_png_bytes(&bytes, p.to_string_lossy().into_owned())
     }
 
     /// Fetch RGBA8 texel at `(x, y)` (clamped if out of bounds; returns `[0,0,0,0]` if empty).
@@ -312,6 +327,126 @@ impl TextureStore {
         id
     }
 
+    /// Register an additional lookup key aliasing an existing [`TextureId`].
+    pub fn alias_key(&mut self, key: impl Into<String>, id: TextureId) {
+        if (id.0 as usize) < self.textures.len() {
+            self.by_key.insert(key.into(), id);
+        }
+    }
+
+    /// Parallel-decode `(logical_key, disk_path)` pairs via `rayon` and register each decoded
+    /// [`TextureImage`] under `logical_key`, `logical_key + ".png"` (when applicable), and the
+    /// exact `disk_path` string so subsequent `get_or_load` / `id_by_key` calls hit memory in 0 ms.
+    ///
+    /// Returns `(logical_key, TextureId, [width, height], newly_decoded)` in deterministic input order.
+    pub fn prewarm_paths_parallel(
+        &mut self,
+        entries: &[(String, PathBuf)],
+    ) -> Vec<(String, TextureId, [u32; 2], bool)> {
+        let mut results: Vec<(String, TextureId, [u32; 2], bool)> = Vec::new();
+        let mut to_decode: Vec<(String, PathBuf, String)> = Vec::new();
+        let mut seen_logical: HashSet<String> = HashSet::new();
+
+        for (logical_key, disk_path) in entries {
+            if !seen_logical.insert(logical_key.clone()) {
+                continue;
+            }
+            let disk_str = disk_path.to_string_lossy().into_owned();
+            if let Some(id) = self
+                .by_key
+                .get(logical_key)
+                .copied()
+                .or_else(|| self.by_key.get(&disk_str).copied())
+            {
+                self.alias_key(logical_key.clone(), id);
+                self.alias_key(disk_str, id);
+                if !logical_key.ends_with(".png") {
+                    self.alias_key(format!("{}.png", logical_key), id);
+                }
+                let dims = self
+                    .get(id)
+                    .map(|img| [img.width, img.height])
+                    .unwrap_or([0, 0]);
+                results.push((logical_key.clone(), id, dims, false));
+            } else {
+                to_decode.push((logical_key.clone(), disk_path.clone(), disk_str));
+            }
+        }
+
+        let mut decoded: Vec<(usize, String, String, TextureImage)> = {
+            // Schedule largest files first (LPT) so rayon never stalls on huge tail PNGs.
+            let mut work: Vec<(usize, u64, String, PathBuf, String)> = to_decode
+                .into_iter()
+                .enumerate()
+                .map(|(orig_idx, (logical_key, disk_path, disk_str))| {
+                    let sz = fs::metadata(&disk_path).map(|m| m.len()).unwrap_or(0);
+                    (orig_idx, sz, logical_key, disk_path, disk_str)
+                })
+                .collect();
+            work.sort_by(|a, b| b.1.cmp(&a.1));
+            work.into_par_iter()
+                .filter_map(|(orig_idx, _, logical_key, disk_path, disk_str)| {
+                    let bytes = fs::read(&disk_path).ok()?;
+                    let is_png = disk_path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|e| e.eq_ignore_ascii_case("png"));
+                    let img = if is_png {
+                        TextureImage::from_png_bytes(&bytes, disk_str.clone()).ok()?
+                    } else {
+                        TextureImage::from_bytes(&bytes, disk_str.clone()).ok()?
+                    };
+                    Some((orig_idx, logical_key, disk_str, img))
+                })
+                .collect()
+        };
+        decoded.sort_by_key(|(orig_idx, _, _, _)| *orig_idx);
+
+        for (_, logical_key, disk_str, img) in decoded {
+            let dims = [img.width, img.height];
+            let id = self.insert_with_key(logical_key.clone(), img);
+            self.alias_key(disk_str, id);
+            if !logical_key.ends_with(".png") {
+                self.alias_key(format!("{}.png", logical_key), id);
+            }
+            results.push((logical_key, id, dims, true));
+        }
+
+        results
+    }
+
+    /// Recursively collect and parallel-decode all `.png` files under `root_dir/<dir>` for
+    /// each subdirectory in `dirs`, registering each image under its normalized extensionless
+    /// logical resource key (e.g. `"textures/pyreact_ore/skin/btn_dark_default"`), `.png` key,
+    /// and filesystem path.
+    ///
+    /// Returns the number of newly decoded textures.
+    pub fn prewarm_textures(&mut self, root_dir: &Path, dirs: &[&str]) -> usize {
+        let mut entries: Vec<(String, PathBuf)> = Vec::new();
+        for &dir in dirs {
+            let norm_dir = dir.replace('\\', "/");
+            let norm_dir = norm_dir.trim_matches('/');
+            if norm_dir.is_empty() {
+                continue;
+            }
+            let mut full_dir = root_dir.to_path_buf();
+            for seg in norm_dir.split('/') {
+                if !seg.is_empty() && seg != "." {
+                    full_dir.push(seg);
+                }
+            }
+            if !full_dir.is_dir() {
+                continue;
+            }
+            collect_pngs_under_root(root_dir, &full_dir, &mut entries);
+        }
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        self.prewarm_paths_parallel(&entries)
+            .into_iter()
+            .filter(|(_, _, _, newly)| *newly)
+            .count()
+    }
+
     /// Load a texture from disk if not already cached by its path string.
     pub fn get_or_load(&mut self, path: impl AsRef<Path>) -> Result<TextureId, RenderError> {
         let p = path.as_ref();
@@ -358,5 +493,38 @@ impl TextureStore {
     pub fn clear(&mut self) {
         self.textures.clear();
         self.by_key.clear();
+    }
+}
+
+fn collect_pngs_under_root(root_dir: &Path, cur_dir: &Path, out: &mut Vec<(String, PathBuf)>) {
+    let Ok(rd) = fs::read_dir(cur_dir) else {
+        return;
+    };
+    for entry in rd.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        let path = entry.path();
+        if ft.is_dir() {
+            collect_pngs_under_root(root_dir, &path, out);
+        } else if ft.is_file()
+            && path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("png"))
+        {
+            if let Ok(rel) = path.strip_prefix(root_dir) {
+                let rel_norm = rel.to_string_lossy().replace('\\', "/");
+                let logical_key = rel_norm
+                    .trim_start_matches('/')
+                    .strip_suffix(".png")
+                    .or_else(|| rel_norm.trim_start_matches('/').strip_suffix(".PNG"))
+                    .unwrap_or_else(|| rel_norm.trim_start_matches('/'))
+                    .to_string();
+                if !logical_key.is_empty() {
+                    out.push((logical_key, path));
+                }
+            }
+        }
     }
 }

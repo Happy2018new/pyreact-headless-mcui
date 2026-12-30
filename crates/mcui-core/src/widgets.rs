@@ -1939,13 +1939,13 @@ pub fn handle_pointer_down(
     let prev_edit = input_state.selected_text_edit;
     let mut hit_same_edit = false;
 
-    // Also close any open Dropdown whose toggle/content was NOT hit
+    // Also close any open Dropdown whose toggle/content was NOT hit (O(dropdowns) cached index)
     let open_dropdowns: Vec<ControlId> = tree
-        .dfs_preorder(tree.root)
+        .dropdown_controls_cached()
         .into_iter()
         .filter(|&id| {
             tree.get(id)
-                .is_some_and(|c| c.dropdown.is_some() && c.toggle.as_ref().is_some_and(|t| t.checked))
+                .is_some_and(|c| c.toggle.as_ref().is_some_and(|t| t.checked))
         })
         .collect();
 

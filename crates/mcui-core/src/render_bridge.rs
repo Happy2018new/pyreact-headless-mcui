@@ -9,7 +9,7 @@ use mcui_json::{ResourcePackStack, TextureSidecar};
 use mcui_render::{
     emit_glyph_gpu_quad, emit_placeholder_gpu_quads, emit_sprite_gpu_quads, encode_mudl_quads,
     ControlBbox, DisplayList, GlyphAtlas, GlyphQuadCmd, GpuQuad, GuiData, NineSliceMode,
-    PlaceholderDrawCmd, SpriteDrawCmd, SpriteMaterial, TextureId, TextureStore,
+    PlaceholderDrawCmd, SpriteDrawCmd, SpriteMaterial, StaticAtlas, TextureId, TextureStore,
 };
 
 use crate::control::{CachedTextLayout, ControlId, TextComponent, VisualTree};
@@ -37,6 +37,18 @@ impl TextureCache {
         self.by_logical_path.clear();
     }
 
+    pub fn contains(&self, logical_path: &str) -> bool {
+        self.by_logical_path.contains_key(logical_path)
+    }
+
+    pub fn insert_prewarmed(&mut self, logical_key: String, entry: CachedTextureEntry) {
+        if !logical_key.ends_with(".png") {
+            self.by_logical_path
+                .insert(format!("{}.png", logical_key), Some(entry.clone()));
+        }
+        self.by_logical_path.insert(logical_key, Some(entry));
+    }
+
     pub fn resolve_and_load(
         &mut self,
         logical_path: &str,
@@ -47,6 +59,27 @@ impl TextureCache {
             return None;
         }
         if !self.by_logical_path.contains_key(logical_path) {
+            // Check normalized extensionless key first so prewarmed textures hit in 0 ms
+            // regardless of leading slashes, backslashes, or `.png` suffixes.
+            let norm = logical_path.replace('\\', "/");
+            let trimmed = norm.trim_start_matches('/');
+            let lower = trimmed.to_ascii_lowercase();
+            let base = if lower.ends_with(".png")
+                || lower.ends_with(".tga")
+                || lower.ends_with(".jpg")
+            {
+                &trimmed[..trimmed.len() - 4]
+            } else if lower.ends_with(".jpeg") {
+                &trimmed[..trimmed.len() - 5]
+            } else {
+                trimmed
+            };
+            if let Some(existing) = self.by_logical_path.get(base).cloned() {
+                self.by_logical_path
+                    .insert(logical_path.to_string(), existing);
+                return self.by_logical_path.get(logical_path).and_then(Option::as_ref);
+            }
+
             let loaded = packs.resolve_texture(logical_path).and_then(|res| {
                 let id = store.get_or_load(&res.image_path).ok()?;
                 let dims = store
@@ -586,7 +619,7 @@ pub fn build_display_list(
     (display_list, bboxes, stats)
 }
 
-/// Fast zero-allocation direct export from live visible `VisualTree`s into a binary `MUDL` v1
+/// Fast zero-allocation direct export from live visible `VisualTree`s into a binary `MUDL` v2
 /// GPU display list buffer (skipping `control_path` strings, `ControlBbox`es, `SpriteComponent`
 /// clones, `TextComponent` clones, and `GlyphPixels` clones while sharing exact `mcui-render` math).
 #[allow(clippy::too_many_arguments)]
@@ -597,7 +630,8 @@ pub fn export_screens_to_mudl(
     textures: &mut TextureStore,
     font_engine: Option<&FontEngine>,
     gui_data: &GuiData,
-    atlas: &mut GlyphAtlas,
+    glyph_atlas: &mut GlyphAtlas,
+    static_atlas: &mut StaticAtlas,
     draw_placeholders: bool,
     no_text: bool,
     scratch_quads: &mut Vec<GpuQuad>,
@@ -795,6 +829,7 @@ pub fn export_screens_to_mudl(
                                 item.scissor,
                                 textures,
                                 gui_data,
+                                static_atlas,
                                 scratch_quads,
                             );
                         }
@@ -896,7 +931,7 @@ pub fn export_screens_to_mudl(
                                             item.scissor,
                                             item.scissor,
                                             gui_data,
-                                            atlas,
+                                            glyph_atlas,
                                             scratch_quads,
                                         );
                                     }
@@ -913,7 +948,8 @@ pub fn export_screens_to_mudl(
     encode_mudl_quads(
         gui_data.phys_w,
         gui_data.phys_h,
-        atlas.generation(),
+        glyph_atlas.generation(),
+        static_atlas.generation(),
         scratch_quads,
         out_buf,
     );

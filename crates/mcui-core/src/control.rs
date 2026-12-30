@@ -466,6 +466,7 @@ pub struct VisualTree {
     scroll_view_controls: Vec<ControlId>,
     slider_controls: Vec<ControlId>,
     anim_controls: Vec<ControlId>,
+    dropdown_controls: Vec<ControlId>,
     has_visible_view_binding: bool,
     has_alpha_view_binding: bool,
     has_enabled_view_binding: bool,
@@ -530,6 +531,7 @@ impl VisualTree {
             scroll_view_controls: Vec::new(),
             slider_controls: Vec::new(),
             anim_controls: Vec::new(),
+            dropdown_controls: Vec::new(),
             has_visible_view_binding: false,
             has_alpha_view_binding: false,
             has_enabled_view_binding: false,
@@ -637,6 +639,7 @@ impl VisualTree {
             scroll_view_controls: Vec::new(),
             slider_controls: Vec::new(),
             anim_controls: Vec::new(),
+            dropdown_controls: Vec::new(),
             has_visible_view_binding: false,
             has_alpha_view_binding: false,
             has_enabled_view_binding: false,
@@ -1536,6 +1539,7 @@ impl VisualTree {
         self.scroll_view_controls.clear();
         self.slider_controls.clear();
         self.anim_controls.clear();
+        self.dropdown_controls.clear();
         self.has_visible_view_binding = false;
         self.has_alpha_view_binding = false;
         self.has_enabled_view_binding = false;
@@ -1587,6 +1591,9 @@ impl VisualTree {
             if c.animation.is_some() {
                 self.anim_controls.push(id);
             }
+            if c.dropdown.is_some() {
+                self.dropdown_controls.push(id);
+            }
             for &ch in c.children.iter().rev() {
                 stack.push(ch);
             }
@@ -1628,6 +1635,12 @@ impl VisualTree {
     pub fn anim_controls_cached(&mut self) -> Vec<ControlId> {
         self.ensure_indices();
         self.anim_controls.clone()
+    }
+
+    #[inline]
+    pub fn dropdown_controls_cached(&mut self) -> Vec<ControlId> {
+        self.ensure_indices();
+        self.dropdown_controls.clone()
     }
 
     #[inline]
@@ -1712,23 +1725,39 @@ impl VisualTree {
 
     /// True if changing `size` on `id` could affect its own position, children, parent, or siblings.
     pub fn size_change_affects_layout(&self, id: ControlId) -> bool {
+        if id == self.root {
+            return true;
+        }
         let Some(c) = self.get(id) else {
             return false;
         };
-        if !c.children.is_empty() || c.text.is_some() {
+        if !c.children.is_empty()
+            || c.text.is_some()
+            || c.name == "scrolling_content"
+            || c.name == "scrolling_view_port"
+        {
             return true;
         }
         if let Some(ref l) = c.layout {
-            if l.anchor_to != Anchor::TopLeft {
+            if l.inherit_max_sibling_width || l.inherit_max_sibling_height {
                 return true;
             }
-            if layout_pair_uses_self(&l.size) || layout_pair_uses_self(&l.offset) {
+            if !c.lock_pos_by_modsdk && l.anchor_to != Anchor::TopLeft {
+                return true;
+            }
+            if layout_pair_uses_self(&l.size)
+                || (!c.lock_pos_by_modsdk && layout_pair_uses_self(&l.offset))
+            {
                 return true;
             }
         }
         if let Some(pid) = c.parent {
             if let Some(p) = self.get(pid) {
-                if p.stack_panel.is_some() || p.grid.is_some() {
+                if p.stack_panel.is_some()
+                    || p.grid.is_some()
+                    || p.scroll_view.is_some()
+                    || p.slider.is_some()
+                {
                     return true;
                 }
                 if let Some(ref pl) = p.layout {
@@ -2057,28 +2086,48 @@ impl VisualTree {
     }
 
     /// ModSDK `SetSize` (`0x98a4f30`):
-    /// - `resize_children == true`: writes pixel `LayoutSize`, does NOT set `lock_size_by_modsdk`, marks layout dirty.
+    /// - `resize_children == true`: writes pixel `LayoutSize`, does NOT set `lock_size_by_modsdk`;
+    ///   marks `DIRTY_VISUAL` only for isolated leaf controls whose size cannot affect any other
+    ///   control's layout, and `DIRTY_LAYOUT | DIRTY_VISUAL` otherwise.
     /// - `resize_children == false`: unlocks, writes `size`, sets `lock_size_by_modsdk = true`!
     pub fn set_size_modsdk(&mut self, id: ControlId, size: [f32; 2], resize_children: bool) -> bool {
         let size = [sanitize_f32(size[0]), sanitize_f32(size[1])];
         if resize_children {
-            let Some(c) = self.get_mut(id) else {
-                return false;
-            };
-            let target_layout = LayoutAxisPair::pixels(size[0], size[1]);
-            let mut changed = false;
-            if let Some(l) = &mut c.layout {
-                if l.size != target_layout {
-                    l.size = target_layout;
+            let (changed, can_bypass_layout) = {
+                let Some(c) = self.get_mut(id) else {
+                    return false;
+                };
+                let target_layout = LayoutAxisPair::pixels(size[0], size[1]);
+                let mut changed = false;
+                let mut has_bounds = false;
+                if let Some(l) = &mut c.layout {
+                    if l.size != target_layout {
+                        l.size = target_layout;
+                        changed = true;
+                    }
+                    has_bounds = l.min_size.is_some() || l.max_size.is_some();
+                }
+                if !c.lock_size_by_modsdk && c.size != size {
+                    c.size = size;
                     changed = true;
                 }
-            }
-            if !c.lock_size_by_modsdk && c.size != size {
-                c.size = size;
-                changed = true;
-            }
+                let bypass = !c.lock_size_by_modsdk
+                    && !has_bounds
+                    && c.grid.is_none()
+                    && c.scroll_view.is_none()
+                    && c.slider.is_none()
+                    && size[0] >= c.min_size_solved[0]
+                    && size[0] <= c.max_size_solved[0]
+                    && size[1] >= c.min_size_solved[1]
+                    && size[1] <= c.max_size_solved[1];
+                (changed, bypass)
+            };
             if changed {
-                self.mark_dirty(Self::DIRTY_LAYOUT | Self::DIRTY_VISUAL);
+                if can_bypass_layout && !self.size_change_affects_layout(id) {
+                    self.dirty_flags |= Self::DIRTY_VISUAL;
+                } else {
+                    self.mark_dirty(Self::DIRTY_LAYOUT | Self::DIRTY_VISUAL);
+                }
             }
         } else {
             let size_changed = match self.get_mut(id) {

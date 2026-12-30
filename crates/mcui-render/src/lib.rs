@@ -27,10 +27,11 @@ pub use display_list::{
 };
 pub use display_list_export::{
     decode_mudl_buffer, emit_glyph_gpu_quad, emit_placeholder_gpu_quads, emit_sprite_gpu_quads,
-    encode_mudl_quads, export_display_list_to_mudl, pack_rgba_u32, rasterize_mudl_software,
-    GlyphAtlas, GlyphAtlasRect, GpuQuad, MudlHeader, MUDL_HEADER_BYTES, MUDL_MAGIC,
-    MUDL_QUAD_BYTES, MUDL_VERSION, QUAD_FLAG_BILINEAR, QUAD_FLAG_GRAYSCALE, QUAD_FLAG_REPEAT_UV,
-    TEX_ID_GLYPH_ATLAS, TEX_ID_STATIC_BASE, TEX_ID_WHITE, WHITE_1X1_RGBA,
+    encode_mudl_quads, export_display_list_to_mudl, pack_rgba_u32, rasterize_mudl_reference,
+    rasterize_mudl_software, GlyphAtlas, GlyphAtlasRect, GpuQuad, MudlHeader, StaticAtlas,
+    StaticAtlasRect, MUDL_HEADER_BYTES, MUDL_MAGIC, MUDL_QUAD_BYTES, MUDL_VERSION,
+    QUAD_FLAG_BILINEAR, QUAD_FLAG_GRAYSCALE, QUAD_FLAG_REPEAT_UV, STATIC_ATLAS_MAX_ITEM_DIM,
+    TEX_ID_GLYPH_ATLAS, TEX_ID_STATIC_ATLAS, TEX_ID_STATIC_BASE, TEX_ID_WHITE, WHITE_1X1_RGBA,
 };
 pub use error::RenderError;
 pub use gui_data::{

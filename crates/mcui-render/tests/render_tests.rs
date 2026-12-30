@@ -4,12 +4,13 @@ use mcui_render::{
     compute_diff, compute_display_list_dirty_rect, decode_mudl_buffer, display_list_has_overlay,
     explain_pixel, export_display_list_to_mudl, find_overlay_batch_split, flush_text_draw_origin,
     rasterize, rasterize_batches_into, rasterize_into, rasterize_into_region,
-    rasterize_mudl_software, render_diff_montage, text_shadow_color, text_shadow_offset,
+    rasterize_mudl_reference, render_diff_montage, text_shadow_color, text_shadow_offset,
     ClipDirection, ControlBbox, DiffConfig, DisplayList, ExcludedRect, Framebuffer, GlyphAtlas,
     GlyphQuadCmd, GuiData, NineSliceMode, PixelHitKind, PlaceholderDrawCmd, RenderBatch,
-    SpriteDrawCmd, SpriteMaterial, TextureId, TextureImage, TextureStore, TiledMode, WrapMode,
-    GUI_SCALE_MOBILE_MIN, GUI_SCALE_TABLE, MUDL_HEADER_BYTES, MUDL_QUAD_BYTES, MUDL_VERSION,
-    OVERLAY_LAYER_THRESHOLD, TEX_ID_GLYPH_ATLAS, TEX_ID_STATIC_BASE,
+    SpriteDrawCmd, SpriteMaterial, StaticAtlas, TextureId, TextureImage, TextureStore, TiledMode,
+    WrapMode, GUI_SCALE_MOBILE_MIN, GUI_SCALE_TABLE, MUDL_HEADER_BYTES, MUDL_QUAD_BYTES,
+    MUDL_VERSION, OVERLAY_LAYER_THRESHOLD, TEX_ID_GLYPH_ATLAS, TEX_ID_STATIC_ATLAS,
+    TEX_ID_STATIC_BASE,
 };
 
 fn approx_eq(a: f32, b: f32, eps: f32) -> bool {
@@ -1689,24 +1690,37 @@ fn test_mudl_display_list_software_parity_all_features() {
     let mut ref_fb = Framebuffer::with_clear_color(gui.phys_w, gui.phys_h, bg);
     rasterize_into(&dl, &store, &gui, &mut ref_fb);
 
-    // Export binary MUDL v1 + software rasterize via texture registry
-    let mut atlas = GlyphAtlas::new();
+    // Export binary MUDL v2 + software rasterize via texture registry (with StaticAtlas!)
+    let mut glyph_atlas = GlyphAtlas::new();
+    let mut static_atlas = StaticAtlas::new();
     let mut mudl_buf = Vec::new();
-    let qcount = export_display_list_to_mudl(&dl, &store, &gui, &mut atlas, false, &mut mudl_buf);
+    let qcount = export_display_list_to_mudl(
+        &dl,
+        &store,
+        &gui,
+        &mut glyph_atlas,
+        &mut static_atlas,
+        false,
+        &mut mudl_buf,
+    );
     assert!(qcount > 10);
     assert_eq!(mudl_buf.len(), MUDL_HEADER_BYTES + (qcount as usize) * MUDL_QUAD_BYTES);
     let (hdr, quads) = decode_mudl_buffer(&mudl_buf).expect("decode MUDL");
     assert_eq!(hdr.version, MUDL_VERSION);
     assert_eq!((hdr.fb_w, hdr.fb_h, hdr.quad_count), (320, 240, qcount));
-    assert_eq!(hdr.atlas_gen, atlas.generation());
-    assert_eq!(atlas.glyph_count(), 2); // shadow + fg share the exact same Alpha8 glyph!
+    assert_eq!(hdr.glyph_atlas_gen, glyph_atlas.generation());
+    assert_eq!(hdr.static_atlas_gen, static_atlas.generation());
+    assert_eq!(glyph_atlas.glyph_count(), 2); // shadow + fg share the exact same Alpha8 glyph!
+    assert_eq!(static_atlas.entry_count(), 2); // tex_ns (16x16) + tex_tile (8x8 clamp clipped)
     assert_eq!(quads.len(), qcount as usize);
 
-    let mudl_fb = rasterize_mudl_software(
+    let mudl_fb = rasterize_mudl_reference(
         &mudl_buf,
         |tid| {
             if tid == TEX_ID_GLYPH_ATLAS {
-                Some((atlas.width(), atlas.height(), atlas.pixels()))
+                Some((glyph_atlas.width(), glyph_atlas.height(), glyph_atlas.pixels()))
+            } else if tid == TEX_ID_STATIC_ATLAS {
+                Some((static_atlas.width(), static_atlas.height(), static_atlas.pixels()))
             } else if tid >= TEX_ID_STATIC_BASE {
                 let t = store.get(TextureId((tid - TEX_ID_STATIC_BASE) as u32))?;
                 Some((t.width, t.height, t.pixels.as_slice()))
@@ -1737,13 +1751,31 @@ fn test_mudl_display_list_software_parity_all_features() {
     );
     assert!(max_delta <= 1, "max channel delta too large: {}", max_delta);
 
-    // Re-exporting identical frame must NOT bump atlas_gen!
-    let gen_before = atlas.generation();
-    export_display_list_to_mudl(&dl, &store, &gui, &mut atlas, false, &mut mudl_buf);
-    assert_eq!(atlas.generation(), gen_before);
+    // Re-exporting identical frame must NOT bump glyph_atlas_gen or static_atlas_gen!
+    let g_gen_before = glyph_atlas.generation();
+    let s_gen_before = static_atlas.generation();
+    export_display_list_to_mudl(
+        &dl,
+        &store,
+        &gui,
+        &mut glyph_atlas,
+        &mut static_atlas,
+        false,
+        &mut mudl_buf,
+    );
+    assert_eq!(glyph_atlas.generation(), g_gen_before);
+    assert_eq!(static_atlas.generation(), s_gen_before);
 
     // `no_text = true` must omit all `tex_id == 1` glyph quads!
-    export_display_list_to_mudl(&dl, &store, &gui, &mut atlas, true, &mut mudl_buf);
+    export_display_list_to_mudl(
+        &dl,
+        &store,
+        &gui,
+        &mut glyph_atlas,
+        &mut static_atlas,
+        true,
+        &mut mudl_buf,
+    );
     let (_, quads_no_text) = decode_mudl_buffer(&mudl_buf).unwrap();
     assert!(quads_no_text.iter().all(|q| q.tex_id != TEX_ID_GLYPH_ATLAS));
 }
@@ -1781,18 +1813,28 @@ fn test_mudl_glyph_atlas_growth_uv_rescaling_bit_exact() {
     let mut ref_fb = Framebuffer::with_clear_color(gui.phys_w, gui.phys_h, bg);
     rasterize_into(&dl, &store, &gui, &mut ref_fb);
 
-    let mut atlas = GlyphAtlas::with_initial_dim(32, 256);
+    let mut glyph_atlas = GlyphAtlas::with_initial_dim(32, 256);
+    let mut static_atlas = StaticAtlas::new();
     let mut mudl_buf = Vec::new();
-    let qcount = export_display_list_to_mudl(&dl, &store, &gui, &mut atlas, false, &mut mudl_buf);
+    let qcount = export_display_list_to_mudl(
+        &dl,
+        &store,
+        &gui,
+        &mut glyph_atlas,
+        &mut static_atlas,
+        false,
+        &mut mudl_buf,
+    );
     assert_eq!(qcount, 20);
-    assert!(atlas.width() >= 128, "expected atlas growth >= 128, got {}", atlas.width());
-    assert_eq!(atlas.generation(), 20);
+    assert!(glyph_atlas.width() >= 128, "expected atlas growth >= 128, got {}", glyph_atlas.width());
+    assert_eq!(glyph_atlas.generation(), 20);
+    assert_eq!(static_atlas.generation(), 0);
 
-    let mudl_fb = rasterize_mudl_software(
+    let mudl_fb = rasterize_mudl_reference(
         &mudl_buf,
         |tid| {
             if tid == TEX_ID_GLYPH_ATLAS {
-                Some((atlas.width(), atlas.height(), atlas.pixels()))
+                Some((glyph_atlas.width(), glyph_atlas.height(), glyph_atlas.pixels()))
             } else {
                 None
             }
@@ -1805,4 +1847,317 @@ fn test_mudl_glyph_atlas_growth_uv_rescaling_bit_exact() {
         mudl_fb.pixels, ref_fb.pixels,
         "mid-frame GlyphAtlas growth UV rescaling must be 100% bit-exact!"
     );
+}
+
+#[test]
+fn test_mudl_v2_static_atlas_zero_pixel_delta_and_draw_call_reduction() {
+    let mut store = TextureStore::new();
+
+    // 1. Small 16x16 9-slice skin texture (<= 128x128 -> packed into StaticAtlas!)
+    let mut ns_px = vec![0u8; 16 * 16 * 4];
+    for y in 0..16u32 {
+        for x in 0..16u32 {
+            let rgba = if x < 3 || x >= 13 || y < 3 || y >= 13 {
+                [230, 175, 45, 255]
+            } else {
+                [(30 + x * 10) as u8, (40 + y * 10) as u8, 190, 255]
+            };
+            let idx = ((y * 16 + x) * 4) as usize;
+            ns_px[idx..idx + 4].copy_from_slice(&rgba);
+        }
+    }
+    let tid_ns = store.insert(TextureImage::new(16, 16, ns_px, "textures/pyreact_ore/skin/btn").unwrap());
+
+    // 2. 24 distinct small 16x16 CJK / icon textures (<= 128x128 -> ALL packed into StaticAtlas!)
+    let mut cjk_ids = Vec::new();
+    for i in 0..24u32 {
+        let mut px = vec![0u8; 16 * 16 * 4];
+        for y in 0..16u32 {
+            for x in 0..16u32 {
+                let stroke = ((x + i) % 5 == 0) || ((y + i * 2) % 6 == 0);
+                let rgba = if stroke {
+                    [255, (180 + (i * 3) % 75) as u8, (100 + (i * 5) % 155) as u8, 255]
+                } else {
+                    [20, 30, 40, 0]
+                };
+                let idx = ((y * 16 + x) * 4) as usize;
+                px[idx..idx + 4].copy_from_slice(&rgba);
+            }
+        }
+        cjk_ids.push(
+            store.insert(
+                TextureImage::new(16, 16, px, format!("textures/pyreact_ore/type/ch_{:02}", i))
+                    .unwrap(),
+            ),
+        );
+    }
+
+    // 3. Large 256x256 movable-type CJK sprite sheet (> 128px):
+    //    - Small 32x32 sub-UV glyphs -> packed into StaticAtlas (tex_id = 2) with exact neighbor border!
+    //    - Whole 256x256 draw -> NOT packed, stays TEX_ID_STATIC_BASE + tid_large.0 (>= 3)!
+    let mut big_px = vec![0u8; 256 * 256 * 4];
+    for y in 0..256u32 {
+        for x in 0..256u32 {
+            let cell_x = x % 32;
+            let cell_y = y % 32;
+            let border = cell_x == 0 || cell_y == 0;
+            let rgba = if border {
+                [15, 25, 35, 128]
+            } else {
+                [((x * 3) & 255) as u8, ((y * 5) & 255) as u8, (((x + y) * 2) & 255) as u8, 255]
+            };
+            let idx = ((y * 256 + x) * 4) as usize;
+            big_px[idx..idx + 4].copy_from_slice(&rgba);
+        }
+    }
+    let tid_large = store.insert(TextureImage::new(256, 256, big_px, "textures/pyreact_ore/type/cjk_sheet").unwrap());
+
+    // 4. Small 16x16 tiled/repeating texture -> MUST NOT be packed into StaticAtlas!
+    let mut rep_px = vec![0u8; 16 * 16 * 4];
+    for y in 0..16u32 {
+        for x in 0..16u32 {
+            let rgba = if (x / 4 + y / 4) % 2 == 0 {
+                [100, 210, 130, 255]
+            } else {
+                [40, 80, 160, 255]
+            };
+            let idx = ((y * 16 + x) * 4) as usize;
+            rep_px[idx..idx + 4].copy_from_slice(&rgba);
+        }
+    }
+    let tid_tiled = store.insert(TextureImage::new(16, 16, rep_px, "textures/ui/tiled_bg").unwrap());
+
+    let gui = GuiData::new(480, 280, 2.0); // logical 240x140
+    let bg = [14, 18, 24, 255];
+    let mut dl = DisplayList::new();
+
+    // Large unpacked full-texture backdrop (> 128px)
+    dl.push_sprite(SpriteDrawCmd {
+        control_id: 1,
+        pos: [2.0, 2.0],
+        size: [64.0, 64.0],
+        texture_id: Some(tid_large),
+        color: [1.0, 1.0, 1.0, 1.0],
+        ..Default::default()
+    });
+
+    // Tiled small texture (must stay unpacked at TEX_ID_STATIC_BASE + tid_tiled.0)
+    dl.push_sprite(SpriteDrawCmd {
+        control_id: 2,
+        pos: [70.0, 2.0],
+        size: [48.0, 32.0],
+        texture_id: Some(tid_tiled),
+        tiled: TiledMode::Both,
+        tiled_scale: [1.0, 1.0],
+        color: [1.0, 1.0, 1.0, 1.0],
+        ..Default::default()
+    });
+
+    // 9-slice Bedrock + NetEaseOld + sub-UV bilinear + grayscale + clipped (all StaticAtlas!)
+    dl.push_sprite(SpriteDrawCmd {
+        control_id: 3,
+        pos: [122.0, 2.0],
+        size: [52.0, 28.0],
+        texture_id: Some(tid_ns),
+        color: [1.0, 1.0, 1.0, 1.0],
+        nineslice: NineSliceMode::Bedrock {
+            slices_ltrb: [3.0, 3.0, 3.0, 3.0],
+            base_size: None,
+            tiled: false,
+        },
+        ..Default::default()
+    });
+    dl.push_sprite(SpriteDrawCmd {
+        control_id: 4,
+        pos: [178.0, 2.0],
+        size: [50.0, 28.0],
+        texture_id: Some(tid_ns),
+        color: [1.0, 1.0, 1.0, 1.0],
+        material: SpriteMaterial::GrayscaleBilinear,
+        nineslice: NineSliceMode::NetEaseOld {
+            top: 3.0,
+            bottom: 3.0,
+            left: 3.0,
+            right: 3.0,
+        },
+        ..Default::default()
+    });
+    dl.push_sprite(SpriteDrawCmd {
+        control_id: 5,
+        pos: [70.0, 38.0],
+        size: [48.0, 24.0],
+        texture_id: Some(tid_ns),
+        uv: Some([2.0, 2.0]),
+        uv_size: Some([12.0, 12.0]),
+        clip_direction: ClipDirection::Left,
+        clip_ratio: 0.25,
+        clip_pixelperfect: false,
+        color: [1.0, 1.0, 1.0, 1.0],
+        material: SpriteMaterial::from_flags(false, true),
+        ..Default::default()
+    });
+
+    // 24 distinct small CJK PNGs in a row -> ALL batch into ONE tex_id = 2 draw run!
+    for (i, &cid) in cjk_ids.iter().enumerate() {
+        let col = (i % 12) as f32;
+        let row = (i / 12) as f32;
+        dl.push_sprite(SpriteDrawCmd {
+            control_id: 100 + i as u64,
+            pos: [2.0 + col * 18.0, 68.0 + row * 12.0],
+            size: [16.0, 8.0],
+            texture_id: Some(cid),
+            color: [1.0, 1.0, 1.0, 1.0],
+            material: SpriteMaterial::from_flags(false, i % 2 == 0),
+            ..Default::default()
+        });
+    }
+
+    // 6 movable-type sub-UV glyphs extracted from the 256x256 sheet (both nearest & bilinear!)
+    for i in 0..6u32 {
+        dl.push_sprite(SpriteDrawCmd {
+            control_id: 200 + i as u64,
+            pos: [2.0 + (i as f32) * 34.0, 96.0],
+            size: [32.0, 32.0],
+            texture_id: Some(tid_large),
+            uv: Some([(i * 32) as f32, 32.0]),
+            uv_size: Some([32.0, 32.0]),
+            color: [1.0, 1.0, 1.0, 1.0],
+            material: SpriteMaterial::from_flags(false, i % 2 == 0),
+            ..Default::default()
+        });
+    }
+
+    // GlyphAtlas text glyph
+    let alpha_glyph = vec![255u8; 8 * 8];
+    dl.push_glyph(GlyphQuadCmd {
+        control_id: 300,
+        pos: [212.0, 96.0],
+        size: [12.0, 12.0],
+        color: [1.0, 1.0, 1.0, 1.0],
+        glyph_w: 8,
+        glyph_h: 8,
+        is_rgba: false,
+        pixels: alpha_glyph,
+        bilinear: true,
+        local_uv: [0.0, 0.0, 1.0, 1.0],
+        ..Default::default()
+    });
+
+    // Reference CPU soft rasterization
+    let mut ref_fb = Framebuffer::with_clear_color(gui.phys_w, gui.phys_h, bg);
+    rasterize_into(&dl, &store, &gui, &mut ref_fb);
+
+    // Use a small initial StaticAtlas (64x64 -> grows to 128 -> 256 mid-frame!) to prove growth parity too!
+    let mut glyph_atlas = GlyphAtlas::new();
+    let mut static_atlas = StaticAtlas::with_initial_dim(64, 512);
+    let mut mudl_buf = Vec::new();
+    let qcount = export_display_list_to_mudl(
+        &dl,
+        &store,
+        &gui,
+        &mut glyph_atlas,
+        &mut static_atlas,
+        false,
+        &mut mudl_buf,
+    );
+    assert!(qcount > 40);
+    assert!(static_atlas.width() >= 128, "expected StaticAtlas mid-frame growth");
+
+    let (hdr, quads) = decode_mudl_buffer(&mudl_buf).expect("decode MUDL v2");
+    assert_eq!(hdr.version, 2);
+    assert_eq!(mudl_buf.len(), 28 + (hdr.quad_count as usize) * 48);
+    assert_eq!(hdr.glyph_atlas_gen, glyph_atlas.generation());
+    assert_eq!(hdr.static_atlas_gen, static_atlas.generation());
+
+    // Assert exact texture routing:
+    // - Large full texture stays unpacked at TEX_ID_STATIC_BASE + tid_large.0
+    assert!(quads.iter().any(|q| q.tex_id == TEX_ID_STATIC_BASE + tid_large.0 as u16));
+    // - Tiled small texture stays unpacked at TEX_ID_STATIC_BASE + tid_tiled.0
+    assert!(quads.iter().any(|q| q.tex_id == TEX_ID_STATIC_BASE + tid_tiled.0 as u16));
+    // - None of the 24 small CJK PNGs or 9-slice skin leak as individual unpacked tex_ids!
+    for &cid in &cjk_ids {
+        assert!(!quads.iter().any(|q| q.tex_id == TEX_ID_STATIC_BASE + cid.0 as u16));
+    }
+    assert!(!quads.iter().any(|q| q.tex_id == TEX_ID_STATIC_BASE + tid_ns.0 as u16));
+    // - GlyphAtlas present at tex_id == 1, StaticAtlas present at tex_id == 2
+    assert!(quads.iter().any(|q| q.tex_id == TEX_ID_GLYPH_ATLAS));
+    assert!(quads.iter().any(|q| q.tex_id == TEX_ID_STATIC_ATLAS));
+
+    // Verify DrawCall count reduction on the 24 CJK textures (all share tex_id = 2!)
+    let unique_tex_ids: std::collections::HashSet<u16> = quads.iter().map(|q| q.tex_id).collect();
+    assert_eq!(
+        unique_tex_ids.len(),
+        4,
+        "28 distinct textures collapsed to 4 GPU textures (GlyphAtlas + StaticAtlas + large + tiled)"
+    );
+
+    // Reference software rasterizer MUST produce ZERO pixel difference (max_delta == 0)!
+    let mudl_fb = rasterize_mudl_reference(
+        &mudl_buf,
+        |tid| {
+            if tid == TEX_ID_GLYPH_ATLAS {
+                Some((glyph_atlas.width(), glyph_atlas.height(), glyph_atlas.pixels()))
+            } else if tid == TEX_ID_STATIC_ATLAS {
+                Some((static_atlas.width(), static_atlas.height(), static_atlas.pixels()))
+            } else if tid >= TEX_ID_STATIC_BASE {
+                let t = store.get(TextureId((tid - TEX_ID_STATIC_BASE) as u32))?;
+                Some((t.width, t.height, t.pixels.as_slice()))
+            } else {
+                None
+            }
+        },
+        bg,
+    )
+    .expect("rasterize MUDL v2");
+
+    let mut max_delta = 0i32;
+    let mut diff_px = 0usize;
+    for (idx, (a, b)) in mudl_fb.pixels.chunks_exact(4).zip(ref_fb.pixels.chunks_exact(4)).enumerate() {
+        let d = (a[0] as i32 - b[0] as i32)
+            .abs()
+            .max((a[1] as i32 - b[1] as i32).abs())
+            .max((a[2] as i32 - b[2] as i32).abs())
+            .max((a[3] as i32 - b[3] as i32).abs());
+        if d > max_delta {
+            max_delta = d;
+        }
+        if d > 0 {
+            diff_px += 1;
+            if diff_px <= 5 {
+                let x = idx % (gui.phys_w as usize);
+                let y = idx / (gui.phys_w as usize);
+                eprintln!("diff at ({},{}): mudl={:?} ref={:?}", x, y, a, b);
+            }
+        }
+    }
+    assert_eq!(
+        max_delta, 0,
+        "MUDL v2 StaticAtlas parity must have max_delta == 0 (got {}, diff_px={})",
+        max_delta, diff_px
+    );
+}
+
+#[test]
+fn test_texture_store_prewarm_textures_parallel_rayon() {
+    let tmp_root = std::env::temp_dir().join("mcui_render_prewarm_test");
+    let _ = std::fs::remove_dir_all(&tmp_root);
+    let sub = tmp_root.join("textures").join("ui");
+    std::fs::create_dir_all(&sub).unwrap();
+    for i in 0..8u8 {
+        Framebuffer::with_clear_color(8, 8, [i * 30, 50, 200, 255])
+            .save_png(sub.join(format!("t{}.png", i)))
+            .unwrap();
+    }
+
+    let mut store = TextureStore::new();
+    let n = store.prewarm_textures(&tmp_root, &["textures/ui"]);
+    assert_eq!(n, 8);
+    assert_eq!(store.prewarm_textures(&tmp_root, &["textures/ui"]), 0);
+    let id = store.id_by_key("textures/ui/t3").expect("logical key");
+    assert_eq!(store.get(id).unwrap().pixel(0, 0), [90, 50, 200, 255]);
+
+    // Exact disk path also hits RAM even after directory deletion!
+    let disk_p = sub.join("t3.png");
+    let _ = std::fs::remove_dir_all(&tmp_root);
+    assert_eq!(store.get_or_load(&disk_p).unwrap(), id);
 }

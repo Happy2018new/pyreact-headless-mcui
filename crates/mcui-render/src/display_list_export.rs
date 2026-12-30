@@ -1,5 +1,6 @@
-//! Binary GPU DisplayList (`MUDL` v1, Little-Endian) encoder, dynamic shelf-packed
-//! RGBA8 `GlyphAtlas` (`tex_id = 1`), and reference software parity decoder/rasterizer.
+//! Binary GPU DisplayList (`MUDL` v2, Little-Endian) encoder, dynamic shelf-packed
+//! RGBA8 `GlyphAtlas` (`tex_id = 1`), dynamic shelf-packed RGBA8 `StaticAtlas` (`tex_id = 2`),
+//! and reference software parity decoder/rasterizer.
 //!
 //! Shares exact coordinate snapping, 9-slice decomposition, tiling, clipping, scissor
 //! resolution, and material/grayscale math directly with [`crate::rasterizer`].
@@ -7,20 +8,23 @@
 use std::collections::HashMap;
 
 use crate::display_list::{
-    ClipDirection, DisplayList, GlyphQuadCmd, PlaceholderDrawCmd, SpriteDrawCmd,
+    ClipDirection, DisplayList, GlyphQuadCmd, NineSliceMode, PlaceholderDrawCmd, SpriteDrawCmd,
+    TiledMode,
 };
 use crate::gui_data::GuiData;
 use crate::rasterizer::{
     expand_sprite_quads, f32_to_u8, resolve_clip_bounds, submitted_quad_phys_verts, Framebuffer,
 };
-use crate::texture::{apply_sprite_material_tint, TextureImage, TextureStore, WrapMode};
+use crate::texture::{
+    apply_sprite_material_tint, TextureId, TextureImage, TextureStore, WrapMode,
+};
 
 /// 4-byte binary magic prefix for `MUDL` display list buffers.
 pub const MUDL_MAGIC: [u8; 4] = *b"MUDL";
-/// Binary wire format version (`1`).
-pub const MUDL_VERSION: u32 = 1;
-/// Header size in bytes (`24`).
-pub const MUDL_HEADER_BYTES: usize = 24;
+/// Binary wire format version (`2`: adds `static_atlas_gen` to 28-byte header).
+pub const MUDL_VERSION: u32 = 2;
+/// Header size in bytes (`28`: `<4sIIIIII`).
+pub const MUDL_HEADER_BYTES: usize = 28;
 /// Encoded quad size in bytes (`48`).
 pub const MUDL_QUAD_BYTES: usize = 48;
 
@@ -28,8 +32,13 @@ pub const MUDL_QUAD_BYTES: usize = 48;
 pub const TEX_ID_WHITE: u16 = 0;
 /// Reserved texture ID for the dynamic RGBA8 glyph atlas.
 pub const TEX_ID_GLYPH_ATLAS: u16 = 1;
-/// Base texture ID for static loaded images (`wire_tex_id = 2 + TextureId.0`).
-pub const TEX_ID_STATIC_BASE: u16 = 2;
+/// Reserved texture ID for the dynamic RGBA8 small-texture / movable-type static atlas.
+pub const TEX_ID_STATIC_ATLAS: u16 = 2;
+/// Base texture ID for large or repeating static textures (`wire_tex_id = 3 + TextureId.0`).
+pub const TEX_ID_STATIC_BASE: u16 = 3;
+
+/// Maximum width/height (in texels) eligible for automatic packing into [`StaticAtlas`].
+pub const STATIC_ATLAS_MAX_ITEM_DIM: u32 = 128;
 
 /// `GpuQuad::flags` bit 0: bilinear texture sampling (`0` = nearest, `1` = linear).
 pub const QUAD_FLAG_BILINEAR: u16 = 0x01;
@@ -41,14 +50,16 @@ pub const QUAD_FLAG_REPEAT_UV: u16 = 0x04;
 /// Static 1x1 white RGBA8 texel for `tex_id = 0`.
 pub const WHITE_1X1_RGBA: [u8; 4] = [255, 255, 255, 255];
 
-/// Decoded 24-byte `MUDL` v1 header.
+/// Decoded 28-byte `MUDL` v2 header (`<4sIIIIII`):
+/// `(magic="MUDL", version=2, fb_w, fb_h, quad_count, glyph_atlas_gen, static_atlas_gen)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MudlHeader {
     pub version: u32,
     pub fb_w: u32,
     pub fb_h: u32,
     pub quad_count: u32,
-    pub atlas_gen: u32,
+    pub glyph_atlas_gen: u32,
+    pub static_atlas_gen: u32,
 }
 
 /// 48-byte binary quad entry matching the `MUDL` v1 wire layout.
@@ -530,8 +541,363 @@ impl GlyphAtlas {
     }
 }
 
+/// Inner texel placement of a packed small texture or sprite-sheet sub-rect inside
+/// [`StaticAtlas`] (excluding its 1px clamped border).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StaticAtlasRect {
+    pub inner_x: u16,
+    pub inner_y: u16,
+    pub src_x: u16,
+    pub src_y: u16,
+    pub width: u16,
+    pub height: u16,
+}
+
+type StaticAtlasKey = (u32, u16, u16, u16, u16);
+
+/// Dynamic shelf-packed RGBA8 static texture atlas (`tex_id = 2`).
+///
+/// Automatically batches:
+/// - Every `WrapMode::Clamp` static texture with `width <= 128 && height <= 128` (icons,
+///   button/switch/tab skins, 9-slice panels, movable-type single-char PNGs).
+/// - Small integer-aligned sub-rects (`uv_w <= 128 && uv_h <= 128`) extracted from larger
+///   sprite sheets (such as 2048×2048 CJK movable-type pages `textures/pyreact_ore/type/*.png`).
+///
+/// Uses lazy power-of-two allocation (`1024 -> 2048 -> 4096`) preserving existing packed items
+/// in-place at `[0..old_w, 0..old_h]`, and writes a 1-texel clamped border around every item
+/// (duplicating edge texels for whole textures, or copying the exact clamped source-sheet
+/// neighbor texels for sub-rects) so both nearest and bilinear sampling match unpacked
+/// rendering bit-for-bit (`max_delta == 0`).
+#[derive(Debug, Clone)]
+pub struct StaticAtlas {
+    width: u32,
+    height: u32,
+    initial_dim: u32,
+    max_dim: u32,
+    pixels: Vec<u8>,
+    gen: u32,
+    shelves: Vec<AtlasShelf>,
+    next_shelf_y: u32,
+    entries: Vec<StaticAtlasRect>,
+    by_key: HashMap<StaticAtlasKey, usize>,
+}
+
+impl Default for StaticAtlas {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl StaticAtlas {
+    pub const INITIAL_DIM: u32 = 1024;
+    pub const MAX_DIM: u32 = 4096;
+
+    /// Create an empty lazy-allocated `StaticAtlas` (`1x1` transparent, `gen = 0`).
+    pub fn new() -> Self {
+        Self::with_initial_dim(Self::INITIAL_DIM, Self::MAX_DIM)
+    }
+
+    /// Create a `StaticAtlas` with custom initial and max power-of-two dimensions (for tests).
+    pub fn with_initial_dim(initial_dim: u32, max_dim: u32) -> Self {
+        let init_pow2 = initial_dim.max(16).next_power_of_two();
+        let max_pow2 = max_dim.max(init_pow2).next_power_of_two();
+        Self {
+            width: 1,
+            height: 1,
+            initial_dim: init_pow2,
+            max_dim: max_pow2,
+            pixels: vec![0, 0, 0, 0],
+            gen: 0,
+            shelves: Vec::new(),
+            next_shelf_y: 0,
+            entries: Vec::new(),
+            by_key: HashMap::new(),
+        }
+    }
+
+    #[inline]
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    #[inline]
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+
+    #[inline]
+    pub fn generation(&self) -> u32 {
+        self.gen
+    }
+
+    #[inline]
+    pub fn pixels(&self) -> &[u8] {
+        &self.pixels
+    }
+
+    #[inline]
+    pub fn entry_count(&self) -> usize {
+        self.entries.len()
+    }
+
+    fn ensure_allocated(&mut self, min_w: u32, min_h: u32) {
+        if self.gen == 0 && self.width == 1 && self.height == 1 {
+            let mut dim = self.initial_dim.min(self.max_dim);
+            while dim < min_w || dim < min_h {
+                dim = (dim * 2).min(self.max_dim);
+                if dim == self.max_dim {
+                    break;
+                }
+            }
+            self.width = dim;
+            self.height = dim;
+            self.pixels = vec![0u8; (dim as usize) * (dim as usize) * 4];
+        }
+    }
+
+    fn grow(&mut self) -> bool {
+        let new_w = (self.width * 2).min(self.max_dim);
+        let new_h = (self.height * 2).min(self.max_dim);
+        if new_w == self.width && new_h == self.height {
+            return false;
+        }
+        let mut new_pixels = vec![0u8; (new_w as usize) * (new_h as usize) * 4];
+        let old_stride = (self.width as usize) * 4;
+        let new_stride = (new_w as usize) * 4;
+        for y in 0..(self.height as usize) {
+            let src = &self.pixels[y * old_stride..(y + 1) * old_stride];
+            let dst = &mut new_pixels[y * new_stride..y * new_stride + old_stride];
+            dst.copy_from_slice(src);
+        }
+        self.width = new_w;
+        self.height = new_h;
+        self.pixels = new_pixels;
+        true
+    }
+
+    fn try_alloc_slot(&mut self, slot_w: u32, slot_h: u32) -> Option<(u32, u32)> {
+        let mut best_idx: Option<usize> = None;
+        let mut best_waste = u32::MAX;
+        for (i, shelf) in self.shelves.iter().enumerate() {
+            if shelf.height >= slot_h && shelf.next_x + slot_w <= self.width {
+                let waste = shelf.height - slot_h;
+                if waste <= 4 && waste < best_waste {
+                    best_waste = waste;
+                    best_idx = Some(i);
+                    if waste == 0 {
+                        break;
+                    }
+                }
+            }
+        }
+        if let Some(i) = best_idx {
+            let shelf = &mut self.shelves[i];
+            let x = shelf.next_x;
+            let y = shelf.y;
+            shelf.next_x += slot_w;
+            return Some((x, y));
+        }
+
+        if self.next_shelf_y + slot_h <= self.height && slot_w <= self.width {
+            let y = self.next_shelf_y;
+            self.next_shelf_y += slot_h;
+            self.shelves.push(AtlasShelf {
+                y,
+                height: slot_h,
+                next_x: slot_w,
+            });
+            return Some((0, y));
+        }
+
+        for shelf in &mut self.shelves {
+            if shelf.height >= slot_h && shelf.next_x + slot_w <= self.width {
+                let x = shelf.next_x;
+                let y = shelf.y;
+                shelf.next_x += slot_w;
+                return Some((x, y));
+            }
+        }
+        None
+    }
+
+    fn write_region_with_border(
+        &mut self,
+        slot_x: u32,
+        slot_y: u32,
+        tex: &TextureImage,
+        src_x: u32,
+        src_y: u32,
+        src_w: u32,
+        src_h: u32,
+    ) {
+        let atlas_stride = (self.width as usize) * 4;
+        let tex_stride = (tex.width as usize) * 4;
+        let tw_max = (tex.width as i64) - 1;
+        let th_max = (tex.height as i64) - 1;
+        let ix = (slot_x + 1) as usize;
+        let iy = (slot_y + 1) as usize;
+        let sw = src_w as usize;
+        let sx_i = src_x as i64;
+        let sy_i = src_y as i64;
+        let sx_l = (sx_i - 1).clamp(0, tw_max) as usize;
+        let sx_r = (sx_i + (src_w as i64)).clamp(0, tw_max) as usize;
+        let row_bytes = sw * 4;
+
+        for dy in -1_i64..=(src_h as i64) {
+            let sy = (sy_i + dy).clamp(0, th_max) as usize;
+            let dst_y = ((iy as i64) + dy) as usize;
+            let src_row_off = sy * tex_stride;
+            let dst_row_off = dst_y * atlas_stride;
+
+            // Inner span
+            let s_in = src_row_off + (src_x as usize) * 4;
+            let d_in = dst_row_off + ix * 4;
+            self.pixels[d_in..d_in + row_bytes]
+                .copy_from_slice(&tex.pixels[s_in..s_in + row_bytes]);
+
+            // Left 1px border (clamped neighbor / edge duplicate)
+            let s_l = src_row_off + sx_l * 4;
+            let d_l = dst_row_off + (ix - 1) * 4;
+            self.pixels[d_l..d_l + 4].copy_from_slice(&tex.pixels[s_l..s_l + 4]);
+
+            // Right 1px border (clamped neighbor / edge duplicate)
+            let s_r = src_row_off + sx_r * 4;
+            let d_r = dst_row_off + (ix + sw) * 4;
+            self.pixels[d_r..d_r + 4].copy_from_slice(&tex.pixels[s_r..s_r + 4]);
+        }
+    }
+
+    /// Pack an entire small texture (`w <= 128 && h <= 128`) with a 1-texel clamp-duplicated border.
+    #[inline]
+    pub fn get_or_insert_texture(
+        &mut self,
+        tex_id: TextureId,
+        tex: &TextureImage,
+    ) -> Option<(StaticAtlasRect, bool)> {
+        self.get_or_insert_region(tex_id, tex, 0, 0, tex.width, tex.height)
+    }
+
+    /// Look up or pack a rectangular region `(src_x, src_y, src_w, src_h)` of `tex` into the atlas.
+    ///
+    /// Returns `Some((rect, grew))` where `grew` is `true` if the atlas dimensions doubled during
+    /// this insertion (signaling callers to rescale earlier `tex_id == TEX_ID_STATIC_ATLAS` UVs).
+    pub fn get_or_insert_region(
+        &mut self,
+        tex_id: TextureId,
+        tex: &TextureImage,
+        src_x: u32,
+        src_y: u32,
+        src_w: u32,
+        src_h: u32,
+    ) -> Option<(StaticAtlasRect, bool)> {
+        if src_w == 0
+            || src_h == 0
+            || src_w > STATIC_ATLAS_MAX_ITEM_DIM
+            || src_h > STATIC_ATLAS_MAX_ITEM_DIM
+            || src_x > u16::MAX as u32
+            || src_y > u16::MAX as u32
+        {
+            return None;
+        }
+        if src_x.checked_add(src_w)? > tex.width || src_y.checked_add(src_h)? > tex.height {
+            return None;
+        }
+        let expected_tex_bytes = (tex.width as usize)
+            .saturating_mul(tex.height as usize)
+            .saturating_mul(4);
+        if tex.pixels.len() < expected_tex_bytes {
+            return None;
+        }
+
+        let key: StaticAtlasKey = (
+            tex_id.0,
+            src_x as u16,
+            src_y as u16,
+            src_w as u16,
+            src_h as u16,
+        );
+        if let Some(&idx) = self.by_key.get(&key) {
+            return Some((self.entries[idx], false));
+        }
+
+        let slot_w = src_w.checked_add(2)?;
+        let slot_h = src_h.checked_add(2)?;
+        self.ensure_allocated(slot_w, slot_h);
+
+        let mut grew = false;
+        let (slot_x, slot_y) = loop {
+            if let Some(pos) = self.try_alloc_slot(slot_w, slot_h) {
+                break pos;
+            }
+            if !self.grow() {
+                return None;
+            }
+            grew = true;
+        };
+
+        self.write_region_with_border(slot_x, slot_y, tex, src_x, src_y, src_w, src_h);
+        let rect = StaticAtlasRect {
+            inner_x: (slot_x + 1) as u16,
+            inner_y: (slot_y + 1) as u16,
+            src_x: src_x as u16,
+            src_y: src_y as u16,
+            width: src_w as u16,
+            height: src_h as u16,
+        };
+        let idx = self.entries.len();
+        self.entries.push(rect);
+        self.by_key.insert(key, idx);
+        self.gen = self.gen.wrapping_add(1).max(1);
+        Some((rect, grew))
+    }
+
+    /// Remap normalized source-texture UVs `(u0, v0, u1, v1)` (on a texture of size `(tex_w, tex_h)`)
+    /// into normalized `StaticAtlas` UVs for `rect`.
+    #[inline]
+    pub fn remap_uvs(
+        &self,
+        rect: StaticAtlasRect,
+        tex_w: u32,
+        tex_h: u32,
+        u0: f32,
+        v0: f32,
+        u1: f32,
+        v1: f32,
+    ) -> [f32; 4] {
+        let inv_aw = 1.0_f64 / (self.width as f64);
+        let inv_ah = 1.0_f64 / (self.height as f64);
+        let ix = rect.inner_x as f64;
+        let iy = rect.inner_y as f64;
+        let sx = rect.src_x as f64;
+        let sy = rect.src_y as f64;
+        let tw = tex_w as f64;
+        let th = tex_h as f64;
+        [
+            ((ix + (u0 as f64) * tw - sx) * inv_aw) as f32,
+            ((iy + (v0 as f64) * th - sy) * inv_ah) as f32,
+            ((ix + (u1 as f64) * tw - sx) * inv_aw) as f32,
+            ((iy + (v1 as f64) * th - sy) * inv_ah) as f32,
+        ]
+    }
+}
+
+#[inline]
+fn exact_nonneg_u32(v: f32) -> Option<u32> {
+    if !v.is_finite() || v < 0.0 {
+        return None;
+    }
+    let r = v.round();
+    if (v - r).abs() > 1e-4 {
+        return None;
+    }
+    Some(r as u32)
+}
+
 /// Emit 0 or more [`GpuQuad`]s for a [`SpriteDrawCmd`], sharing exact snapping, 9-slice,
-/// tiling, clipping, and scissor rules with `mcui-render`'s CPU rasterizer.
+/// tiling, clipping, and scissor rules with `mcui-render`'s CPU rasterizer, and automatically
+/// packing `WrapMode::Clamp` small textures (`<= 128×128`) and small integer sprite-sheet
+/// sub-rects (`<= 128×128`) into [`StaticAtlas`] (`tex_id = 2`).
+#[allow(clippy::too_many_arguments)]
 pub fn emit_sprite_gpu_quads(
     cmd: &SpriteDrawCmd,
     batch_tint: [f32; 4],
@@ -539,6 +905,7 @@ pub fn emit_sprite_gpu_quads(
     batch_scissor: Option<[f32; 4]>,
     textures: &TextureStore,
     gui_data: &GuiData,
+    static_atlas: &mut StaticAtlas,
     out: &mut Vec<GpuQuad>,
 ) {
     let eff_color = [
@@ -576,19 +943,20 @@ pub fn emit_sprite_gpu_quads(
         }
     }
 
-    let (wire_tex_id, is_solid_white_tex) = match (cmd.texture_id, tex) {
-        (Some(tid), Some(t)) => {
-            if t.uniform_rgba == Some(WHITE_1X1_RGBA) {
-                (TEX_ID_WHITE, true)
-            } else {
-                let id_u32 = (TEX_ID_STATIC_BASE as u32).saturating_add(tid.0);
-                if id_u32 > u16::MAX as u32 {
-                    return;
-                }
-                (id_u32 as u16, false)
-            }
+    let is_solid_white_tex = match (cmd.texture_id, tex) {
+        (Some(_), Some(t)) => t.uniform_rgba == Some(WHITE_1X1_RGBA),
+        _ => true,
+    };
+
+    let fallback_wire_tex_id = if is_solid_white_tex {
+        TEX_ID_WHITE
+    } else {
+        let tid = cmd.texture_id.unwrap();
+        let id_u32 = (TEX_ID_STATIC_BASE as u32).saturating_add(tid.0);
+        if id_u32 > u16::MAX as u32 {
+            return;
         }
-        _ => (TEX_ID_WHITE, true),
+        id_u32 as u16
     };
 
     let rgba = pack_rgba_u32(eff_color);
@@ -612,8 +980,83 @@ pub fn emit_sprite_gpu_quads(
     let gs = gui_data.gui_scale;
     let clip16 = clip_i32_to_i16(clip);
 
+    // Determine whether this non-repeating Clamp sprite can be packed into `StaticAtlas`:
+    //   - Case 1: whole small texture (`w <= 128 && h <= 128`) with all quad UVs inside `[0, 1]`
+    //   - Case 2: small integer sub-rect (`uv_w <= 128 && uv_h <= 128`) of a larger sheet
+    //             (e.g. 2048x2048 movable-type CJK pages) with all quad UVs inside that sub-rect
+    let is_repeating = (flags & QUAD_FLAG_REPEAT_UV) != 0
+        || cmd.tiled != TiledMode::None
+        || matches!(cmd.nineslice, NineSliceMode::Bedrock { tiled: true, .. });
+
+    let atlas_region: Option<(TextureId, &TextureImage, u32, u32, u32, u32)> =
+        if !is_solid_white_tex && !is_repeating {
+            if let (Some(tid), Some(t)) = (cmd.texture_id, tex) {
+                if t.width > 0
+                    && t.height > 0
+                    && t.width <= STATIC_ATLAS_MAX_ITEM_DIM
+                    && t.height <= STATIC_ATLAS_MAX_ITEM_DIM
+                {
+                    let all_in_unit = quads.iter().all(|q| {
+                        let umin = q.u0.min(q.u1);
+                        let umax = q.u0.max(q.u1);
+                        let vmin = q.v0.min(q.v1);
+                        let vmax = q.v0.max(q.v1);
+                        umin >= -1e-5 && umax <= 1.0 + 1e-5 && vmin >= -1e-5 && vmax <= 1.0 + 1e-5
+                    });
+                    if all_in_unit {
+                        Some((tid, t, 0, 0, t.width, t.height))
+                    } else {
+                        None
+                    }
+                } else if matches!(cmd.nineslice, NineSliceMode::None) {
+                    cmd.uv_size.and_then(|[uw_f, uh_f]| {
+                        let [ux_f, uy_f] = cmd.uv.unwrap_or([0.0, 0.0]);
+                        let ux = exact_nonneg_u32(ux_f)?;
+                        let uy = exact_nonneg_u32(uy_f)?;
+                        let uw = exact_nonneg_u32(uw_f)?;
+                        let uh = exact_nonneg_u32(uh_f)?;
+                        if uw == 0
+                            || uh == 0
+                            || uw > STATIC_ATLAS_MAX_ITEM_DIM
+                            || uh > STATIC_ATLAS_MAX_ITEM_DIM
+                            || ux.checked_add(uw)? > t.width
+                            || uy.checked_add(uh)? > t.height
+                        {
+                            return None;
+                        }
+                        let u_lo = (ux as f32) / (t.width as f32) - 1e-5;
+                        let u_hi = ((ux + uw) as f32) / (t.width as f32) + 1e-5;
+                        let v_lo = (uy as f32) / (t.height as f32) - 1e-5;
+                        let v_hi = ((uy + uh) as f32) / (t.height as f32) + 1e-5;
+                        let all_in_sub = quads.iter().all(|q| {
+                            let umin = q.u0.min(q.u1);
+                            let umax = q.u0.max(q.u1);
+                            let vmin = q.v0.min(q.v1);
+                            let vmax = q.v0.max(q.v1);
+                            umin >= u_lo && umax <= u_hi && vmin >= v_lo && vmax <= v_hi
+                        });
+                        if all_in_sub {
+                            Some((tid, t, ux, uy, uw, uh))
+                        } else {
+                            None
+                        }
+                    })
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+    // Lazily pack into `StaticAtlas` on the first visible (non-culled) quad so offscreen/clipped
+    // sprites never allocate atlas slots or bump `static_atlas_gen`.
+    let mut resolved_atlas_rect: Option<Option<StaticAtlasRect>> = None;
+
     for q in quads {
-        let (x0, y0, x1, y1, u0, v0, u1, v1) = if q.rot.is_none() {
+        let (x0, y0, x1, y1, mut u0, mut v0, mut u1, mut v1) = if q.rot.is_none() {
             let x0 = q.x * gs;
             let y0 = q.y * gs;
             let x1 = (q.x + q.w) * gs;
@@ -652,6 +1095,46 @@ pub fn emit_sprite_gpu_quads(
         let py_end = ((y1 - 0.5_f32).ceil() as i32).min(clip[3]);
         if px_start >= px_end || py_start >= py_end {
             continue;
+        }
+
+        let mut wire_tex_id = fallback_wire_tex_id;
+        if let Some((tid, t, rx, ry, rw, rh)) = atlas_region {
+            let rect_opt = match resolved_atlas_rect {
+                Some(r) => r,
+                None => {
+                    let prev_w = static_atlas.width();
+                    let prev_h = static_atlas.height();
+                    let inserted = static_atlas.get_or_insert_region(tid, t, rx, ry, rw, rh);
+                    let r = if let Some((rect, grew)) = inserted {
+                        if grew && prev_w > 0 && prev_h > 0 {
+                            let sx = (prev_w as f32) / (static_atlas.width() as f32);
+                            let sy = (prev_h as f32) / (static_atlas.height() as f32);
+                            for prev_q in out.iter_mut() {
+                                if prev_q.tex_id == TEX_ID_STATIC_ATLAS {
+                                    prev_q.u0 *= sx;
+                                    prev_q.u1 *= sx;
+                                    prev_q.v0 *= sy;
+                                    prev_q.v1 *= sy;
+                                }
+                            }
+                        }
+                        Some(rect)
+                    } else {
+                        None
+                    };
+                    resolved_atlas_rect = Some(r);
+                    r
+                }
+            };
+            if let Some(rect) = rect_opt {
+                let [au0, av0, au1, av1] =
+                    static_atlas.remap_uvs(rect, t.width, t.height, u0, v0, u1, v1);
+                u0 = au0;
+                v0 = av0;
+                u1 = au1;
+                v1 = av1;
+                wire_tex_id = TEX_ID_STATIC_ATLAS;
+            }
         }
 
         out.push(GpuQuad {
@@ -856,11 +1339,13 @@ pub fn emit_glyph_gpu_quad(
     });
 }
 
-/// Encode a slice of [`GpuQuad`]s into the exact `MUDL` v1 little-endian binary format.
+/// Encode a slice of [`GpuQuad`]s into the exact `MUDL` v2 little-endian binary format
+/// (`<4sIIIIII` 28-byte header + `quad_count * 48` quad bytes).
 pub fn encode_mudl_quads(
     fb_w: u32,
     fb_h: u32,
-    atlas_gen: u32,
+    glyph_atlas_gen: u32,
+    static_atlas_gen: u32,
     quads: &[GpuQuad],
     out_buf: &mut Vec<u8>,
 ) {
@@ -873,21 +1358,23 @@ pub fn encode_mudl_quads(
     out_buf.extend_from_slice(&fb_w.to_le_bytes());
     out_buf.extend_from_slice(&fb_h.to_le_bytes());
     out_buf.extend_from_slice(&(quads.len() as u32).to_le_bytes());
-    out_buf.extend_from_slice(&atlas_gen.to_le_bytes());
+    out_buf.extend_from_slice(&glyph_atlas_gen.to_le_bytes());
+    out_buf.extend_from_slice(&static_atlas_gen.to_le_bytes());
 
     for q in quads {
         q.write_le(out_buf);
     }
 }
 
-/// Export an entire [`DisplayList`] into a binary `MUDL` v1 buffer.
+/// Export an entire [`DisplayList`] into a binary `MUDL` v2 buffer.
 ///
 /// Returns the number of exported quads.
 pub fn export_display_list_to_mudl(
     display_list: &DisplayList,
     textures: &TextureStore,
     gui_data: &GuiData,
-    atlas: &mut GlyphAtlas,
+    glyph_atlas: &mut GlyphAtlas,
+    static_atlas: &mut StaticAtlas,
     no_text: bool,
     out_buf: &mut Vec<u8>,
 ) -> u32 {
@@ -905,6 +1392,7 @@ pub fn export_display_list_to_mudl(
                 batch.scissor,
                 textures,
                 gui_data,
+                static_atlas,
                 &mut quads,
             );
         }
@@ -915,7 +1403,14 @@ pub fn export_display_list_to_mudl(
         // Queue 3: Glyphs
         if !no_text {
             for cmd in &batch.glyphs {
-                emit_glyph_quad_cmd(cmd, batch.alpha, batch.scissor, gui_data, atlas, &mut quads);
+                emit_glyph_quad_cmd(
+                    cmd,
+                    batch.alpha,
+                    batch.scissor,
+                    gui_data,
+                    glyph_atlas,
+                    &mut quads,
+                );
             }
         }
     }
@@ -923,7 +1418,8 @@ pub fn export_display_list_to_mudl(
     encode_mudl_quads(
         gui_data.phys_w,
         gui_data.phys_h,
-        atlas.generation(),
+        glyph_atlas.generation(),
+        static_atlas.generation(),
         &quads,
         out_buf,
     );
@@ -962,7 +1458,7 @@ fn emit_glyph_quad_cmd(
     );
 }
 
-/// Decode a `MUDL` v1 binary buffer into `(MudlHeader, Vec<GpuQuad>)`.
+/// Decode a `MUDL` v2 binary buffer into `(MudlHeader, Vec<GpuQuad>)`.
 pub fn decode_mudl_buffer(buf: &[u8]) -> Option<(MudlHeader, Vec<GpuQuad>)> {
     if buf.len() < MUDL_HEADER_BYTES || buf[0..4] != MUDL_MAGIC {
         return None;
@@ -974,9 +1470,11 @@ pub fn decode_mudl_buffer(buf: &[u8]) -> Option<(MudlHeader, Vec<GpuQuad>)> {
     let fb_w = u32::from_le_bytes([buf[8], buf[9], buf[10], buf[11]]);
     let fb_h = u32::from_le_bytes([buf[12], buf[13], buf[14], buf[15]]);
     let quad_count = u32::from_le_bytes([buf[16], buf[17], buf[18], buf[19]]);
-    let atlas_gen = u32::from_le_bytes([buf[20], buf[21], buf[22], buf[23]]);
+    let glyph_atlas_gen = u32::from_le_bytes([buf[20], buf[21], buf[22], buf[23]]);
+    let static_atlas_gen = u32::from_le_bytes([buf[24], buf[25], buf[26], buf[27]]);
 
-    let expected_len = MUDL_HEADER_BYTES.checked_add((quad_count as usize).checked_mul(MUDL_QUAD_BYTES)?)?;
+    let expected_len =
+        MUDL_HEADER_BYTES.checked_add((quad_count as usize).checked_mul(MUDL_QUAD_BYTES)?)?;
     if buf.len() != expected_len {
         return None;
     }
@@ -993,17 +1491,80 @@ pub fn decode_mudl_buffer(buf: &[u8]) -> Option<(MudlHeader, Vec<GpuQuad>)> {
             fb_w,
             fb_h,
             quad_count,
-            atlas_gen,
+            glyph_atlas_gen,
+            static_atlas_gen,
         },
         quads,
     ))
 }
 
-/// Reference software rasterizer for a `MUDL` v1 binary buffer + texture lookup closure.
+#[inline]
+fn resolve_wrap_coord(i: i64, dim: u32, wrap: WrapMode) -> u32 {
+    let d = dim as i64;
+    match wrap {
+        WrapMode::Clamp => i.clamp(0, d - 1) as u32,
+        WrapMode::Repeat => i.rem_euclid(d) as u32,
+    }
+}
+
+#[inline]
+fn fetch_slice_rgba_f32(pixels: &[u8], w: u32, x: u32, y: u32) -> [f32; 4] {
+    const INV_255: f32 = 1.0_f32 / 255.0_f32;
+    let idx = ((y as usize) * (w as usize) + (x as usize)) * 4;
+    [
+        (pixels[idx] as f32) * INV_255,
+        (pixels[idx + 1] as f32) * INV_255,
+        (pixels[idx + 2] as f32) * INV_255,
+        (pixels[idx + 3] as f32) * INV_255,
+    ]
+}
+
+#[inline]
+fn sample_slice_nearest(pixels: &[u8], w: u32, h: u32, u: f32, v: f32, wrap: WrapMode) -> [f32; 4] {
+    let tx = (u * (w as f32)).floor() as i64;
+    let ty = (v * (h as f32)).floor() as i64;
+    let x = resolve_wrap_coord(tx, w, wrap);
+    let y = resolve_wrap_coord(ty, h, wrap);
+    fetch_slice_rgba_f32(pixels, w, x, y)
+}
+
+#[inline]
+fn sample_slice_bilinear(pixels: &[u8], w: u32, h: u32, u: f32, v: f32, wrap: WrapMode) -> [f32; 4] {
+    let tx = u * (w as f32) - 0.5_f32;
+    let ty = v * (h as f32) - 0.5_f32;
+    let x0_i = tx.floor() as i64;
+    let y0_i = ty.floor() as i64;
+    let fx = tx - (x0_i as f32);
+    let fy = ty - (y0_i as f32);
+
+    let x0 = resolve_wrap_coord(x0_i, w, wrap);
+    let x1 = resolve_wrap_coord(x0_i + 1, w, wrap);
+    let y0 = resolve_wrap_coord(y0_i, h, wrap);
+    let y1 = resolve_wrap_coord(y0_i + 1, h, wrap);
+
+    let c00 = fetch_slice_rgba_f32(pixels, w, x0, y0);
+    let c10 = fetch_slice_rgba_f32(pixels, w, x1, y0);
+    let c01 = fetch_slice_rgba_f32(pixels, w, x0, y1);
+    let c11 = fetch_slice_rgba_f32(pixels, w, x1, y1);
+
+    let w00 = (1.0_f32 - fx) * (1.0_f32 - fy);
+    let w10 = fx * (1.0_f32 - fy);
+    let w01 = (1.0_f32 - fx) * fy;
+    let w11 = fx * fy;
+
+    [
+        c00[0] * w00 + c10[0] * w10 + c01[0] * w01 + c11[0] * w11,
+        c00[1] * w00 + c10[1] * w10 + c01[1] * w01 + c11[1] * w11,
+        c00[2] * w00 + c10[2] * w10 + c01[2] * w01 + c11[2] * w11,
+        c00[3] * w00 + c10[3] * w10 + c01[3] * w01 + c11[3] * w11,
+    ]
+}
+
+/// Reference software rasterizer for a `MUDL` v2 binary buffer + texture lookup closure.
 ///
 /// Mirrors the exact WebGL2 fragment/blend pipeline (`SRC_ALPHA, ONE_MINUS_SRC_ALPHA` for RGB;
-/// `ONE, ONE_MINUS_SRC_ALPHA` for A) so tests can assert pixel parity directly against
-/// [`crate::rasterizer::rasterize_into`].
+/// `ONE, ONE_MINUS_SRC_ALPHA` for A) with zero texture-buffer cloning so tests can assert
+/// pixel parity directly against [`crate::rasterizer::rasterize_into`].
 pub fn rasterize_mudl_software<'a, F>(
     buf: &[u8],
     get_texture: F,
@@ -1064,16 +1625,10 @@ where
         let Some((tw, th, pixels)) = get_texture(q.tex_id) else {
             continue;
         };
-        if tw == 0 || th == 0 {
+        let expected = (tw as usize).saturating_mul(th as usize).saturating_mul(4);
+        if tw == 0 || th == 0 || pixels.len() < expected {
             continue;
         }
-        let tex_view = TextureImage {
-            width: tw,
-            height: th,
-            pixels: pixels.to_vec(),
-            path: String::new(),
-            uniform_rgba: None,
-        };
 
         let x0_64 = q.x0 as f64;
         let y0_64 = q.y0 as f64;
@@ -1091,9 +1646,9 @@ where
                 let tx = ((px as f64) + 0.5_f64 - x0_64) / w64;
                 let u = (u0_64 + tx * du_64) as f32;
                 let diffuse = if bilinear {
-                    tex_view.sample_bilinear_wrapped(u, v, wrap)
+                    sample_slice_bilinear(pixels, tw, th, u, v, wrap)
                 } else {
-                    tex_view.sample_nearest_wrapped(u, v, wrap)
+                    sample_slice_nearest(pixels, tw, th, u, v, wrap)
                 };
                 let src = apply_sprite_material_tint(diffuse, tint, grayscale);
                 fb.blend_pixel(px as u32, py as u32, src);
@@ -1102,4 +1657,17 @@ where
     }
 
     Some(fb)
+}
+
+/// Alias for [`rasterize_mudl_software`].
+#[inline]
+pub fn rasterize_mudl_reference<'a, F>(
+    buf: &[u8],
+    get_texture: F,
+    bg_rgba: [u8; 4],
+) -> Option<Framebuffer>
+where
+    F: Fn(u16) -> Option<(u32, u32, &'a [u8])>,
+{
+    rasterize_mudl_software(buf, get_texture, bg_rgba)
 }

@@ -1078,21 +1078,18 @@ fn push_anchor_term(
 }
 
 /// Build the `LayoutVariable` rules for a single control (`sub_6FDA818`, `sub_743C374`,
-/// `sub_743BE5C`, `sub_743D080`, `sub_743BAA0`, `sub_743CAD8`).
+/// `sub_743BE5C`, `sub_743D080`, `sub_743BAA0`, `sub_743CAD8`) with zero cloning of
+/// `LayoutComponent` or `children`.
 fn build_control_variables(
-    tree: &mut VisualTree,
+    tree: &VisualTree,
     ctrl_id: ControlId,
     root_size: [f32; 2],
     unsatisfied: &mut Vec<LayoutVarRef>,
-) {
-    let Some(ctrl) = tree.get(ctrl_id) else {
-        return;
-    };
-    let Some(layout) = ctrl.layout.clone() else {
-        return;
-    };
+) -> Option<([Option<LayoutVariable>; LayoutVarType::COUNT], [Option<f32>; 2])> {
+    let ctrl = tree.get(ctrl_id)?;
+    let layout = ctrl.layout.as_ref()?;
     if layout.delay_layout {
-        return;
+        return None;
     }
 
     let is_root = ctrl_id == tree.root;
@@ -1116,7 +1113,7 @@ fn build_control_variables(
         .map(|gi| (gi.collection_index, gi.grid_position));
     let has_text = ctrl.text.is_some();
     let text_measured = ctrl.text.as_ref().map(|t| t.measured_size);
-    let ctrl_children = ctrl.children.clone();
+    let ctrl_children = ctrl.children.as_slice();
     let lock_size = ctrl.lock_size_by_modsdk;
     let lock_pos = ctrl.lock_pos_by_modsdk;
     let cur_size = ctrl.size;
@@ -1132,6 +1129,7 @@ fn build_control_variables(
         .map(|g| (g.grid_dimensions, g.rescaling_type));
 
     let mut vars: [Option<LayoutVariable>; LayoutVarType::COUNT] = std::array::from_fn(|_| None);
+    let mut immediate_size: [Option<f32>; 2] = [None, None];
 
     // 1. OffsetDeltaX (4) & OffsetDeltaY (5) — constant satisfied values
     for (axis, vt) in [
@@ -1392,7 +1390,7 @@ fn build_control_variables(
             && ((stack_orient == Some(Orientation::Horizontal) && axis == 0)
                 || (stack_orient == Some(Orientation::Vertical) && axis == 1))
         {
-            for &child in &ctrl_children {
+            for &child in ctrl_children {
                 if tree.get(child).is_some_and(|ch| ch.visible_self) {
                     v.rule.terms.push(LayoutRuleTerm::simple(
                         LayoutRuleTermKind::ChildrenSum,
@@ -1436,6 +1434,33 @@ fn build_control_variables(
         }
         // Branch F: Explicit custom expression
         else if !size_expr.is_empty() && !size_expr.is_fill() {
+            let inherit_sib = (axis == 0 && layout.inherit_max_sibling_width)
+                || (axis == 1 && layout.inherit_max_sibling_height);
+            if !has_text
+                && !inherit_sib
+                && v.min_rule.is_empty()
+                && v.max_rule.is_empty()
+                && size_expr.mode == LayoutAxisMode::Custom
+                && size_expr.terms.len() == 1
+                && size_expr.terms[0].term_type == LayoutExprTermType::Pixel
+            {
+                let raw = sanitize_f32(size_expr.terms[0].signed_value());
+                let mut clamped = if raw <= DEFAULT_MIN_BOUND {
+                    DEFAULT_MIN_BOUND
+                } else {
+                    raw
+                };
+                if raw > DEFAULT_MAX_BOUND {
+                    clamped = DEFAULT_MAX_BOUND;
+                }
+                clamped = sanitize_f32(clamped);
+                v.value = clamped;
+                v.satisfied = true;
+                v.is_override = true;
+                immediate_size[axis] = Some(clamped);
+                vars[vt as usize] = Some(v);
+                continue;
+            }
             add_expr_terms(tree, ctrl_id, size_expr, &mut v.rule);
         }
         // Branch G: Standard `default` (or non-stack `fill`) -> `100%` of parent (`sub_743C374`)
@@ -1687,7 +1712,7 @@ fn build_control_variables(
             control: ctrl_id,
             var_type: size_vt,
         });
-        for &ch in &ctrl_children {
+        for &ch in ctrl_children {
             deps.push(LayoutVarRef {
                 control: ch,
                 var_type: size_vt,
@@ -1709,11 +1734,7 @@ fn build_control_variables(
         vars[LayoutVarType::Priority as usize] = Some(v);
     }
 
-    if let Some(c) = tree.get_mut(ctrl_id) {
-        if let Some(l) = &mut c.layout {
-            l.variables = vars;
-        }
-    }
+    Some((vars, immediate_size))
 }
 
 fn is_zero_pixel_only(expr: &LayoutAxisExpr) -> bool {
@@ -2202,13 +2223,13 @@ fn commit_variable(
     }
 }
 
-/// Evaluate one `LayoutVariable` (`LayoutVariable::evaluate`, `0x743df28`).
+/// Evaluate one `LayoutVariable` (`LayoutVariable::evaluate`, `0x743df28`) with zero cloning.
 fn evaluate_variable(tree: &mut VisualTree, vr: LayoutVarRef) {
-    let var_opt = tree
-        .get(vr.control)
-        .and_then(|c| c.layout.as_ref())
-        .and_then(|l| l.variables[vr.var_type as usize].clone());
-    let Some(mut var) = var_opt else {
+    let Some(mut var) = tree
+        .get_mut(vr.control)
+        .and_then(|c| c.layout.as_mut())
+        .and_then(|l| l.variables[vr.var_type as usize].take())
+    else {
         return;
     };
 
@@ -2280,49 +2301,45 @@ fn inspect_var_wave_state(tree: &VisualTree, vr: LayoutVarRef) -> VarWaveState {
     }
 }
 
-/// Run one wave-relaxation pass (`sub_743F9A4`) without cloning `LayoutRule`s.
+/// Run one wave-relaxation pass (`sub_743F9A4`) with compacting worklist and zero `LayoutRule` cloning.
 fn solve_wave(
     tree: &mut VisualTree,
     unsatisfied: &[LayoutVarRef],
     phase: u8,
     overrides: &mut Vec<PostLayoutOverride>,
 ) {
-    let mut done = vec![false; unsatisfied.len()];
-    let mut prev_unsolved = unsatisfied.len() + 1;
+    if unsatisfied.is_empty() {
+        return;
+    }
+    let mut pending: Vec<LayoutVarRef> = unsatisfied.to_vec();
+    let mut next_pending: Vec<LayoutVarRef> = Vec::with_capacity(pending.len());
 
     loop {
-        let mut unsolved = 0usize;
-        for (i, &vr) in unsatisfied.iter().enumerate() {
-            if done[i] {
-                continue;
-            }
+        next_pending.clear();
+        for &vr in &pending {
             match inspect_var_wave_state(tree, vr) {
-                VarWaveState::Missing => {
-                    done[i] = true;
-                }
+                VarWaveState::Missing => {}
                 VarWaveState::AlreadySatisfied => {
                     if phase == 1 {
                         maybe_register_override(tree, vr, overrides);
                     }
-                    done[i] = true;
                 }
                 VarWaveState::ReadyToEval => {
                     evaluate_variable(tree, vr);
                     if phase == 1 {
                         maybe_register_override(tree, vr, overrides);
                     }
-                    done[i] = true;
                 }
                 VarWaveState::NotReady => {
-                    unsolved += 1;
+                    next_pending.push(vr);
                 }
             }
         }
 
-        if unsolved == 0 || unsolved >= prev_unsolved {
+        if next_pending.is_empty() || next_pending.len() >= pending.len() {
             break;
         }
-        prev_unsolved = unsolved;
+        std::mem::swap(&mut pending, &mut next_pending);
     }
 }
 
@@ -2657,10 +2674,28 @@ pub fn process_layout(
         }
     }
 
-    // 3. Build LayoutVariables for all controls in tree
-    let mut unsatisfied = Vec::with_capacity(order.len() * 4);
+    // 3. Build LayoutVariables for all controls in tree (zero LayoutComponent/children cloning)
+    let mut unsatisfied = Vec::with_capacity(order.len());
     for &id in &order {
-        build_control_variables(tree, id, root_size, &mut unsatisfied);
+        if let Some((vars, immediate_size)) =
+            build_control_variables(tree, id, root_size, &mut unsatisfied)
+        {
+            if let Some(c) = tree.get_mut(id) {
+                if let Some(v) = immediate_size[0] {
+                    c.size[0] = v;
+                    c.min_size_solved[0] = DEFAULT_MIN_BOUND;
+                    c.max_size_solved[0] = DEFAULT_MAX_BOUND;
+                }
+                if let Some(v) = immediate_size[1] {
+                    c.size[1] = v;
+                    c.min_size_solved[1] = DEFAULT_MIN_BOUND;
+                    c.max_size_solved[1] = DEFAULT_MAX_BOUND;
+                }
+                if let Some(l) = &mut c.layout {
+                    l.variables = vars;
+                }
+            }
+        }
     }
 
     // 4. Phase 1: Topological wave relaxation (`0x743f778`)
@@ -2674,8 +2709,9 @@ pub fn process_layout(
             let has_text = tree.get(id).is_some_and(|c| c.text.is_some());
             if has_text {
                 let prev = tree.get(id).map(|c| c.size).unwrap_or([0.0, 0.0]);
-                if let Some(next) = measure_text_control(tree, id, fe, language_uses_hyphens) {
-                    if (next[0] - prev[0]).abs() > 0.001 || (next[1] - prev[1]).abs() > 0.001 {
+                if measure_text_control(tree, id, fe, language_uses_hyphens).is_some() {
+                    let after = tree.get(id).map(|c| c.size).unwrap_or([0.0, 0.0]);
+                    if (after[0] - prev[0]).abs() > 0.001 || (after[1] - prev[1]).abs() > 0.001 {
                         text_resized = true;
                         // Update solved LayoutVariable value so Phase 2 dependents see it
                         if let Some(c) = tree.get_mut(id) {

@@ -1447,7 +1447,10 @@ pub fn run_bind_data(
     tree: &mut VisualTree,
     global_bindings: &IndexMap<String, Value>,
 ) -> bool {
-    let order = tree.dfs_preorder(tree.root);
+    let order = tree.binding_controls_cached();
+    if order.is_empty() {
+        return false;
+    }
 
     // Pass 1: structural bindings
     let mut structural_dirty = false;
@@ -1501,7 +1504,10 @@ pub fn run_bind_data(
 
 /// Execute per-tick continuous bindings (`always` / `always_when_visible`, `ScreenView::_updateBindings` `0x74a4c28`).
 pub fn run_update_bindings(tree: &mut VisualTree, global_bindings: &IndexMap<String, Value>) {
-    let order = tree.dfs_preorder(tree.root);
+    let order = tree.per_tick_binding_controls_cached();
+    if order.is_empty() {
+        return;
+    }
     for &id in &order {
         let mut entries = match tree
             .get_mut(id)

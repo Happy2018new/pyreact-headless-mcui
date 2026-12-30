@@ -1,16 +1,18 @@
 //! Bridges live `VisualTree`s into `mcui_render::DisplayList`, `ControlBbox`es,
-//! and `ExcludedRect`s in exact Bedrock NetEase 3.11 paint order (`spec_04` §2–§6).
+//! `ExcludedRect`s, and zero-allocation binary `MUDL` GPU display lists in exact
+//! Bedrock NetEase 3.11 paint order (`spec_04` §2–§6).
 
 use std::collections::HashMap;
 
-use mcui_font::{Color, FontEngine, GlyphPixels, TextLayoutParams};
+use mcui_font::{Color, FontEngine, GlyphPixels, PositionedGlyph, TextLayoutParams};
 use mcui_json::{ResourcePackStack, TextureSidecar};
 use mcui_render::{
-    ControlBbox, DisplayList, GlyphQuadCmd, GuiData, NineSliceMode, PlaceholderDrawCmd,
-    SpriteDrawCmd, SpriteMaterial, TextureId, TextureStore,
+    emit_glyph_gpu_quad, emit_placeholder_gpu_quads, emit_sprite_gpu_quads, encode_mudl_quads,
+    ControlBbox, DisplayList, GlyphAtlas, GlyphQuadCmd, GpuQuad, GuiData, NineSliceMode,
+    PlaceholderDrawCmd, SpriteDrawCmd, SpriteMaterial, TextureId, TextureStore,
 };
 
-use crate::control::{ControlId, VisualTree};
+use crate::control::{CachedTextLayout, ControlId, TextComponent, VisualTree};
 
 /// Cached resolved texture lookup result.
 #[derive(Debug, Clone)]
@@ -85,6 +87,18 @@ struct CollectedItem {
     scissor: Option<[f32; 4]>,
 }
 
+/// Lightweight `Copy` render item for zero-allocation binary `MUDL` export.
+#[derive(Debug, Clone, Copy)]
+struct ExportItem {
+    effective_layer: i32,
+    dfs_order: usize,
+    control_id: ControlId,
+    gpos: [f32; 2],
+    size: [f32; 2],
+    parent_prop_alpha: f32,
+    scissor: Option<[f32; 4]>,
+}
+
 /// Intersect two logical `[x, y, w, h]` scissor rectangles.
 #[inline]
 fn intersect_rect(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
@@ -151,6 +165,95 @@ fn logical_rect_to_phys_bbox(
     Some([x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32])
 }
 
+/// Resolve or refresh the cached `Vec<PositionedGlyph>` on a `TextComponent`.
+fn layout_text_cached<'a>(
+    tc: &'a mut TextComponent,
+    rect: [f32; 4],
+    base_color: Color,
+    gui_scale: f32,
+    fe: &FontEngine,
+) -> &'a [PositionedGlyph] {
+    let text_str = if !tc.wrapped_text.is_empty() {
+        tc.wrapped_text.as_str()
+    } else {
+        tc.resolved_text.as_str()
+    };
+    let rect_bits = [
+        rect[0].to_bits(),
+        rect[1].to_bits(),
+        rect[2].to_bits(),
+        rect[3].to_bits(),
+    ];
+    let gui_scale_bits = gui_scale.to_bits();
+    let font_scale_bits = tc.font_scale_factor.to_bits();
+    let line_padding_bits = tc.line_padding.to_bits();
+    let color_bits = [
+        base_color.r.to_bits(),
+        base_color.g.to_bits(),
+        base_color.b.to_bits(),
+        base_color.a.to_bits(),
+    ];
+    let shadow_offset_bits = [tc.shadow_offset[0].to_bits(), tc.shadow_offset[1].to_bits()];
+
+    let cache_hit = tc.layout_cache.0.as_ref().is_some_and(|c| {
+        c.rect_bits == rect_bits
+            && c.gui_scale_bits == gui_scale_bits
+            && c.font_scale_bits == font_scale_bits
+            && c.line_padding_bits == line_padding_bits
+            && c.color_bits == color_bits
+            && c.shadow_offset_bits == shadow_offset_bits
+            && c.font_size == tc.font_size
+            && c.alignment == tc.alignment
+            && c.shadow == tc.shadow
+            && c.show_color_symbol == tc.show_color_symbol
+            && c.font_type == tc.font_type
+            && c.backup_font_type == tc.backup_font_type
+            && c.text_snapshot == text_str
+    });
+
+    if !cache_hit {
+        let params = TextLayoutParams {
+            font_name: &tc.font_type,
+            backup_font_name: tc.backup_font_type.as_deref(),
+            text: text_str,
+            rect,
+            font_size: tc.font_size,
+            font_scale_factor: tc.font_scale_factor,
+            line_padding: tc.line_padding,
+            alignment: tc.alignment,
+            base_color,
+            reset_color: Color::TRANSPARENT,
+            shadow: tc.shadow,
+            shadow_offset: tc.shadow_offset,
+            show_color_symbol: tc.show_color_symbol,
+            gui_scale,
+        };
+        let layout = fe.layout_glyphs(&params);
+        tc.layout_cache.0 = Some(CachedTextLayout {
+            rect_bits,
+            gui_scale_bits,
+            font_scale_bits,
+            line_padding_bits,
+            color_bits,
+            shadow_offset_bits,
+            font_size: tc.font_size,
+            alignment: tc.alignment,
+            shadow: tc.shadow,
+            show_color_symbol: tc.show_color_symbol,
+            font_type: tc.font_type.clone(),
+            backup_font_type: tc.backup_font_type.clone(),
+            text_snapshot: text_str.to_string(),
+            glyphs: layout.glyphs,
+        });
+    }
+
+    tc.layout_cache
+        .0
+        .as_ref()
+        .map(|c| c.glyphs.as_slice())
+        .unwrap_or(&[])
+}
+
 /// Build a complete `DisplayList` and per-control `ControlBbox` list from ordered visible screens.
 #[allow(clippy::too_many_arguments)]
 pub fn build_display_list(
@@ -170,7 +273,7 @@ pub fn build_display_list(
         if !tree.visible {
             continue;
         }
-        tree.recompute_all_global_positions();
+        tree.flush_dirty_global_positions();
 
         let mut items: Vec<CollectedItem> = Vec::new();
         let mut dfs_order = 0usize;
@@ -404,85 +507,75 @@ pub fn build_display_list(
             }
 
             // 3. TextComponent (`spec_04` §6.2)
-            let text_opt = tree.get(item.control_id).and_then(|c| {
-                let tc = c.text.as_ref()?;
-                Some((tc.clone(), c.alpha, c.is_effectively_enabled()))
-            });
-            if let (Some((tc, ctrl_alpha, is_enabled)), Some(fe)) = (text_opt, font_engine) {
-                let text_str = if !tc.wrapped_text.is_empty() {
-                    tc.wrapped_text.as_str()
-                } else {
-                    tc.resolved_text.as_str()
-                };
-                if !text_str.is_empty() {
-                    // Enabled uses `color * ctrl_alpha * parent_prop_alpha`;
-                    // Locked uses `locked_color * locked_alpha * parent_prop_alpha` (critical for OreUI display_text!).
-                    let base_color = if is_enabled {
-                        Color::new(
-                            tc.color[0],
-                            tc.color[1],
-                            tc.color[2],
-                            (tc.color[3] * ctrl_alpha * item.parent_prop_alpha).clamp(0.0, 1.0),
-                        )
-                    } else {
-                        Color::new(
-                            tc.locked_color[0],
-                            tc.locked_color[1],
-                            tc.locked_color[2],
-                            (tc.locked_color[3] * tc.locked_alpha * item.parent_prop_alpha)
-                                .clamp(0.0, 1.0),
-                        )
-                    };
+            if let Some(fe) = font_engine {
+                if let Some(c) = tree.get_mut(item.control_id) {
+                    let ctrl_alpha = c.alpha;
+                    let is_enabled = c.is_effectively_enabled();
+                    if let Some(tc) = c.text.as_mut() {
+                        let has_text = !tc.wrapped_text.is_empty() || !tc.resolved_text.is_empty();
+                        if has_text {
+                            let base_color = if is_enabled {
+                                Color::new(
+                                    tc.color[0],
+                                    tc.color[1],
+                                    tc.color[2],
+                                    (tc.color[3] * ctrl_alpha * item.parent_prop_alpha)
+                                        .clamp(0.0, 1.0),
+                                )
+                            } else {
+                                Color::new(
+                                    tc.locked_color[0],
+                                    tc.locked_color[1],
+                                    tc.locked_color[2],
+                                    (tc.locked_color[3]
+                                        * tc.locked_alpha
+                                        * item.parent_prop_alpha)
+                                        .clamp(0.0, 1.0),
+                                )
+                            };
 
-                    if base_color.a > 0.0 {
-                        let params = TextLayoutParams {
-                            font_name: &tc.font_type,
-                            backup_font_name: tc.backup_font_type.as_deref(),
-                            text: text_str,
-                            rect: [
-                                item.gpos[0],
-                                item.gpos[1],
-                                item.gpos[0] + item.size[0],
-                                item.gpos[1] + item.size[1],
-                            ],
-                            font_size: tc.font_size,
-                            font_scale_factor: tc.font_scale_factor,
-                            line_padding: tc.line_padding,
-                            alignment: tc.alignment,
-                            base_color,
-                            reset_color: Color::TRANSPARENT,
-                            shadow: tc.shadow,
-                            shadow_offset: tc.shadow_offset,
-                            show_color_symbol: tc.show_color_symbol,
-                            gui_scale: gui_data.gui_scale,
-                        };
-                        let layout = fe.layout_glyphs(&params);
-                        for pg in layout.glyphs {
-                            if pg.bitmap.width == 0 || pg.bitmap.height == 0 {
-                                continue;
+                            if base_color.a > 0.0 {
+                                let rect = [
+                                    item.gpos[0],
+                                    item.gpos[1],
+                                    item.gpos[0] + item.size[0],
+                                    item.gpos[1] + item.size[1],
+                                ];
+                                let glyphs = layout_text_cached(
+                                    tc,
+                                    rect,
+                                    base_color,
+                                    gui_data.gui_scale,
+                                    fe,
+                                );
+                                for pg in glyphs {
+                                    if pg.bitmap.width == 0 || pg.bitmap.height == 0 {
+                                        continue;
+                                    }
+                                    let (is_rgba, pixels) = match &pg.bitmap.pixels {
+                                        GlyphPixels::Alpha8(v) => (false, v.clone()),
+                                        GlyphPixels::Rgba8(v) => (true, v.clone()),
+                                    };
+                                    let cmd = GlyphQuadCmd {
+                                        control_id: item.control_uid,
+                                        control_path: item.control_path.clone(),
+                                        layer: item.effective_layer,
+                                        pos: [pg.x, pg.y],
+                                        size: [pg.w, pg.h],
+                                        italic_shear_px: pg.italic_shear_x,
+                                        color: [pg.color.r, pg.color.g, pg.color.b, pg.color.a],
+                                        glyph_w: pg.bitmap.width,
+                                        glyph_h: pg.bitmap.height,
+                                        is_rgba,
+                                        pixels,
+                                        bilinear: !pg.nearest_filter,
+                                        local_uv: pg.bitmap.local_uv,
+                                        scissor: item.scissor,
+                                    };
+                                    display_list.push_glyph(cmd);
+                                    stats.glyph_cmds += 1;
+                                }
                             }
-                            let (is_rgba, pixels) = match &pg.bitmap.pixels {
-                                GlyphPixels::Alpha8(v) => (false, v.clone()),
-                                GlyphPixels::Rgba8(v) => (true, v.clone()),
-                            };
-                            let cmd = GlyphQuadCmd {
-                                control_id: item.control_uid,
-                                control_path: item.control_path.clone(),
-                                layer: item.effective_layer,
-                                pos: [pg.x, pg.y],
-                                size: [pg.w, pg.h],
-                                italic_shear_px: pg.italic_shear_x,
-                                color: [pg.color.r, pg.color.g, pg.color.b, pg.color.a],
-                                glyph_w: pg.bitmap.width,
-                                glyph_h: pg.bitmap.height,
-                                is_rgba,
-                                pixels,
-                                bilinear: !pg.nearest_filter,
-                                local_uv: pg.bitmap.local_uv,
-                                scissor: item.scissor,
-                            };
-                            display_list.push_glyph(cmd);
-                            stats.glyph_cmds += 1;
                         }
                     }
                 }
@@ -491,4 +584,338 @@ pub fn build_display_list(
     }
 
     (display_list, bboxes, stats)
+}
+
+/// Fast zero-allocation direct export from live visible `VisualTree`s into a binary `MUDL` v1
+/// GPU display list buffer (skipping `control_path` strings, `ControlBbox`es, `SpriteComponent`
+/// clones, `TextComponent` clones, and `GlyphPixels` clones while sharing exact `mcui-render` math).
+#[allow(clippy::too_many_arguments)]
+pub fn export_screens_to_mudl(
+    screens: &mut [&mut VisualTree],
+    packs: &ResourcePackStack,
+    texture_cache: &mut TextureCache,
+    textures: &mut TextureStore,
+    font_engine: Option<&FontEngine>,
+    gui_data: &GuiData,
+    atlas: &mut GlyphAtlas,
+    draw_placeholders: bool,
+    no_text: bool,
+    scratch_quads: &mut Vec<GpuQuad>,
+    out_buf: &mut Vec<u8>,
+) -> u32 {
+    scratch_quads.clear();
+
+    let mut items: Vec<ExportItem> = Vec::with_capacity(512);
+    struct Frame {
+        id: ControlId,
+        parent_layer: i32,
+        parent_prop_alpha: f32,
+        inherited_scissor: Option<[f32; 4]>,
+    }
+    let mut stack: Vec<Frame> = Vec::with_capacity(128);
+
+    for tree in screens.iter_mut() {
+        if !tree.visible {
+            continue;
+        }
+        tree.flush_dirty_global_positions();
+
+        items.clear();
+        stack.clear();
+        let mut dfs_order = 0usize;
+
+        stack.push(Frame {
+            id: tree.root,
+            parent_layer: 0,
+            parent_prop_alpha: 1.0_f32,
+            inherited_scissor: None,
+        });
+
+        while let Some(frame) = stack.pop() {
+            let Some(c) = tree.get(frame.id) else {
+                continue;
+            };
+            if !c.visible_self {
+                continue;
+            }
+            let eff_layer = frame.parent_layer.saturating_add(c.layer);
+            let eff_scissor = if c.allow_clipping {
+                frame.inherited_scissor
+            } else {
+                None
+            };
+            let gpos = c.cached_global_pos;
+            let size = c.size;
+
+            let is_renderable = c.sprite.is_some()
+                || (!no_text && c.text.is_some())
+                || (draw_placeholders && c.custom_render.is_some());
+            if is_renderable {
+                items.push(ExportItem {
+                    effective_layer: eff_layer,
+                    dfs_order,
+                    control_id: frame.id,
+                    gpos,
+                    size,
+                    parent_prop_alpha: frame.parent_prop_alpha,
+                    scissor: eff_scissor,
+                });
+            }
+            dfs_order += 1;
+
+            let child_prop_alpha = if c.propagate_alpha {
+                frame.parent_prop_alpha * c.alpha
+            } else {
+                frame.parent_prop_alpha
+            };
+            let child_scissor = if c.clips_children {
+                let my_clip = [
+                    gpos[0] + c.clip_offset[0],
+                    gpos[1] + c.clip_offset[1],
+                    size[0],
+                    size[1],
+                ];
+                match eff_scissor {
+                    Some(prev) => Some(intersect_rect(prev, my_clip)),
+                    None => Some(my_clip),
+                }
+            } else {
+                eff_scissor
+            };
+
+            for &ch in c.children.iter().rev() {
+                stack.push(Frame {
+                    id: ch,
+                    parent_layer: eff_layer,
+                    parent_prop_alpha: child_prop_alpha,
+                    inherited_scissor: child_scissor,
+                });
+            }
+        }
+
+        items.sort_by(|a, b| {
+            a.effective_layer
+                .cmp(&b.effective_layer)
+                .then_with(|| a.dfs_order.cmp(&b.dfs_order))
+        });
+
+        for item in &items {
+            if let Some(sc) = item.scissor {
+                if is_culled_by_scissor(item.gpos, item.size, sc) {
+                    continue;
+                }
+            }
+
+            // 1. SpriteComponent (zero-clone borrow)
+            let mut loaded_dims_update: Option<[u32; 2]> = None;
+            if let Some(c) = tree.get(item.control_id) {
+                if let Some(sp) = c.sprite.as_ref() {
+                    let ctrl_alpha = c.alpha;
+                    let base_a = if sp.is_new_nine_slice && (ctrl_alpha - 1.0_f32).abs() > 1e-6 {
+                        ctrl_alpha
+                    } else {
+                        ctrl_alpha * item.parent_prop_alpha
+                    };
+                    let eff_alpha = (sp.color[3] * base_a).clamp(0.0, 1.0);
+                    if eff_alpha > 0.0 && item.size[0] > 0.0 && item.size[1] > 0.0 {
+                        let cached = texture_cache.resolve_and_load(&sp.texture, packs, textures);
+                        if let Some(entry) = cached {
+                            if sp.loaded_tex_dims != entry.dims {
+                                loaded_dims_update = Some(entry.dims);
+                            }
+                        }
+
+                        let (tex_id, skip_missing) = match (cached, sp.texture.as_str()) {
+                            (Some(e), _) => (Some(e.texture_id), false),
+                            (None, "") => (None, false),
+                            (None, p) if p.ends_with("white_bg") || p.ends_with("White") => {
+                                (None, false)
+                            }
+                            (None, _) => (None, true),
+                        };
+
+                        if !skip_missing {
+                            let sidecar = cached.and_then(|e| e.sidecar.as_ref());
+                            let nineslice = if sp.is_new_nine_slice {
+                                NineSliceMode::NetEaseOld {
+                                    top: sp.nine_slice_top,
+                                    bottom: sp.nine_slice_bottom,
+                                    left: sp.nine_slice_left,
+                                    right: sp.nine_slice_right,
+                                }
+                            } else if sp.has_explicit_nineslice {
+                                NineSliceMode::Bedrock {
+                                    slices_ltrb: sp.nineslice_size,
+                                    base_size: sidecar.and_then(|s| s.base_size),
+                                    tiled: sidecar.is_some_and(|s| s.tiled),
+                                }
+                            } else if let Some(sc) = sidecar {
+                                if let Some(slices) = sc.nineslice_size {
+                                    NineSliceMode::Bedrock {
+                                        slices_ltrb: slices,
+                                        base_size: sc.base_size,
+                                        tiled: sc.tiled,
+                                    }
+                                } else {
+                                    NineSliceMode::None
+                                }
+                            } else {
+                                NineSliceMode::None
+                            };
+
+                            let cmd = SpriteDrawCmd {
+                                control_id: c.uid,
+                                control_path: String::new(),
+                                layer: item.effective_layer,
+                                pos: item.gpos,
+                                size: item.size,
+                                texture_id: tex_id,
+                                uv: sp.uv,
+                                uv_size: sp.uv_size,
+                                color: [sp.color[0], sp.color[1], sp.color[2], eff_alpha],
+                                material: SpriteMaterial::from_flags(sp.grayscale, sp.bilinear),
+                                nineslice,
+                                clip_direction: sp.clip_direction,
+                                clip_ratio: sp.clip_ratio,
+                                clip_pixelperfect: sp.clip_pixelperfect,
+                                fill: sp.fill,
+                                keep_ratio: sp.keep_ratio,
+                                tiled: sp.tiled,
+                                tiled_scale: sp.tiled_scale,
+                                pixel_perfect: sp.pixel_perfect,
+                                color_corrected: sp.color_corrected,
+                                rotate_angle_deg: sp.rotate_angle,
+                                rotate_pivot: sp.rotate_pivot,
+                                scissor: item.scissor,
+                            };
+                            emit_sprite_gpu_quads(
+                                &cmd,
+                                [1.0, 1.0, 1.0, 1.0],
+                                1.0,
+                                item.scissor,
+                                textures,
+                                gui_data,
+                                scratch_quads,
+                            );
+                        }
+                    }
+                }
+            }
+            if let Some(dims) = loaded_dims_update {
+                if let Some(sp) = tree
+                    .get_mut(item.control_id)
+                    .and_then(|c| c.sprite.as_mut())
+                {
+                    sp.loaded_tex_dims = dims;
+                }
+            }
+
+            // 2. CustomRenderComponent placeholder
+            if draw_placeholders {
+                let has_custom = tree
+                    .get(item.control_id)
+                    .is_some_and(|c| c.custom_render.is_some());
+                if has_custom && item.size[0] > 0.0 && item.size[1] > 0.0 {
+                    let ph = PlaceholderDrawCmd {
+                        control_id: 0,
+                        control_path: String::new(),
+                        layer: item.effective_layer,
+                        renderer: String::new(),
+                        pos: item.gpos,
+                        size: item.size,
+                        scissor: item.scissor,
+                        debug_tint: Some([0.2, 0.75, 0.95, 0.35]),
+                    };
+                    emit_placeholder_gpu_quads(&ph, item.scissor, gui_data, scratch_quads);
+                }
+            }
+
+            // 3. TextComponent (cached layout + zero-clone glyph pixel reference into GlyphAtlas)
+            if !no_text {
+                if let Some(fe) = font_engine {
+                    if let Some(c) = tree.get_mut(item.control_id) {
+                        let ctrl_alpha = c.alpha;
+                        let is_enabled = c.is_effectively_enabled();
+                        if let Some(tc) = c.text.as_mut() {
+                            let has_text =
+                                !tc.wrapped_text.is_empty() || !tc.resolved_text.is_empty();
+                            if has_text {
+                                let base_color = if is_enabled {
+                                    Color::new(
+                                        tc.color[0],
+                                        tc.color[1],
+                                        tc.color[2],
+                                        (tc.color[3] * ctrl_alpha * item.parent_prop_alpha)
+                                            .clamp(0.0, 1.0),
+                                    )
+                                } else {
+                                    Color::new(
+                                        tc.locked_color[0],
+                                        tc.locked_color[1],
+                                        tc.locked_color[2],
+                                        (tc.locked_color[3]
+                                            * tc.locked_alpha
+                                            * item.parent_prop_alpha)
+                                            .clamp(0.0, 1.0),
+                                    )
+                                };
+
+                                if base_color.a > 0.0 {
+                                    let rect = [
+                                        item.gpos[0],
+                                        item.gpos[1],
+                                        item.gpos[0] + item.size[0],
+                                        item.gpos[1] + item.size[1],
+                                    ];
+                                    let glyphs = layout_text_cached(
+                                        tc,
+                                        rect,
+                                        base_color,
+                                        gui_data.gui_scale,
+                                        fe,
+                                    );
+                                    for pg in glyphs {
+                                        if pg.bitmap.width == 0 || pg.bitmap.height == 0 {
+                                            continue;
+                                        }
+                                        let (is_rgba, pix_slice): (bool, &[u8]) =
+                                            match &pg.bitmap.pixels {
+                                                GlyphPixels::Alpha8(v) => (false, v.as_slice()),
+                                                GlyphPixels::Rgba8(v) => (true, v.as_slice()),
+                                            };
+                                        emit_glyph_gpu_quad(
+                                            [pg.x, pg.y],
+                                            [pg.w, pg.h],
+                                            [pg.color.r, pg.color.g, pg.color.b, pg.color.a],
+                                            pg.bitmap.width,
+                                            pg.bitmap.height,
+                                            is_rgba,
+                                            pix_slice,
+                                            !pg.nearest_filter,
+                                            pg.bitmap.local_uv,
+                                            item.scissor,
+                                            item.scissor,
+                                            gui_data,
+                                            atlas,
+                                            scratch_quads,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let count = scratch_quads.len() as u32;
+    encode_mudl_quads(
+        gui_data.phys_w,
+        gui_data.phys_h,
+        atlas.generation(),
+        scratch_quads,
+        out_buf,
+    );
+    count
 }

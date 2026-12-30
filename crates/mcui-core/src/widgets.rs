@@ -1517,7 +1517,10 @@ pub fn tick_scroll_views(tree: &mut VisualTree, dt: f32) {
         return;
     }
     let dt_clamped = dt.min(0.25_f32);
-    let order = tree.dfs_preorder(tree.root);
+    let order = tree.scroll_view_controls_cached();
+    if order.is_empty() {
+        return;
+    }
 
     for id in order {
         let active = tree

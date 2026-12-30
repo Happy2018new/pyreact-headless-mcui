@@ -2250,7 +2250,37 @@ struct PostLayoutOverride {
     computed_val: f32,
 }
 
-/// Run one wave-relaxation pass (`sub_743F9A4`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VarWaveState {
+    Missing,
+    AlreadySatisfied,
+    ReadyToEval,
+    NotReady,
+}
+
+#[inline]
+fn inspect_var_wave_state(tree: &VisualTree, vr: LayoutVarRef) -> VarWaveState {
+    let Some(v) = tree
+        .get(vr.control)
+        .and_then(|c| c.layout.as_ref())
+        .and_then(|l| l.variables[vr.var_type as usize].as_ref())
+    else {
+        return VarWaveState::Missing;
+    };
+    if v.satisfied {
+        return VarWaveState::AlreadySatisfied;
+    }
+    if is_rule_satisfied(tree, &v.min_rule)
+        && is_rule_satisfied(tree, &v.max_rule)
+        && is_rule_satisfied(tree, &v.rule)
+    {
+        VarWaveState::ReadyToEval
+    } else {
+        VarWaveState::NotReady
+    }
+}
+
+/// Run one wave-relaxation pass (`sub_743F9A4`) without cloning `LayoutRule`s.
 fn solve_wave(
     tree: &mut VisualTree,
     unsatisfied: &[LayoutVarRef],
@@ -2266,36 +2296,26 @@ fn solve_wave(
             if done[i] {
                 continue;
             }
-            let var_state = tree
-                .get(vr.control)
-                .and_then(|c| c.layout.as_ref())
-                .and_then(|l| l.variables[vr.var_type as usize].as_ref())
-                .map(|v| (v.satisfied, v.rule.clone(), v.min_rule.clone(), v.max_rule.clone()));
-
-            let Some((already_sat, rule, min_rule, max_rule)) = var_state else {
-                done[i] = true;
-                continue;
-            };
-
-            if already_sat {
-                if phase == 1 {
-                    maybe_register_override(tree, vr, overrides);
+            match inspect_var_wave_state(tree, vr) {
+                VarWaveState::Missing => {
+                    done[i] = true;
                 }
-                done[i] = true;
-                continue;
-            }
-
-            unsolved += 1;
-            if is_rule_satisfied(tree, &min_rule)
-                && is_rule_satisfied(tree, &max_rule)
-                && is_rule_satisfied(tree, &rule)
-            {
-                evaluate_variable(tree, vr);
-                if phase == 1 {
-                    maybe_register_override(tree, vr, overrides);
+                VarWaveState::AlreadySatisfied => {
+                    if phase == 1 {
+                        maybe_register_override(tree, vr, overrides);
+                    }
+                    done[i] = true;
                 }
-                done[i] = true;
-                unsolved -= 1;
+                VarWaveState::ReadyToEval => {
+                    evaluate_variable(tree, vr);
+                    if phase == 1 {
+                        maybe_register_override(tree, vr, overrides);
+                    }
+                    done[i] = true;
+                }
+                VarWaveState::NotReady => {
+                    unsolved += 1;
+                }
             }
         }
 
@@ -2446,6 +2466,72 @@ pub fn measure_text_control(
         return Some(prev_measured);
     }
 
+    let min_bits = [
+        layout_min_opt.map(|m| m[0].to_bits()).unwrap_or(0),
+        layout_min_opt.map(|m| m[1].to_bits()).unwrap_or(0),
+    ];
+    let max_bits = [
+        layout_max_opt.map(|m| m[0].to_bits()).unwrap_or(0),
+        layout_max_opt.map(|m| m[1].to_bits()).unwrap_or(0),
+    ];
+    let cache_probe = crate::control::TextMeasureCacheEntry {
+        avail_bits: [avail[0].to_bits(), avail[1].to_bits()],
+        min_bits,
+        max_bits,
+        layout_default: layout_size_default,
+        ctrl_size_bits: [ctrl_size[0].to_bits(), ctrl_size[1].to_bits()],
+        lock_size,
+        language_uses_hyphens,
+        base_scale_bits: base_scale.to_bits(),
+        line_padding_bits: line_padding.to_bits(),
+        font_size,
+        auto_scale,
+        auto_expand,
+        hide_hyphen,
+        show_color_symbol,
+        track_caret,
+        out_size: [0.0, 0.0],
+    };
+
+    if let Some(cached_out) = tree.get(ctrl_id).and_then(|c| c.text.as_ref()).and_then(|tc| {
+        if tc.text_dirty {
+            return None;
+        }
+        let mc = tc.measure_cache.as_ref()?;
+        if mc.avail_bits == cache_probe.avail_bits
+            && mc.min_bits == cache_probe.min_bits
+            && mc.max_bits == cache_probe.max_bits
+            && mc.layout_default == cache_probe.layout_default
+            && mc.ctrl_size_bits == cache_probe.ctrl_size_bits
+            && mc.lock_size == cache_probe.lock_size
+            && mc.language_uses_hyphens == cache_probe.language_uses_hyphens
+            && mc.base_scale_bits == cache_probe.base_scale_bits
+            && mc.line_padding_bits == cache_probe.line_padding_bits
+            && mc.font_size == cache_probe.font_size
+            && mc.auto_scale == cache_probe.auto_scale
+            && mc.auto_expand == cache_probe.auto_expand
+            && mc.hide_hyphen == cache_probe.hide_hyphen
+            && mc.show_color_symbol == cache_probe.show_color_symbol
+            && mc.track_caret == cache_probe.track_caret
+        {
+            Some(mc.out_size)
+        } else {
+            None
+        }
+    }) {
+        if !lock_size {
+            if let Some(c) = tree.get_mut(ctrl_id) {
+                if layout_size_default[0] || auto_scale {
+                    c.size[0] = cached_out[0];
+                }
+                if layout_size_default[1] || auto_scale || auto_expand {
+                    c.size[1] = cached_out[1];
+                }
+            }
+        }
+        return Some(cached_out);
+    }
+
     let opts = MeasureOptions {
         font_size,
         font_scale_factor: base_scale,
@@ -2501,6 +2587,9 @@ pub fn measure_text_control(
             }
             tc.using_ellipses = measured.ellipsis_triggered;
             tc.text_dirty = false;
+            let mut entry = cache_probe;
+            entry.out_size = [out_w, out_h];
+            tc.measure_cache = Some(entry);
         }
         if !lock_size {
             if layout_size_default[0] || auto_scale {
@@ -2695,8 +2784,9 @@ pub fn process_layout(
         solve_wave(tree, &phase2_unsat, 2, &mut dummy);
     }
 
-    // 7. Recompute all cached global positions cleanly
+    // 7. Recompute all cached global positions cleanly and record solved viewport size.
     tree.recompute_all_global_positions();
+    tree.last_layout_root_size = Some(root_size);
 }
 
 /// Synchronize `GridComponent` items (`refreshGridItems`, `0x6fd2e28`), cloning or recycling

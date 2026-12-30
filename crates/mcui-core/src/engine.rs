@@ -16,8 +16,9 @@ use mcui_render::{
     compute_batches_dirty_rect, compute_diff, compute_display_list_dirty_rect,
     display_list_has_overlay, explain_pixel, find_overlay_batch_split, rasterize_batches_into,
     rasterize_batches_into_region, rasterize_into, rasterize_into_region, render_diff_montage,
-    ClipDirection, ControlBbox, DiffConfig, DisplayList, ExcludedRect, Framebuffer, GuiData,
-    NineSliceMode, PixelHitKind, RenderBatch, TextureStore, OVERLAY_LAYER_THRESHOLD,
+    ClipDirection, ControlBbox, DiffConfig, DisplayList, ExcludedRect, Framebuffer, GlyphAtlas,
+    GpuQuad, GuiData, NineSliceMode, PixelHitKind, RenderBatch, TextureId, TextureStore,
+    OVERLAY_LAYER_THRESHOLD, TEX_ID_GLYPH_ATLAS, TEX_ID_STATIC_BASE, TEX_ID_WHITE, WHITE_1X1_RGBA,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -31,7 +32,7 @@ use crate::layout::{
     build_modsdk_full_axis, measure_text_control, process_layout, refresh_grid_items, Anchor,
     LayoutAxisExpr, LayoutAxisPair, DEFAULT_MAX_BOUND, DEFAULT_MIN_BOUND,
 };
-use crate::render_bridge::{build_display_list, TextureCache};
+use crate::render_bridge::{build_display_list, export_screens_to_mudl, TextureCache};
 use crate::widgets::{
     handle_key, handle_pointer_down, handle_pointer_move, handle_pointer_up, handle_wheel,
     reset_button_visual_to_default, resolve_scroll_parts, scroll_view_axis,
@@ -353,6 +354,14 @@ pub struct UiEngine {
     pub backdrop_batches: Vec<RenderBatch>,
     pub backdrop_cache_key: Option<(RenderStateKey, u64)>,
     pub backdrop_cache_hits: u64,
+    /// Dynamic shelf-packed RGBA8 glyph atlas (`tex_id = 1`) for binary `MUDL` export.
+    pub glyph_atlas: GlyphAtlas,
+    /// Reusable quad staging buffer for zero-allocation `MUDL` export.
+    mudl_quads: Vec<GpuQuad>,
+    /// Reusable binary `MUDL` v1 output buffer.
+    pub last_mudl_buf: Vec<u8>,
+    /// Default `no_text` toggle respected by `mcui_export_display_list`.
+    pub no_text: bool,
 }
 
 impl UiEngine {
@@ -421,6 +430,10 @@ impl UiEngine {
             backdrop_batches: Vec::new(),
             backdrop_cache_key: None,
             backdrop_cache_hits: 0,
+            glyph_atlas: GlyphAtlas::new(),
+            mudl_quads: Vec::new(),
+            last_mudl_buf: Vec::new(),
+            no_text: false,
         };
         engine.sync_default_global_bindings();
         Ok(engine)
@@ -465,6 +478,10 @@ impl UiEngine {
             backdrop_batches: Vec::new(),
             backdrop_cache_key: None,
             backdrop_cache_hits: 0,
+            glyph_atlas: GlyphAtlas::new(),
+            mudl_quads: Vec::new(),
+            last_mudl_buf: Vec::new(),
+            no_text: false,
         };
         engine.sync_default_global_bindings();
         engine
@@ -646,58 +663,110 @@ impl UiEngine {
         }
     }
 
-    /// Execute `ScreenView::_updateVisualTree` multi-pass dirty convergence loop (`spec_01` §2.2).
+    /// Execute `ScreenView::_updateVisualTree` incremental dirty-aware convergence loop (`spec_01` §2.2).
     pub fn update_visual_tree(&mut self, screen_id: &str, force: bool) {
         let root_size = self.logical_size();
-        let bindings = self.merged_bindings_for(screen_id);
-        let env_vars = self.build_env_vars(None);
         let use_hyphens = self.language_uses_hyphens();
 
-        let Some(scr) = self.screens.get_mut(screen_id) else {
-            return;
+        let needs_work = {
+            let Some(scr) = self.screens.get_mut(screen_id) else {
+                return;
+            };
+            if force {
+                if scr.tree.force_layout_on_update {
+                    scr.tree.force_layout_on_update = false;
+                    scr.tree.mark_dirty(VisualTree::DIRTY_LAYOUT);
+                }
+                if scr.tree.last_layout_root_size != Some(root_size) {
+                    scr.tree.mark_dirty(VisualTree::DIRTY_LAYOUT);
+                }
+            }
+            if !scr.tree.needs_layout_or_binding_pass() {
+                if scr.tree.has_dirty_positions() {
+                    scr.tree.flush_dirty_global_positions();
+                }
+                scr.tree.dirty_flags &=
+                    !(VisualTree::DIRTY_TRANSFORM | VisualTree::DIRTY_VISIBILITY);
+                scr.tree.force_update = false;
+                return;
+            }
+            true
         };
-        if force {
-            scr.tree.force_update = true;
-            scr.tree.mark_dirty(
-                VisualTree::DIRTY_TREE | VisualTree::DIRTY_FOCUS | VisualTree::DIRTY_LAYOUT,
-            );
-            scr.tree.bindings_dirty = true;
-        }
-        if !scr.tree.is_dirty() {
-            return;
-        }
+        let _ = needs_work;
+
+        let mut bindings_cache: Option<IndexMap<String, Value>> = None;
+        let mut env_vars_cache: Option<IndexMap<String, Value>> = None;
 
         // Fixed-point convergence loop (max 8 passes to prevent cycle oscillation)
         for _ in 0..8 {
-            if !scr.tree.is_dirty() {
-                break;
-            }
-            if (scr.tree.dirty_flags & VisualTree::DIRTY_TREE) != 0 {
-                scr.tree.dirty_flags &= !VisualTree::DIRTY_TREE;
-                // Refresh any dirty GridComponents
-                let order = scr.tree.dfs_preorder(scr.tree.root);
-                for id in order {
-                    let needs = scr
-                        .tree
-                        .get(id)
-                        .and_then(|c| c.grid.as_ref())
-                        .is_some_and(|g| g.needs_refresh);
-                    if needs {
-                        refresh_grid_items(&mut scr.tree, id, Some(&self.registry), &env_vars);
+            let (dirty_flags, bindings_dirty) = match self.screens.get(screen_id) {
+                Some(scr) => {
+                    if !scr.tree.needs_layout_or_binding_pass() {
+                        break;
+                    }
+                    (scr.tree.dirty_flags, scr.tree.bindings_dirty)
+                }
+                None => return,
+            };
+
+            if (dirty_flags & VisualTree::DIRTY_TREE) != 0 {
+                let grids_needing_refresh: Vec<ControlId> = {
+                    let scr = self.screens.get_mut(screen_id).unwrap();
+                    scr.tree.dirty_flags &= !VisualTree::DIRTY_TREE;
+                    let grids = scr.tree.grid_controls_cached();
+                    grids
+                        .into_iter()
+                        .filter(|&id| {
+                            scr.tree
+                                .get(id)
+                                .and_then(|c| c.grid.as_ref())
+                                .is_some_and(|g| g.needs_refresh)
+                        })
+                        .collect()
+                };
+                if !grids_needing_refresh.is_empty() {
+                    let env_vars = env_vars_cache.get_or_insert_with(|| self.build_env_vars(None));
+                    let scr = self.screens.get_mut(screen_id).unwrap();
+                    for id in grids_needing_refresh {
+                        refresh_grid_items(&mut scr.tree, id, Some(&self.registry), env_vars);
                     }
                 }
             }
-            if (scr.tree.dirty_flags & VisualTree::DIRTY_FOCUS) != 0 {
-                scr.tree.dirty_flags &= !VisualTree::DIRTY_FOCUS;
-            }
-            if scr.tree.bindings_dirty {
-                let structural = run_bind_data(&mut scr.tree, &bindings);
-                if structural {
-                    continue;
+
+            if (dirty_flags & VisualTree::DIRTY_FOCUS) != 0 {
+                if let Some(scr) = self.screens.get_mut(screen_id) {
+                    scr.tree.dirty_flags &= !VisualTree::DIRTY_FOCUS;
                 }
-                scr.tree.bindings_dirty = false;
             }
-            if (scr.tree.dirty_flags & VisualTree::DIRTY_LAYOUT) != 0 || scr.tree.layout_vars_dirty {
+
+            if bindings_dirty {
+                let has_bindings = self
+                    .screens
+                    .get_mut(screen_id)
+                    .is_some_and(|s| s.tree.has_any_bindings());
+                if !has_bindings {
+                    if let Some(scr) = self.screens.get_mut(screen_id) {
+                        scr.tree.bindings_dirty = false;
+                    }
+                } else {
+                    let bindings =
+                        bindings_cache.get_or_insert_with(|| self.merged_bindings_for(screen_id));
+                    let scr = self.screens.get_mut(screen_id).unwrap();
+                    let structural = run_bind_data(&mut scr.tree, bindings);
+                    if structural {
+                        continue;
+                    }
+                    scr.tree.bindings_dirty = false;
+                }
+            }
+
+            let run_layout = {
+                let scr = self.screens.get(screen_id).unwrap();
+                (scr.tree.dirty_flags & VisualTree::DIRTY_LAYOUT) != 0
+                    || scr.tree.layout_vars_dirty
+            };
+            if run_layout {
+                let scr = self.screens.get_mut(screen_id).unwrap();
                 process_layout(
                     &mut scr.tree,
                     root_size,
@@ -708,25 +777,45 @@ impl UiEngine {
                 scr.tree.layout_vars_dirty = false;
                 scr.tree.dirty_flags |= VisualTree::DIRTY_POST_LAYOUT;
             }
-            if (scr.tree.dirty_flags & VisualTree::DIRTY_POST_LAYOUT) != 0 {
+
+            let run_post = self
+                .screens
+                .get(screen_id)
+                .is_some_and(|s| (s.tree.dirty_flags & VisualTree::DIRTY_POST_LAYOUT) != 0);
+            if run_post {
+                let scr = self.screens.get_mut(screen_id).unwrap();
                 scr.tree.dirty_flags &= !VisualTree::DIRTY_POST_LAYOUT;
-                // Sync ScrollViews & Sliders post-layout (`ScreenEvent(12)`!)
-                let order = scr.tree.dfs_preorder(scr.tree.root);
-                for id in order {
-                    if scr.tree.get(id).is_some_and(|c| c.scroll_view.is_some()) {
-                        sync_scroll_view_layout(&mut scr.tree, id);
-                    }
-                    if scr.tree.get(id).is_some_and(|c| c.slider.is_some()) {
-                        sync_slider_visuals(&mut scr.tree, id);
-                    }
+                // Sync ScrollViews & Sliders post-layout (`ScreenEvent(12)`!) via O(K) cached indices
+                let scroll_views = scr.tree.scroll_view_controls_cached();
+                for id in scroll_views {
+                    sync_scroll_view_layout(&mut scr.tree, id);
+                }
+                let sliders = scr.tree.slider_controls_cached();
+                for id in sliders {
+                    sync_slider_visuals(&mut scr.tree, id);
                 }
             }
-            scr.tree.dirty_flags &= !VisualTree::DIRTY_FACTORY_RESET;
+
+            if let Some(scr) = self.screens.get_mut(screen_id) {
+                scr.tree.dirty_flags &= !VisualTree::DIRTY_FACTORY_RESET;
+            }
         }
-        scr.tree.dirty_flags = 0;
-        scr.tree.layout_vars_dirty = false;
-        scr.tree.bindings_dirty = false;
-        scr.tree.force_update = false;
+
+        if let Some(scr) = self.screens.get_mut(screen_id) {
+            if scr.tree.has_dirty_positions() {
+                scr.tree.flush_dirty_global_positions();
+            }
+            scr.tree.dirty_flags &= !(VisualTree::DIRTY_TREE
+                | VisualTree::DIRTY_FOCUS
+                | VisualTree::DIRTY_LAYOUT
+                | VisualTree::DIRTY_POST_LAYOUT
+                | VisualTree::DIRTY_FACTORY_RESET
+                | VisualTree::DIRTY_TRANSFORM
+                | VisualTree::DIRTY_VISIBILITY);
+            scr.tree.layout_vars_dirty = false;
+            scr.tree.bindings_dirty = false;
+            scr.tree.force_update = false;
+        }
     }
 
     /// Create and instantiate a screen from `screen_def` (e.g. `"PyreactBase.navigatorScreen00"`).
@@ -814,14 +903,22 @@ impl UiEngine {
         let screen_ids: Vec<String> = self.screens.keys().cloned().collect();
 
         for sid in &screen_ids {
-            let bindings = self.merged_bindings_for(sid);
-            if let Some(scr) = self.screens.get_mut(sid) {
+            let needs_per_tick = {
+                let Some(scr) = self.screens.get_mut(sid) else {
+                    continue;
+                };
                 if !scr.tree.visible {
                     continue;
                 }
                 scr.anim_ctrl.tick(&mut scr.tree, sid, dt, &mut events);
                 tick_scroll_views(&mut scr.tree, dt);
-                run_update_bindings(&mut scr.tree, &bindings);
+                scr.tree.has_any_per_tick_bindings()
+            };
+            if needs_per_tick {
+                let bindings = self.merged_bindings_for(sid);
+                if let Some(scr) = self.screens.get_mut(sid) {
+                    run_update_bindings(&mut scr.tree, &bindings);
+                }
             }
             self.update_visual_tree(sid, false);
         }
@@ -860,6 +957,63 @@ impl UiEngine {
             draw_placeholders,
         );
         (dl, bboxes, stats.sprite_cmds, stats.glyph_cmds)
+    }
+
+    /// Export the current visible screen stack directly into the binary `MUDL` v1 quad list
+    /// stored in `self.last_mudl_buf` (zero CPU framebuffer rasterization, zero steady-state alloc).
+    pub fn export_display_list(&mut self, draw_placeholders: bool, no_text: bool) -> &[u8] {
+        let order = self.render_screen_order();
+        for sid in &order {
+            self.update_visual_tree(sid, false);
+        }
+
+        let mut screen_ptrs: Vec<*mut VisualTree> = Vec::with_capacity(order.len());
+        for sid in &order {
+            if let Some(scr) = self.screens.get_mut(sid) {
+                screen_ptrs.push(&mut scr.tree as *mut VisualTree);
+            }
+        }
+        let mut screen_refs: Vec<&mut VisualTree> = screen_ptrs
+            .into_iter()
+            .map(|p| unsafe { &mut *p })
+            .collect();
+
+        export_screens_to_mudl(
+            &mut screen_refs,
+            &self.packs,
+            &mut self.texture_cache,
+            &mut self.textures,
+            self.font_engine.as_ref(),
+            &self.gui_data,
+            &mut self.glyph_atlas,
+            draw_placeholders,
+            no_text,
+            &mut self.mudl_quads,
+            &mut self.last_mudl_buf,
+        );
+        &self.last_mudl_buf
+    }
+
+    /// Fetch raw RGBA8 texture pixels `(width, height, generation, &[u8])` from the persistent
+    /// texture registry:
+    /// - `tex_id == 0`: static `1x1` opaque white (`gen = 1`)
+    /// - `tex_id == 1`: dynamic RGBA8 glyph atlas (`gen = glyph_atlas.generation()`)
+    /// - `tex_id >= 2`: static loaded texture at `TextureId(tex_id - 2)` (`gen = 1`)
+    pub fn get_texture_rgba(&self, tex_id: u32) -> Option<(u32, u32, u32, &[u8])> {
+        if tex_id == TEX_ID_WHITE as u32 {
+            return Some((1, 1, 1, &WHITE_1X1_RGBA));
+        }
+        if tex_id == TEX_ID_GLYPH_ATLAS as u32 {
+            return Some((
+                self.glyph_atlas.width(),
+                self.glyph_atlas.height(),
+                self.glyph_atlas.generation(),
+                self.glyph_atlas.pixels(),
+            ));
+        }
+        let idx = tex_id.checked_sub(TEX_ID_STATIC_BASE as u32)?;
+        let tex = self.textures.get(TextureId(idx))?;
+        Some((tex.width, tex.height, 1, &tex.pixels))
     }
 
     /// Render the current visible screen stack into a PNG file on disk.
@@ -1825,12 +1979,21 @@ impl UiEngine {
         let Some(id) = scr.tree.get_by_path(path) else {
             return false;
         };
-        if let Some(c) = scr.tree.get_mut(id) {
-            c.alpha = alpha;
-            true
-        } else {
-            false
+        let changed = match scr.tree.get_mut(id) {
+            Some(c) => {
+                let ch = c.alpha != alpha;
+                c.alpha = alpha;
+                ch
+            }
+            None => return false,
+        };
+        if changed {
+            scr.tree.mark_visual_dirty();
+            if scr.tree.has_alpha_view_bindings() {
+                scr.tree.bindings_dirty = true;
+            }
         }
+        true
     }
 
     pub fn fast_get_alpha(&self, screen_id: &str, path: &str) -> Option<f32> {
@@ -1855,14 +2018,20 @@ impl UiEngine {
             };
             let ch = scr.tree.set_visible(id, visible);
             if ch {
-                scr.tree.mark_dirty(VisualTree::DIRTY_LAYOUT);
-                scr.tree.bindings_dirty = true;
+                if scr.tree.parent_layout_depends_on_child_visibility(id) {
+                    scr.tree.mark_dirty(VisualTree::DIRTY_LAYOUT);
+                }
+                if scr.tree.visibility_change_affects_bindings(id) {
+                    scr.tree.bindings_dirty = true;
+                }
             }
             ch
         };
-        // Verified `set_visible_new` (`0x98a8670`): synchronous update when visibility changed & force_update
+        // Verified `set_visible_new` (`0x98a8670`): synchronously flush any actually-dirty passes
+        // when visibility changed & force_update, WITHOUT forcing full relayout/bindings on
+        // cached absolute-positioned panels!
         if changed && force_update {
-            self.update_visual_tree(screen_id, true);
+            self.update_visual_tree(screen_id, false);
         }
         true
     }
@@ -1880,12 +2049,15 @@ impl UiEngine {
             let c = s.tree.get_mut(id)?;
             let ch = c.layer != layer;
             c.layer = layer;
+            if ch {
+                s.tree.mark_visual_dirty();
+            }
             Some(ch)
         }) else {
             return false;
         };
         if changed && (sync_refresh || force_update) {
-            self.update_visual_tree(screen_id, force_update);
+            self.update_visual_tree(screen_id, false);
         }
         true
     }
@@ -2075,7 +2247,11 @@ impl UiEngine {
             .get_mut(screen_id)
             .and_then(|s| {
                 let id = s.tree.get_by_path(path)?;
-                s.tree.get_mut(id)?.clips_children = clips;
+                let c = s.tree.get_mut(id)?;
+                if c.clips_children != clips {
+                    c.clips_children = clips;
+                    s.tree.mark_visual_dirty();
+                }
                 Some(true)
             })
             .unwrap_or(false)
@@ -2086,7 +2262,11 @@ impl UiEngine {
             .get_mut(screen_id)
             .and_then(|s| {
                 let id = s.tree.get_by_path(path)?;
-                s.tree.get_mut(id)?.clip_offset = [x, y];
+                let c = s.tree.get_mut(id)?;
+                if c.clip_offset != [x, y] {
+                    c.clip_offset = [x, y];
+                    s.tree.mark_visual_dirty();
+                }
                 Some(true)
             })
             .unwrap_or(false)
@@ -2097,7 +2277,10 @@ impl UiEngine {
             .get_mut(screen_id)
             .and_then(|s| {
                 let id = s.tree.get_by_path(path)?;
-                s.tree.set_enabled(id, enabled);
+                let ch = s.tree.set_enabled(id, enabled);
+                if ch && s.tree.has_enabled_view_bindings() {
+                    s.tree.bindings_dirty = true;
+                }
                 let is_btn = s.tree.get(id).is_some_and(|c| c.button.is_some());
                 let is_edit = s.tree.get(id).is_some_and(|c| c.text_edit.is_some());
                 if is_btn {
@@ -2124,6 +2307,7 @@ impl UiEngine {
                 if sp.texture != texture {
                     sp.texture.clear();
                     sp.texture.push_str(texture);
+                    s.tree.mark_visual_dirty();
                 }
                 Some(true)
             })
@@ -2143,9 +2327,12 @@ impl UiEngine {
             .and_then(|s| {
                 let id = s.tree.get_by_path(path)?;
                 let sp = s.tree.get_mut(id)?.sprite.as_mut()?;
-                sp.color[0] = r;
-                sp.color[1] = g;
-                sp.color[2] = b;
+                if sp.color[0] != r || sp.color[1] != g || sp.color[2] != b {
+                    sp.color[0] = r;
+                    sp.color[1] = g;
+                    sp.color[2] = b;
+                    s.tree.mark_visual_dirty();
+                }
                 Some(true)
             })
             .unwrap_or(false)
@@ -2156,7 +2343,11 @@ impl UiEngine {
             .get_mut(screen_id)
             .and_then(|s| {
                 let id = s.tree.get_by_path(path)?;
-                s.tree.get_mut(id)?.sprite.as_mut()?.uv = Some([u, v]);
+                let sp = s.tree.get_mut(id)?.sprite.as_mut()?;
+                if sp.uv != Some([u, v]) {
+                    sp.uv = Some([u, v]);
+                    s.tree.mark_visual_dirty();
+                }
                 Some(true)
             })
             .unwrap_or(false)
@@ -2174,11 +2365,15 @@ impl UiEngine {
             .and_then(|s| {
                 let id = s.tree.get_by_path(path)?;
                 let sp = s.tree.get_mut(id)?.sprite.as_mut()?;
-                sp.uv_size = if uw == 0.0 && vh == 0.0 {
+                let next = if uw == 0.0 && vh == 0.0 {
                     None
                 } else {
                     Some([uw, vh])
                 };
+                if sp.uv_size != next {
+                    sp.uv_size = next;
+                    s.tree.mark_visual_dirty();
+                }
                 Some(true)
             })
             .unwrap_or(false)
@@ -2189,7 +2384,11 @@ impl UiEngine {
             .get_mut(screen_id)
             .and_then(|s| {
                 let id = s.tree.get_by_path(path)?;
-                s.tree.get_mut(id)?.sprite.as_mut()?.grayscale = gray;
+                let sp = s.tree.get_mut(id)?.sprite.as_mut()?;
+                if sp.grayscale != gray {
+                    sp.grayscale = gray;
+                    s.tree.mark_visual_dirty();
+                }
                 Some(true)
             })
             .unwrap_or(false)
@@ -2200,7 +2399,11 @@ impl UiEngine {
             .get_mut(screen_id)
             .and_then(|s| {
                 let id = s.tree.get_by_path(path)?;
-                s.tree.get_mut(id)?.sprite.as_mut()?.clip_ratio = ratio;
+                let sp = s.tree.get_mut(id)?.sprite.as_mut()?;
+                if sp.clip_ratio != ratio {
+                    sp.clip_ratio = ratio;
+                    s.tree.mark_visual_dirty();
+                }
                 Some(true)
             })
             .unwrap_or(false)
@@ -2217,7 +2420,11 @@ impl UiEngine {
             .get_mut(screen_id)
             .and_then(|s| {
                 let id = s.tree.get_by_path(path)?;
-                s.tree.get_mut(id)?.sprite.as_mut()?.clip_direction = dir;
+                let sp = s.tree.get_mut(id)?.sprite.as_mut()?;
+                if sp.clip_direction != dir {
+                    sp.clip_direction = dir;
+                    s.tree.mark_visual_dirty();
+                }
                 Some(true)
             })
             .unwrap_or(false)
@@ -2231,6 +2438,7 @@ impl UiEngine {
                 let sp = s.tree.get_mut(id)?.sprite.as_mut()?;
                 if delta_deg != 0.0 {
                     sp.rotate_angle += delta_deg;
+                    s.tree.mark_visual_dirty();
                 }
                 Some(true)
             })
@@ -2242,7 +2450,11 @@ impl UiEngine {
             .get_mut(screen_id)
             .and_then(|s| {
                 let id = s.tree.get_by_path(path)?;
-                s.tree.get_mut(id)?.sprite.as_mut()?.rotate_angle = angle_deg;
+                let sp = s.tree.get_mut(id)?.sprite.as_mut()?;
+                if sp.rotate_angle != angle_deg {
+                    sp.rotate_angle = angle_deg;
+                    s.tree.mark_visual_dirty();
+                }
                 Some(true)
             })
             .unwrap_or(false)
@@ -2253,7 +2465,11 @@ impl UiEngine {
             .get_mut(screen_id)
             .and_then(|s| {
                 let id = s.tree.get_by_path(path)?;
-                s.tree.get_mut(id)?.sprite.as_mut()?.rotate_pivot = [px, py];
+                let sp = s.tree.get_mut(id)?.sprite.as_mut()?;
+                if sp.rotate_pivot != [px, py] {
+                    sp.rotate_pivot = [px, py];
+                    s.tree.mark_visual_dirty();
+                }
                 Some(true)
             })
             .unwrap_or(false)
@@ -2339,18 +2555,27 @@ impl UiEngine {
         }
         // Quirk #5 (`spec_03` §6.1): `sync_size=True` synchronously measures & updates size!
         if sync_size {
+            let prev_size = scr.tree.get(id).map(|c| c.size).unwrap_or([0.0, 0.0]);
             if let Some(ref fe) = self.font_engine {
                 if let Some(sz) = measure_text_control(&mut scr.tree, id, fe, use_hyphens) {
+                    scr.tree.mark_visual_dirty();
+                    if sz != prev_size && scr.tree.size_change_affects_layout(id) {
+                        scr.tree.mark_dirty(VisualTree::DIRTY_LAYOUT);
+                    }
                     return Some(sz);
                 }
             } else if let Some(c) = scr.tree.get_mut(id) {
                 let w = (text.chars().count() as f32) * 6.0;
                 let h = if text.is_empty() { 0.0 } else { 10.0 };
                 c.size = [w, h];
+                scr.tree.mark_visual_dirty();
+                if [w, h] != prev_size && scr.tree.size_change_affects_layout(id) {
+                    scr.tree.mark_dirty(VisualTree::DIRTY_LAYOUT);
+                }
                 return Some([w, h]);
             }
         } else if text_changed {
-            scr.tree.mark_dirty(VisualTree::DIRTY_LAYOUT);
+            scr.tree.mark_dirty(VisualTree::DIRTY_LAYOUT | VisualTree::DIRTY_VISUAL);
         }
         scr.tree.get(id).map(|c| c.size)
     }
@@ -2407,6 +2632,8 @@ impl UiEngine {
                 if tc.line_padding != padding {
                     tc.line_padding = padding;
                     tc.text_dirty = true;
+                    s.tree
+                        .mark_dirty(VisualTree::DIRTY_LAYOUT | VisualTree::DIRTY_VISUAL);
                 }
                 Some(true)
             })
@@ -2451,6 +2678,8 @@ impl UiEngine {
                     tc.font_type.clear();
                     tc.font_type.push_str(font_type);
                     tc.text_dirty = true;
+                    s.tree
+                        .mark_dirty(VisualTree::DIRTY_LAYOUT | VisualTree::DIRTY_VISUAL);
                 }
                 Some(true)
             })
@@ -2626,6 +2855,10 @@ impl UiEngine {
                 self.apply_safe_area_to_screens();
                 let sids: Vec<String> = self.screens.keys().cloned().collect();
                 for sid in sids {
+                    if let Some(scr) = self.screens.get_mut(&sid) {
+                        scr.tree.mark_dirty(VisualTree::DIRTY_LAYOUT);
+                        scr.tree.bindings_dirty = true;
+                    }
                     self.update_visual_tree(&sid, true);
                 }
                 Ok(json!({
@@ -3494,6 +3727,7 @@ impl UiEngine {
                         anim.play_state = 1; // paused until play_property_anim
                         let ac = s.tree.get_mut(id)?.animation.get_or_insert_with(Default::default);
                         ac.animations.push(anim);
+                        s.tree.mark_indices_dirty();
                         Some(true)
                     })
                     .unwrap_or(false);

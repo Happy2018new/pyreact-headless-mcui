@@ -1125,7 +1125,10 @@ impl AnimationComponent {
 
     /// Trigger named `play_event` / `reset_event` on all animations across a tree.
     pub fn dispatch_anim_event(tree: &mut VisualTree, event_name: &str) {
-        let order = tree.dfs_preorder(tree.root);
+        let order = tree.anim_controls_cached();
+        if order.is_empty() {
+            return;
+        }
         for id in order {
             let mut anims = match tree
                 .get_mut(id)
@@ -1189,7 +1192,10 @@ impl UIAnimationController {
         step_dt: f32,
         events: &mut Vec<EngineEvent>,
     ) {
-        let order = tree.dfs_preorder(tree.root);
+        let order = tree.anim_controls_cached();
+        if order.is_empty() {
+            return;
+        }
         let mut trigger_events: Vec<String> = Vec::new();
         let mut destroy_targets: Vec<(ControlId, String)> = Vec::new();
 

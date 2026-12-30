@@ -11,8 +11,8 @@ use serde_json::{json, Value};
 use crate::animation::{AnimationComponent, SoundComponent, UiAnimation};
 use crate::binding::{BindingEntry, DataBindingComponent};
 use crate::layout::{
-    parse_layout_pair, sanitize_f32, Anchor, Draggable, LayoutAxisPair, LayoutComponent,
-    Orientation, PriorityRule,
+    parse_layout_pair, sanitize_f32, Anchor, Draggable, LayoutAxisExpr, LayoutAxisPair,
+    LayoutComponent, LayoutExprTermType, Orientation, PriorityRule,
 };
 use crate::widgets::{
     sync_button_visuals, sync_slider_visuals, sync_toggle_visuals, ButtonComponent, ButtonMapping,
@@ -103,6 +103,56 @@ impl Default for SpriteComponent {
     }
 }
 
+/// Cached input key & solved output size for `measure_text_control`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextMeasureCacheEntry {
+    pub avail_bits: [u32; 2],
+    pub min_bits: [u32; 2],
+    pub max_bits: [u32; 2],
+    pub layout_default: [bool; 2],
+    pub ctrl_size_bits: [u32; 2],
+    pub lock_size: bool,
+    pub language_uses_hyphens: bool,
+    pub base_scale_bits: u32,
+    pub line_padding_bits: u32,
+    pub font_size: FontSize,
+    pub auto_scale: bool,
+    pub auto_expand: bool,
+    pub hide_hyphen: bool,
+    pub show_color_symbol: bool,
+    pub track_caret: bool,
+    pub out_size: [f32; 2],
+}
+
+/// Cached positioned glyph output from `FontEngine::layout_glyphs`.
+#[derive(Debug)]
+pub struct CachedTextLayout {
+    pub rect_bits: [u32; 4],
+    pub gui_scale_bits: u32,
+    pub font_scale_bits: u32,
+    pub line_padding_bits: u32,
+    pub color_bits: [u32; 4],
+    pub shadow_offset_bits: [u32; 2],
+    pub font_size: FontSize,
+    pub alignment: TextAlignment,
+    pub shadow: bool,
+    pub show_color_symbol: bool,
+    pub font_type: String,
+    pub backup_font_type: Option<String>,
+    pub text_snapshot: String,
+    pub glyphs: Vec<mcui_font::PositionedGlyph>,
+}
+
+/// Clone-resetting wrapper around `Option<CachedTextLayout>`.
+#[derive(Debug, Default)]
+pub struct TextLayoutCache(pub Option<CachedTextLayout>);
+
+impl Clone for TextLayoutCache {
+    fn clone(&self) -> Self {
+        Self(None)
+    }
+}
+
 /// Attached `TextComponent` (`spec_04` §6.1).
 #[derive(Debug, Clone)]
 pub struct TextComponent {
@@ -132,6 +182,8 @@ pub struct TextComponent {
     pub using_ellipses: bool,
     pub measured_size: [f32; 2],
     pub text_dirty: bool,
+    pub measure_cache: Option<TextMeasureCacheEntry>,
+    pub layout_cache: TextLayoutCache,
 }
 
 impl Default for TextComponent {
@@ -162,6 +214,8 @@ impl Default for TextComponent {
             using_ellipses: false,
             measured_size: [0.0, 0.0],
             text_dirty: true,
+            measure_cache: None,
+            layout_cache: TextLayoutCache(None),
         }
     }
 }
@@ -380,7 +434,8 @@ impl UiControl {
     }
 }
 
-/// Arena-backed `VisualTree` with Bedrock dirty flags (`spec_01` §2.1).
+/// Arena-backed `VisualTree` with Bedrock dirty flags (`spec_01` §2.1) and
+/// fine-grained incremental dirty tracking + component indices.
 #[derive(Debug, Clone)]
 pub struct VisualTree {
     pub screen_id: String,
@@ -398,6 +453,22 @@ pub struct VisualTree {
     pub layout_vars_dirty: bool,
     pub bindings_dirty: bool,
     pub force_update: bool,
+    pub force_layout_on_update: bool,
+    pub last_layout_root_size: Option<[f32; 2]>,
+
+    dirty_pos_roots: Vec<ControlId>,
+    all_pos_dirty: bool,
+
+    indices_dirty: bool,
+    grid_controls: Vec<ControlId>,
+    binding_controls: Vec<ControlId>,
+    per_tick_binding_controls: Vec<ControlId>,
+    scroll_view_controls: Vec<ControlId>,
+    slider_controls: Vec<ControlId>,
+    anim_controls: Vec<ControlId>,
+    has_visible_view_binding: bool,
+    has_alpha_view_binding: bool,
+    has_enabled_view_binding: bool,
 }
 
 impl VisualTree {
@@ -406,6 +477,9 @@ impl VisualTree {
     pub const DIRTY_LAYOUT: u32 = 4;
     pub const DIRTY_POST_LAYOUT: u32 = 8;
     pub const DIRTY_FACTORY_RESET: u32 = 16;
+    pub const DIRTY_TRANSFORM: u32 = 32;
+    pub const DIRTY_VISUAL: u32 = 64;
+    pub const DIRTY_VISIBILITY: u32 = 128;
 
     /// Build a `VisualTree` from an instantiated `mcui_json::ResolvedControl`.
     #[allow(clippy::too_many_arguments)]
@@ -445,6 +519,20 @@ impl VisualTree {
             layout_vars_dirty: true,
             bindings_dirty: true,
             force_update: false,
+            force_layout_on_update: false,
+            last_layout_root_size: None,
+            dirty_pos_roots: Vec::new(),
+            all_pos_dirty: true,
+            indices_dirty: true,
+            grid_controls: Vec::new(),
+            binding_controls: Vec::new(),
+            per_tick_binding_controls: Vec::new(),
+            scroll_view_controls: Vec::new(),
+            slider_controls: Vec::new(),
+            anim_controls: Vec::new(),
+            has_visible_view_binding: false,
+            has_alpha_view_binding: false,
+            has_enabled_view_binding: false,
         };
 
         let root_id = tree.build_node_recursive(
@@ -538,6 +626,20 @@ impl VisualTree {
             layout_vars_dirty: true,
             bindings_dirty: true,
             force_update: false,
+            force_layout_on_update: false,
+            last_layout_root_size: None,
+            dirty_pos_roots: Vec::new(),
+            all_pos_dirty: true,
+            indices_dirty: true,
+            grid_controls: Vec::new(),
+            binding_controls: Vec::new(),
+            per_tick_binding_controls: Vec::new(),
+            scroll_view_controls: Vec::new(),
+            slider_controls: Vec::new(),
+            anim_controls: Vec::new(),
+            has_visible_view_binding: false,
+            has_alpha_view_binding: false,
+            has_enabled_view_binding: false,
         }
     }
 
@@ -1385,11 +1487,276 @@ impl VisualTree {
         }
         if (bits & Self::DIRTY_TREE) != 0 {
             self.bindings_dirty = true;
+            self.indices_dirty = true;
         }
     }
 
+    pub fn mark_visual_dirty(&mut self) {
+        self.dirty_flags |= Self::DIRTY_VISUAL;
+    }
+
+    pub fn mark_indices_dirty(&mut self) {
+        self.indices_dirty = true;
+    }
+
+    /// True if any structural, focus, binding, or layout pass is pending.
+    #[inline]
+    pub fn needs_layout_or_binding_pass(&self) -> bool {
+        (self.dirty_flags
+            & (Self::DIRTY_TREE
+                | Self::DIRTY_FOCUS
+                | Self::DIRTY_LAYOUT
+                | Self::DIRTY_POST_LAYOUT
+                | Self::DIRTY_FACTORY_RESET))
+            != 0
+            || self.layout_vars_dirty
+            || self.bindings_dirty
+    }
+
+    /// True if any subtree needs `cached_global_pos` refreshed.
+    #[inline]
+    pub fn has_dirty_positions(&self) -> bool {
+        self.all_pos_dirty
+            || !self.dirty_pos_roots.is_empty()
+            || (self.dirty_flags & Self::DIRTY_TRANSFORM) != 0
+    }
+
     pub fn is_dirty(&self) -> bool {
-        self.dirty_flags != 0 || self.layout_vars_dirty || self.bindings_dirty
+        self.needs_layout_or_binding_pass() || self.has_dirty_positions()
+    }
+
+    /// Lazily rebuild structural component indices in a single zero-clone DFS pass.
+    pub fn ensure_indices(&mut self) {
+        if !self.indices_dirty {
+            return;
+        }
+        self.grid_controls.clear();
+        self.binding_controls.clear();
+        self.per_tick_binding_controls.clear();
+        self.scroll_view_controls.clear();
+        self.slider_controls.clear();
+        self.anim_controls.clear();
+        self.has_visible_view_binding = false;
+        self.has_alpha_view_binding = false;
+        self.has_enabled_view_binding = false;
+
+        let mut stack = vec![self.root];
+        while let Some(id) = stack.pop() {
+            let Some(c) = self.nodes.get(id.0).and_then(Option::as_ref) else {
+                continue;
+            };
+            if c.grid.is_some() {
+                self.grid_controls.push(id);
+            }
+            if let Some(ref db) = c.data_binding {
+                if !db.structural.is_empty()
+                    || !db.non_structural.is_empty()
+                    || !db.per_tick.is_empty()
+                {
+                    self.binding_controls.push(id);
+                    if !db.per_tick.is_empty() {
+                        self.per_tick_binding_controls.push(id);
+                    }
+                    for e in db
+                        .structural
+                        .iter()
+                        .chain(db.non_structural.iter())
+                        .chain(db.per_tick.iter())
+                    {
+                        if e.binding_type == crate::binding::BindingType::View {
+                            let src = e.effective_source();
+                            if src.contains("#visible") {
+                                self.has_visible_view_binding = true;
+                            }
+                            if src.contains("#alpha") {
+                                self.has_alpha_view_binding = true;
+                            }
+                            if src.contains("#enabled") {
+                                self.has_enabled_view_binding = true;
+                            }
+                        }
+                    }
+                }
+            }
+            if c.scroll_view.is_some() {
+                self.scroll_view_controls.push(id);
+            }
+            if c.slider.is_some() {
+                self.slider_controls.push(id);
+            }
+            if c.animation.is_some() {
+                self.anim_controls.push(id);
+            }
+            for &ch in c.children.iter().rev() {
+                stack.push(ch);
+            }
+        }
+        self.indices_dirty = false;
+    }
+
+    #[inline]
+    pub fn grid_controls_cached(&mut self) -> Vec<ControlId> {
+        self.ensure_indices();
+        self.grid_controls.clone()
+    }
+
+    #[inline]
+    pub fn binding_controls_cached(&mut self) -> Vec<ControlId> {
+        self.ensure_indices();
+        self.binding_controls.clone()
+    }
+
+    #[inline]
+    pub fn per_tick_binding_controls_cached(&mut self) -> Vec<ControlId> {
+        self.ensure_indices();
+        self.per_tick_binding_controls.clone()
+    }
+
+    #[inline]
+    pub fn scroll_view_controls_cached(&mut self) -> Vec<ControlId> {
+        self.ensure_indices();
+        self.scroll_view_controls.clone()
+    }
+
+    #[inline]
+    pub fn slider_controls_cached(&mut self) -> Vec<ControlId> {
+        self.ensure_indices();
+        self.slider_controls.clone()
+    }
+
+    #[inline]
+    pub fn anim_controls_cached(&mut self) -> Vec<ControlId> {
+        self.ensure_indices();
+        self.anim_controls.clone()
+    }
+
+    #[inline]
+    pub fn has_any_bindings(&mut self) -> bool {
+        self.ensure_indices();
+        !self.binding_controls.is_empty()
+    }
+
+    #[inline]
+    pub fn has_any_per_tick_bindings(&mut self) -> bool {
+        self.ensure_indices();
+        !self.per_tick_binding_controls.is_empty()
+    }
+
+    #[inline]
+    pub fn has_alpha_view_bindings(&mut self) -> bool {
+        self.ensure_indices();
+        self.has_alpha_view_binding
+    }
+
+    #[inline]
+    pub fn has_enabled_view_bindings(&mut self) -> bool {
+        self.ensure_indices();
+        self.has_enabled_view_binding
+    }
+
+    /// True if toggling `visible_self` on `id` can change layout of `id`'s parent or siblings
+    /// (i.e. parent is a `StackPanel` or uses `%c` / `%cm` content sizing).
+    pub fn parent_layout_depends_on_child_visibility(&self, id: ControlId) -> bool {
+        let Some(parent_id) = self.get(id).and_then(|c| c.parent) else {
+            return false;
+        };
+        let Some(parent) = self.get(parent_id) else {
+            return false;
+        };
+        if parent.stack_panel.is_some() {
+            return true;
+        }
+        if let Some(ref l) = parent.layout {
+            if layout_pair_uses_children(&l.size)
+                || layout_pair_uses_children(&l.offset)
+                || l.min_size.as_ref().is_some_and(layout_pair_uses_children)
+                || l.max_size.as_ref().is_some_and(layout_pair_uses_children)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// True if toggling visibility on `id` requires re-running `run_bind_data`.
+    pub fn visibility_change_affects_bindings(&mut self, id: ControlId) -> bool {
+        self.ensure_indices();
+        if self.binding_controls.is_empty() {
+            return false;
+        }
+        if self.has_visible_view_binding {
+            return true;
+        }
+        for i in 0..self.binding_controls.len() {
+            let bc = self.binding_controls[i];
+            let relevant = self
+                .get(bc)
+                .and_then(|c| c.data_binding.as_ref())
+                .is_some_and(|db| {
+                    db.structural
+                        .iter()
+                        .chain(db.non_structural.iter())
+                        .any(|e| match e.condition {
+                            crate::binding::BindingCondition::Visible
+                            | crate::binding::BindingCondition::VisibilityChanged => true,
+                            crate::binding::BindingCondition::Once => !e.has_bound,
+                            _ => false,
+                        })
+                });
+            if relevant && self.is_descendant_or_self(bc, id) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// True if changing `size` on `id` could affect its own position, children, parent, or siblings.
+    pub fn size_change_affects_layout(&self, id: ControlId) -> bool {
+        let Some(c) = self.get(id) else {
+            return false;
+        };
+        if !c.children.is_empty() || c.text.is_some() {
+            return true;
+        }
+        if let Some(ref l) = c.layout {
+            if l.anchor_to != Anchor::TopLeft {
+                return true;
+            }
+            if layout_pair_uses_self(&l.size) || layout_pair_uses_self(&l.offset) {
+                return true;
+            }
+        }
+        if let Some(pid) = c.parent {
+            if let Some(p) = self.get(pid) {
+                if p.stack_panel.is_some() || p.grid.is_some() {
+                    return true;
+                }
+                if let Some(ref pl) = p.layout {
+                    if layout_pair_uses_children(&pl.size)
+                        || layout_pair_uses_children(&pl.offset)
+                        || pl.min_size.as_ref().is_some_and(layout_pair_uses_children)
+                        || pl.max_size.as_ref().is_some_and(layout_pair_uses_children)
+                    {
+                        return true;
+                    }
+                }
+                for &sib in &p.children {
+                    if sib == id {
+                        continue;
+                    }
+                    if let Some(sl) = self.get(sib).and_then(|s| s.layout.as_ref()) {
+                        if sl.inherit_max_sibling_width
+                            || sl.inherit_max_sibling_height
+                            || layout_pair_uses_siblings(&sl.size)
+                            || layout_pair_uses_siblings(&sl.offset)
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
     }
 
     /// Resolve a control by absolute path (e.g. `"/root/panel/__pyr_1"` or `""` / `"/"` for root).
@@ -1564,60 +1931,82 @@ impl VisualTree {
         true
     }
 
-    /// Set `visible_self` and propagate `visible_tree` down the subtree.
+    /// Set `visible_self` and propagate `visible_tree` down the subtree with early pruning
+    /// and zero per-node `Vec` cloning.
     pub fn set_visible(&mut self, id: ControlId, visible: bool) -> bool {
-        let changed = match self.get_mut(id) {
+        let (changed, eff) = match self.get_mut(id) {
             Some(c) => {
                 let ch = c.visible_self != visible;
                 c.visible_self = visible;
-                ch
+                (ch, c.visible_self && c.visible_tree)
             }
             None => return false,
         };
-        let eff = self.get(id).is_some_and(|c| c.is_effectively_visible());
-        let children = self.get(id).map(|c| c.children.clone()).unwrap_or_default();
-        for ch in children {
-            self.propagate_visible_tree(ch, eff);
+        if !changed {
+            return false;
         }
-        changed
+        self.dirty_flags |= Self::DIRTY_VISIBILITY | Self::DIRTY_VISUAL;
+        let mut stack: Vec<(ControlId, bool)> = Vec::new();
+        if let Some(c) = self.get(id) {
+            for &ch in &c.children {
+                stack.push((ch, eff));
+            }
+        }
+        while let Some((cid, parent_eff)) = stack.pop() {
+            if let Some(c) = self.get_mut(cid) {
+                if c.visible_tree == parent_eff {
+                    continue;
+                }
+                let old_eff = c.visible_self && c.visible_tree;
+                c.visible_tree = parent_eff;
+                let new_eff = c.visible_self && parent_eff;
+                if new_eff != old_eff {
+                    for &ch in &c.children {
+                        stack.push((ch, new_eff));
+                    }
+                }
+            }
+        }
+        true
     }
 
-    fn propagate_visible_tree(&mut self, id: ControlId, parent_eff_vis: bool) {
-        let Some(c) = self.get_mut(id) else { return };
-        c.visible_tree = parent_eff_vis;
-        let eff = c.visible_self && c.visible_tree;
-        let children = c.children.clone();
-        for ch in children {
-            self.propagate_visible_tree(ch, eff);
-        }
-    }
-
-    /// Set `enabled_self` and propagate `enabled_tree` down the subtree.
+    /// Set `enabled_self` and propagate `enabled_tree` down the subtree with early pruning
+    /// and zero per-node `Vec` cloning.
     pub fn set_enabled(&mut self, id: ControlId, enabled: bool) -> bool {
-        let changed = match self.get_mut(id) {
+        let (changed, eff) = match self.get_mut(id) {
             Some(c) => {
                 let ch = c.enabled_self != enabled;
                 c.enabled_self = enabled;
-                ch
+                (ch, c.enabled_self && c.enabled_tree)
             }
             None => return false,
         };
-        let eff = self.get(id).is_some_and(|c| c.is_effectively_enabled());
-        let children = self.get(id).map(|c| c.children.clone()).unwrap_or_default();
-        for ch in children {
-            self.propagate_enabled_tree(ch, eff);
+        if !changed {
+            return false;
         }
-        changed
-    }
-
-    fn propagate_enabled_tree(&mut self, id: ControlId, parent_eff_en: bool) {
-        let Some(c) = self.get_mut(id) else { return };
-        c.enabled_tree = parent_eff_en;
-        let eff = c.enabled_self && c.enabled_tree;
-        let children = c.children.clone();
-        for ch in children {
-            self.propagate_enabled_tree(ch, eff);
+        self.dirty_flags |= Self::DIRTY_VISUAL;
+        let mut stack: Vec<(ControlId, bool)> = Vec::new();
+        if let Some(c) = self.get(id) {
+            for &ch in &c.children {
+                stack.push((ch, eff));
+            }
         }
+        while let Some((cid, parent_eff)) = stack.pop() {
+            if let Some(c) = self.get_mut(cid) {
+                if c.enabled_tree == parent_eff {
+                    continue;
+                }
+                let old_eff = c.enabled_self && c.enabled_tree;
+                c.enabled_tree = parent_eff;
+                let new_eff = c.enabled_self && parent_eff;
+                if new_eff != old_eff {
+                    for &ch in &c.children {
+                        stack.push((ch, new_eff));
+                    }
+                }
+            }
+        }
+        true
     }
 
     /// Layout-driven `UIControl::setPosition` (`0x6f6436c`): no-op if `lock_pos_by_modsdk`!
@@ -1645,15 +2034,24 @@ impl VisualTree {
     /// ModSDK `SetPosition` (`0x98b729c`): unlocks, writes position, marks dirty, and sets `lock_pos_by_modsdk = true`!
     pub fn set_position_modsdk(&mut self, id: ControlId, pos: [f32; 2]) -> bool {
         let pos = [sanitize_f32(pos[0]), sanitize_f32(pos[1])];
-        let Some(c) = self.get_mut(id) else {
-            return false;
+        let (changed, parent_id) = match self.get_mut(id) {
+            Some(c) => {
+                c.lock_pos_by_modsdk = false;
+                let ch = c.position[0] != pos[0] || c.position[1] != pos[1];
+                c.position = pos;
+                c.lock_pos_by_modsdk = true;
+                (ch, c.parent)
+            }
+            None => return false,
         };
-        c.lock_pos_by_modsdk = false;
-        let changed = c.position[0] != pos[0] || c.position[1] != pos[1];
-        c.position = pos;
-        c.lock_pos_by_modsdk = true;
         if changed {
             self.set_cached_position_dirty(id);
+            if parent_id
+                .and_then(|pid| self.get(pid))
+                .is_some_and(|p| p.stack_panel.is_some())
+            {
+                self.mark_dirty(Self::DIRTY_LAYOUT);
+            }
         }
         true
     }
@@ -1663,10 +2061,10 @@ impl VisualTree {
     /// - `resize_children == false`: unlocks, writes `size`, sets `lock_size_by_modsdk = true`!
     pub fn set_size_modsdk(&mut self, id: ControlId, size: [f32; 2], resize_children: bool) -> bool {
         let size = [sanitize_f32(size[0]), sanitize_f32(size[1])];
-        let Some(c) = self.get_mut(id) else {
-            return false;
-        };
         if resize_children {
+            let Some(c) = self.get_mut(id) else {
+                return false;
+            };
             let target_layout = LayoutAxisPair::pixels(size[0], size[1]);
             let mut changed = false;
             if let Some(l) = &mut c.layout {
@@ -1680,29 +2078,56 @@ impl VisualTree {
                 changed = true;
             }
             if changed {
-                self.mark_dirty(Self::DIRTY_LAYOUT);
+                self.mark_dirty(Self::DIRTY_LAYOUT | Self::DIRTY_VISUAL);
             }
         } else {
-            c.lock_size_by_modsdk = false;
-            c.size = size;
-            c.lock_size_by_modsdk = true;
+            let size_changed = match self.get_mut(id) {
+                Some(c) => {
+                    c.lock_size_by_modsdk = false;
+                    let ch = c.size != size;
+                    c.size = size;
+                    c.lock_size_by_modsdk = true;
+                    ch
+                }
+                None => return false,
+            };
+            if size_changed {
+                self.dirty_flags |= Self::DIRTY_VISUAL;
+                if self.size_change_affects_layout(id) {
+                    self.force_layout_on_update = true;
+                }
+            }
         }
         true
     }
 
-    /// `UIControl::setCachedPositionDirty` (`0x6f643a8`): prunes already-dirty subtrees.
+    /// `UIControl::setCachedPositionDirty` (`0x6f643a8`): prunes already-dirty subtrees
+    /// and records `id` for incremental global-position refresh with zero per-node cloning.
     pub fn set_cached_position_dirty(&mut self, id: ControlId) {
+        self.dirty_flags |= Self::DIRTY_TRANSFORM | Self::DIRTY_VISUAL;
+        let already_dirty = match self.get(id) {
+            Some(c) => c.pos_dirty,
+            None => return,
+        };
+        if !self.all_pos_dirty {
+            if self.dirty_pos_roots.len() >= 64 {
+                self.all_pos_dirty = true;
+                self.dirty_pos_roots.clear();
+            } else if !self.dirty_pos_roots.contains(&id) {
+                self.dirty_pos_roots.push(id);
+            }
+        }
+        if already_dirty {
+            return;
+        }
         let mut stack = vec![id];
         while let Some(cur) = stack.pop() {
-            let children = match self.get_mut(cur) {
-                Some(c) => {
-                    c.pos_dirty = true;
-                    c.children.clone()
+            if let Some(c) = self.get_mut(cur) {
+                if c.pos_dirty {
+                    continue;
                 }
-                None => continue,
-            };
-            for ch in children {
-                if self.get(ch).is_some_and(|n| !n.pos_dirty) {
+                c.pos_dirty = true;
+                for &ch in &c.children {
                     stack.push(ch);
                 }
             }
@@ -1733,23 +2158,112 @@ impl VisualTree {
         gpos
     }
 
-    /// Recompute `cached_global_pos` top-down across the whole tree in O(N).
+    /// Incrementally refresh `cached_global_pos` ONLY for dirty subtrees (O(dirty subtree)).
+    pub fn flush_dirty_global_positions(&mut self) {
+        if self.all_pos_dirty {
+            self.recompute_all_global_positions();
+            return;
+        }
+        if self.dirty_pos_roots.is_empty() {
+            self.dirty_flags &= !Self::DIRTY_TRANSFORM;
+            return;
+        }
+        let roots = std::mem::take(&mut self.dirty_pos_roots);
+        let mut stack: Vec<(ControlId, [f32; 2])> = Vec::with_capacity(64);
+        for rid in roots {
+            let Some(parent_id) = self.get(rid).map(|c| c.parent) else {
+                continue;
+            };
+            let parent_pos = match parent_id {
+                Some(pid) => self.calculate_global_position(pid),
+                None => [0.0_f32, 0.0_f32],
+            };
+            stack.push((rid, parent_pos));
+            while let Some((id, ppos)) = stack.pop() {
+                if let Some(c) = self.get_mut(id) {
+                    let gp = [
+                        sanitize_f32(ppos[0] + c.position[0]),
+                        sanitize_f32(ppos[1] + c.position[1]),
+                    ];
+                    c.cached_global_pos = gp;
+                    c.pos_dirty = false;
+                    for &ch in &c.children {
+                        stack.push((ch, gp));
+                    }
+                }
+            }
+        }
+        self.dirty_flags &= !Self::DIRTY_TRANSFORM;
+    }
+
+    /// Recompute `cached_global_pos` top-down across the whole tree in O(N) with zero per-node cloning.
     pub fn recompute_all_global_positions(&mut self) {
         let mut stack = vec![(self.root, [0.0_f32, 0.0_f32])];
         while let Some((id, parent_pos)) = stack.pop() {
-            let Some(c) = self.get_mut(id) else { continue };
-            let gp = [
-                sanitize_f32(parent_pos[0] + c.position[0]),
-                sanitize_f32(parent_pos[1] + c.position[1]),
-            ];
-            c.cached_global_pos = gp;
-            c.pos_dirty = false;
-            let children = c.children.clone();
-            for ch in children {
-                stack.push((ch, gp));
+            if let Some(c) = self.get_mut(id) {
+                let gp = [
+                    sanitize_f32(parent_pos[0] + c.position[0]),
+                    sanitize_f32(parent_pos[1] + c.position[1]),
+                ];
+                c.cached_global_pos = gp;
+                c.pos_dirty = false;
+                for &ch in &c.children {
+                    stack.push((ch, gp));
+                }
             }
         }
+        self.all_pos_dirty = false;
+        self.dirty_pos_roots.clear();
+        self.dirty_flags &= !Self::DIRTY_TRANSFORM;
     }
+}
+
+#[inline]
+fn layout_axis_uses_children(expr: &LayoutAxisExpr) -> bool {
+    expr.terms.iter().any(|t| {
+        matches!(
+            t.term_type,
+            LayoutExprTermType::ChildrenSumWidth
+                | LayoutExprTermType::ChildrenSumHeight
+                | LayoutExprTermType::ChildrenMaxWidth
+                | LayoutExprTermType::ChildrenMaxHeight
+        )
+    })
+}
+
+#[inline]
+fn layout_pair_uses_children(pair: &LayoutAxisPair) -> bool {
+    layout_axis_uses_children(&pair.x) || layout_axis_uses_children(&pair.y)
+}
+
+#[inline]
+fn layout_axis_uses_self(expr: &LayoutAxisExpr) -> bool {
+    expr.terms.iter().any(|t| {
+        matches!(
+            t.term_type,
+            LayoutExprTermType::SelfWidth | LayoutExprTermType::SelfHeight
+        )
+    })
+}
+
+#[inline]
+fn layout_pair_uses_self(pair: &LayoutAxisPair) -> bool {
+    layout_axis_uses_self(&pair.x) || layout_axis_uses_self(&pair.y)
+}
+
+#[inline]
+fn layout_axis_uses_siblings(expr: &LayoutAxisExpr) -> bool {
+    expr.terms.iter().any(|t| {
+        matches!(
+            t.term_type,
+            LayoutExprTermType::SiblingsMaxWidth | LayoutExprTermType::SiblingsMaxHeight
+        )
+    })
+}
+
+#[inline]
+fn layout_pair_uses_siblings(pair: &LayoutAxisPair) -> bool {
+    layout_axis_uses_siblings(&pair.x) || layout_axis_uses_siblings(&pair.y)
 }
 
 // ============================================================================

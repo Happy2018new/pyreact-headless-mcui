@@ -46,9 +46,9 @@ pub use binding::{
     BindingEntry, BindingScope, BindingType, DataBindingComponent,
 };
 pub use control::{
-    fnv1a_32, CollectionComponent, ControlId, CustomRenderComponent, FactoryComponent,
-    GridComponent, GridItemComponent, SpriteComponent, StackPanelComponent, TextComponent,
-    UiControl, VisualTree,
+    fnv1a_32, CachedTextLayout, CollectionComponent, ControlId, CustomRenderComponent,
+    FactoryComponent, GridComponent, GridItemComponent, SpriteComponent, StackPanelComponent,
+    TextComponent, TextLayoutCache, TextMeasureCacheEntry, UiControl, VisualTree,
 };
 pub use engine::{
     EngineConfig, FastFrameMeta, PackStackFontProvider, ScreenInstance, TileFrameMeta, UiEngine,
@@ -61,7 +61,9 @@ pub use layout::{
     LayoutRule, LayoutRuleTerm, LayoutRuleTermKind, LayoutVarRef, LayoutVarType, LayoutVariable,
     Orientation, PriorityRule,
 };
-pub use render_bridge::{build_display_list, BuildDisplayListStats, TextureCache};
+pub use render_bridge::{
+    build_display_list, export_screens_to_mudl, BuildDisplayListStats, TextureCache,
+};
 pub use widgets::{
     ButtonComponent, ButtonMapping, DropdownComponent, EngineEvent, FocusComponent,
     FocusContainerComponent, FocusNavMode, GestureComponent, InputComponent, InputMode,
@@ -1798,5 +1800,367 @@ mod tests {
         assert!(pp_fill_px > 10_000, "popup greyBorder fill pixels: {}", pp_fill_px);
         assert!(pp_border_px > 2_000, "popup greyBorder bevel pixels: {}", pp_border_px);
         assert!(pp_white_px > 200, "popup title white text pixels: {}", pp_white_px);
+    }
+
+    #[test]
+    fn test_incremental_update_screen_2500_nodes_parity_and_perf() {
+        use std::time::Instant;
+
+        // Build a realistic 2,500-node 1920x1080 (@3x => logical 640x360) OreUI-like screen:
+        // - `page_cache`: non-stack absolute container holding `tab_a` (900 nodes, visible)
+        //   and `tab_b` (900 nodes, hidden)
+        // - `sidebar_stack`: StackPanel (200 nodes) to verify stack visibility STILL triggers layout
+        // - `veil` (layer 799) + `drawer` (layer 800, 100 nodes)
+        // - `header` (~400 nodes)
+        let mut eng = UiEngine::new_headless_empty(1920, 1080, 3.0);
+        let ui = r#"{
+            "namespace": "bench",
+            "card": {
+                "type": "panel",
+                "size": [120, 24],
+                "anchor_from": "top_left",
+                "anchor_to": "top_left",
+                "controls": [
+                    { "bg": { "type": "image", "texture": "", "color": [0.18, 0.2, 0.24, 1.0], "keep_ratio": false, "size": ["100%", "100%"], "anchor_from": "top_left", "anchor_to": "top_left" } },
+                    { "accent": { "type": "image", "texture": "", "color": [0.3, 0.7, 0.4, 1.0], "keep_ratio": false, "size": [4, "100%"], "anchor_from": "top_left", "anchor_to": "top_left" } },
+                    { "icon": { "type": "image", "texture": "", "color": [0.9, 0.9, 0.9, 1.0], "keep_ratio": false, "size": [12, 12], "offset": [8, 6], "anchor_from": "top_left", "anchor_to": "top_left" } },
+                    { "lbl": { "type": "label", "text": "Item", "size": [80, 12], "offset": [24, 6], "anchor_from": "top_left", "anchor_to": "top_left" } }
+                ]
+            },
+            "scr": {
+                "type": "screen",
+                "controls": [
+                    { "tmpl@bench.card": { "visible": false } },
+                    { "header": { "type": "panel", "size": [640, 32], "anchor_from": "top_left", "anchor_to": "top_left" } },
+                    {
+                        "page_cache": {
+                            "type": "panel",
+                            "size": [520, 328],
+                            "offset": [120, 32],
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "controls": [
+                                { "tab_a": { "type": "panel", "size": ["100%", "100%"], "visible": true, "anchor_from": "top_left", "anchor_to": "top_left" } },
+                                { "tab_b": { "type": "panel", "size": ["100%", "100%"], "visible": false, "anchor_from": "top_left", "anchor_to": "top_left" } }
+                            ]
+                        }
+                    },
+                    {
+                        "sidebar_stack": {
+                            "type": "stack_panel",
+                            "orientation": "vertical",
+                            "size": [120, 328],
+                            "offset": [0, 32],
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left"
+                        }
+                    },
+                    { "veil": { "type": "image", "texture": "", "color": [0.0, 0.0, 0.0, 1.0], "alpha": 0.4, "keep_ratio": false, "size": [640, 360], "layer": 799, "anchor_from": "top_left", "anchor_to": "top_left" } },
+                    { "drawer": { "type": "panel", "size": [180, 360], "offset": [460, 0], "layer": 800, "anchor_from": "top_left", "anchor_to": "top_left" } }
+                ]
+            }
+        }"#;
+        eng.registry.load_ui_str(ui).expect("load bench ui");
+        eng.create_screen("main", "bench.scr", false, true, None)
+            .expect("create bench screen");
+
+        // Clone cards to reach ~2,510 live controls (each card = 5 nodes):
+        // 180 cards in tab_a (900), 180 in tab_b (900), 40 in sidebar_stack (200),
+        // 20 in drawer (100), 80 in header (400) => 500 cards * 5 + 12 = 2,512 nodes!
+        for i in 0..180 {
+            let name = format!("c{}", i);
+            assert!(eng.fast_clone_control("main", "/tmpl", "/page_cache/tab_a", &name, false, false));
+            let p = format!("/page_cache/tab_a/{}", name);
+            eng.fast_set_visible("main", &p, true, false);
+            eng.fast_set_position("main", &p, ((i % 4) * 126) as f32, ((i / 4) * 28) as f32);
+        }
+        for i in 0..180 {
+            let name = format!("c{}", i);
+            assert!(eng.fast_clone_control("main", "/tmpl", "/page_cache/tab_b", &name, false, false));
+            let p = format!("/page_cache/tab_b/{}", name);
+            eng.fast_set_visible("main", &p, true, false);
+            eng.fast_set_position("main", &p, ((i % 4) * 126) as f32, ((i / 4) * 28) as f32);
+        }
+        for i in 0..40 {
+            let name = format!("s{}", i);
+            assert!(eng.fast_clone_control("main", "/tmpl", "/sidebar_stack", &name, false, false));
+            let p = format!("/sidebar_stack/{}", name);
+            eng.fast_set_visible("main", &p, true, false);
+        }
+        for i in 0..20 {
+            let name = format!("d{}", i);
+            assert!(eng.fast_clone_control("main", "/tmpl", "/drawer", &name, false, false));
+            let p = format!("/drawer/{}", name);
+            eng.fast_set_visible("main", &p, true, false);
+            eng.fast_set_position("main", &p, 10.0, (i * 28) as f32);
+        }
+        for i in 0..80 {
+            let name = format!("h{}", i);
+            assert!(eng.fast_clone_control("main", "/tmpl", "/header", &name, false, false));
+            let p = format!("/header/{}", name);
+            eng.fast_set_visible("main", &p, true, false);
+            eng.fast_set_position("main", &p, ((i % 8) * 78) as f32, 4.0);
+        }
+        eng.fast_update_screen("main", true);
+
+        let total_nodes = eng
+            .screens
+            .get("main")
+            .unwrap()
+            .tree
+            .dfs_preorder(eng.screens.get("main").unwrap().tree.root)
+            .len();
+        assert!(total_nodes >= 2500, "expected >= 2500 nodes, got {}", total_nodes);
+
+        // Helper: snapshot EVERY node's geometry + visibility for bit-exact parity vs full relayout!
+        let snapshot_tree = |engine: &UiEngine| -> Vec<(usize, [f32; 2], [f32; 2], [f32; 2], bool, bool, f32)> {
+            let tree = &engine.screens.get("main").unwrap().tree;
+            tree.dfs_preorder(tree.root)
+                .into_iter()
+                .map(|id| {
+                    let c = tree.get(id).unwrap();
+                    (id.0, c.position, c.size, c.cached_global_pos, c.visible_self, c.visible_tree, c.alpha)
+                })
+                .collect()
+        };
+
+        let force_full_relayout = |engine: &mut UiEngine| {
+            let rs = [engine.gui_data.logical_w, engine.gui_data.logical_h];
+            let scr = engine.screens.get_mut("main").unwrap();
+            process_layout(&mut scr.tree, rs, engine.font_engine.as_ref(), false);
+        };
+
+        // (a) Single-node SetPosition (Drawer slide animation) + UpdateScreen(True)
+        let pos_iters = 100usize;
+        let t0 = Instant::now();
+        for i in 0..pos_iters {
+            let x = 460.0 + ((i % 20) as f32) * 4.5;
+            assert!(eng.fast_set_position("main", "/drawer", x, 0.0));
+            assert!(eng.fast_update_screen("main", true));
+        }
+        let pos_avg_ms = t0.elapsed().as_secs_f64() * 1000.0 / (pos_iters as f64);
+        let inc_after_pos = snapshot_tree(&eng);
+        force_full_relayout(&mut eng);
+        let full_after_pos = snapshot_tree(&eng);
+        assert_eq!(inc_after_pos, full_after_pos, "SetPosition incremental != full relayout!");
+
+        // (b) Single-node SetAlpha (Veil fade animation) + UpdateScreen(True)
+        let alpha_iters = 100usize;
+        let t1 = Instant::now();
+        for i in 0..alpha_iters {
+            let a = (i as f32) / (alpha_iters as f32);
+            assert!(eng.fast_set_alpha("main", "/veil", a));
+            assert!(eng.fast_update_screen("main", true));
+        }
+        let alpha_avg_ms = t1.elapsed().as_secs_f64() * 1000.0 / (alpha_iters as f64);
+        let inc_after_alpha = snapshot_tree(&eng);
+        force_full_relayout(&mut eng);
+        let full_after_alpha = snapshot_tree(&eng);
+        assert_eq!(inc_after_alpha, full_after_alpha, "SetAlpha incremental != full relayout!");
+
+        // (c) Warm Tab switch (SetVisible(False, True) + SetVisible(True, True) on two 900-node panels)
+        let tab_iters = 50usize;
+        let t2 = Instant::now();
+        for i in 0..tab_iters {
+            let show_a = (i % 2) == 1;
+            assert!(eng.fast_set_visible("main", "/page_cache/tab_a", show_a, true));
+            assert!(eng.fast_set_visible("main", "/page_cache/tab_b", !show_a, true));
+        }
+        let tab_avg_ms = t2.elapsed().as_secs_f64() * 1000.0 / (tab_iters as f64);
+        let inc_after_tab = snapshot_tree(&eng);
+        force_full_relayout(&mut eng);
+        let full_after_tab = snapshot_tree(&eng);
+        assert_eq!(inc_after_tab, full_after_tab, "Warm Tab SetVisible incremental != full relayout!");
+
+        // (d) StackPanel child visibility toggle MUST still recompute sibling positions!
+        let s1_y_before = eng.fast_get_global_position("main", "/sidebar_stack/s1").unwrap()[1];
+        assert!(eng.fast_set_visible("main", "/sidebar_stack/s0", false, true));
+        let s1_y_after = eng.fast_get_global_position("main", "/sidebar_stack/s1").unwrap()[1];
+        assert!(
+            (s1_y_before - s1_y_after - 24.0).abs() < 1e-4,
+            "StackPanel sibling must shift up by 24px when s0 hidden: before={} after={}",
+            s1_y_before,
+            s1_y_after
+        );
+        let inc_after_stack = snapshot_tree(&eng);
+        force_full_relayout(&mut eng);
+        let full_after_stack = snapshot_tree(&eng);
+        assert_eq!(inc_after_stack, full_after_stack, "StackPanel SetVisible != full relayout!");
+
+        // (e) DisplayList export timing on 2,512-node 1920x1080 screen
+        let _warmup = eng.export_display_list(false, false).len();
+        let exp_iters = 50usize;
+        let t3 = Instant::now();
+        let mut last_bytes = 0usize;
+        for _ in 0..exp_iters {
+            last_bytes = eng.export_display_list(false, false).len();
+        }
+        let exp_avg_ms = t3.elapsed().as_secs_f64() * 1000.0 / (exp_iters as f64);
+        let (hdr, _) = mcui_render::decode_mudl_buffer(&eng.last_mudl_buf).unwrap();
+        assert!(hdr.quad_count > 100 && last_bytes == 24 + (hdr.quad_count as usize) * 48);
+
+        eprintln!(
+            "[2500-node 1920x1080 bench] nodes={} quads={} mudl_bytes={} | pos={:.4}ms alpha={:.4}ms warm_tab={:.4}ms export={:.4}ms",
+            total_nodes, hdr.quad_count, last_bytes, pos_avg_ms, alpha_avg_ms, tab_avg_ms, exp_avg_ms
+        );
+
+        #[cfg(not(debug_assertions))]
+        {
+            assert!(pos_avg_ms < 0.3, "SetPosition update_screen too slow: {:.4}ms", pos_avg_ms);
+            assert!(alpha_avg_ms < 0.3, "SetAlpha update_screen too slow: {:.4}ms", alpha_avg_ms);
+            assert!(tab_avg_ms < 0.3, "Warm Tab SetVisible too slow: {:.4}ms", tab_avg_ms);
+            assert!(exp_avg_ms < 0.5, "export_display_list too slow: {:.4}ms", exp_avg_ms);
+        }
+    }
+
+    #[test]
+    fn test_engine_mudl_parity_with_real_fonts_ascii_cjk_and_shadow() {
+        let data_root = std::path::Path::new(
+            r"D:\MCStudioDownload\game\MinecraftPE_Netease\3.11.0.499929\data",
+        );
+        if !data_root.is_dir() {
+            return;
+        }
+
+        let cfg = EngineConfig {
+            game_data_root: Some(data_root.to_string_lossy().into_owned()),
+            phys_width: 640,
+            phys_height: 360,
+            gui_scale: Some(2.0),
+            locale: "zh_CN".to_string(),
+            ..EngineConfig::default()
+        };
+        let mut eng = UiEngine::new(cfg).expect("init engine with real fonts");
+
+        let ui = r#"{
+            "namespace": "mudl_parity",
+            "scr": {
+                "type": "screen",
+                "controls": [
+                    {
+                        "bg": {
+                            "type": "image",
+                            "texture": "textures/ui/White",
+                            "color": [0.15, 0.18, 0.22, 1.0],
+                            "keep_ratio": false,
+                            "size": [320, 180],
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left"
+                        }
+                    },
+                    {
+                        "card": {
+                            "type": "image",
+                            "texture": "textures/ui/greyBorder",
+                            "size": [220, 100],
+                            "offset": [20, 20],
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left"
+                        }
+                    },
+                    {
+                        "gray_card": {
+                            "type": "image",
+                            "texture": "textures/ui/greyBorder",
+                            "grayscale": true,
+                            "size": [60, 40],
+                            "offset": [250, 20],
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left"
+                        }
+                    },
+                    {
+                        "clip_bar": {
+                            "type": "image",
+                            "texture": "textures/ui/White",
+                            "color": [0.2, 0.85, 0.35, 1.0],
+                            "keep_ratio": false,
+                            "clip_direction": "left",
+                            "clip_ratio": 0.4,
+                            "size": [180, 10],
+                            "offset": [40, 130],
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left"
+                        }
+                    },
+                    {
+                        "clip_panel": {
+                            "type": "panel",
+                            "size": [190, 70],
+                            "offset": [30, 35],
+                            "clips_children": true,
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "controls": [
+                                {
+                                    "title": {
+                                        "type": "label",
+                                        "text": "Hello OreUI 200FPS!",
+                                        "font_type": "smooth",
+                                        "color": [1.0, 1.0, 1.0, 1.0],
+                                        "shadow": true,
+                                        "size": [180, 18],
+                                        "offset": [4, 4],
+                                        "anchor_from": "top_left",
+                                        "anchor_to": "top_left"
+                                    }
+                                },
+                                {
+                                    "cjk_lbl": {
+                                        "type": "label",
+                                        "text": "中文渲染对齐验证 12345",
+                                        "font_type": "smooth",
+                                        "color": [0.95, 0.85, 0.35, 1.0],
+                                        "shadow": true,
+                                        "size": [220, 20],
+                                        "offset": [4, 28],
+                                        "anchor_from": "top_left",
+                                        "anchor_to": "top_left"
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        }"#;
+        eng.registry.load_ui_str(ui).expect("load parity ui");
+        eng.create_screen("main", "mudl_parity.scr", false, true, None)
+            .expect("create parity screen");
+
+        let bg = [12u8, 14, 18, 255];
+        let fast_meta = eng.render_rgba_fast(false, bg, true);
+        let ref_pixels =
+            unsafe { std::slice::from_raw_parts(fast_meta.ptr, fast_meta.len) }.to_vec();
+
+        let mudl_bytes = eng.export_display_list(false, false).to_vec();
+        let (hdr, quads) = mcui_render::decode_mudl_buffer(&mudl_bytes).expect("decode MUDL");
+        assert!(hdr.atlas_gen > 0, "expected real glyphs packed into atlas");
+        assert!(quads.iter().any(|q| q.tex_id == mcui_render::TEX_ID_GLYPH_ATLAS));
+        assert!(quads.iter().any(|q| q.tex_id >= mcui_render::TEX_ID_STATIC_BASE));
+
+        let mudl_fb = mcui_render::rasterize_mudl_software(
+            &mudl_bytes,
+            |tid| eng.get_texture_rgba(tid as u32).map(|(w, h, _, px)| (w, h, px)),
+            bg,
+        )
+        .expect("rasterize MUDL");
+
+        let mut max_delta = 0i32;
+        let mut mismatch_gt1 = 0usize;
+        for (a, b) in mudl_fb.pixels.iter().zip(ref_pixels.iter()) {
+            let d = (*a as i32 - *b as i32).abs();
+            if d > max_delta {
+                max_delta = d;
+            }
+            if d > 1 {
+                mismatch_gt1 += 1;
+            }
+        }
+        assert_eq!(
+            mismatch_gt1, 0,
+            "Real font (ASCII+CJK+shadow) + 9-slice + clip + scissor MUDL parity mismatch (>1 LSB): {} channels, max_delta={}",
+            mismatch_gt1, max_delta
+        );
     }
 }

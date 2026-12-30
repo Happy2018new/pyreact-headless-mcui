@@ -18,10 +18,10 @@ use mcui_render::{
     compute_batches_dirty_rect, compute_diff, compute_display_list_dirty_rect,
     display_list_has_overlay, explain_pixel, find_overlay_batch_split, rasterize_batches_into,
     rasterize_batches_into_region, rasterize_into, rasterize_into_region, render_diff_montage,
-    ClipDirection, ControlBbox, DiffConfig, DisplayList, ExcludedRect, Framebuffer, GlyphAtlas,
-    GpuQuad, GuiData, NineSliceMode, PixelHitKind, RenderBatch, StaticAtlas, TextureId,
-    TextureImage, TextureStore, OVERLAY_LAYER_THRESHOLD, TEX_ID_GLYPH_ATLAS, TEX_ID_STATIC_ATLAS,
-    TEX_ID_STATIC_BASE, TEX_ID_WHITE, WHITE_1X1_RGBA,
+    ClipDirection, ColdTextureAuditState, ControlBbox, DiffConfig, DisplayList, ExcludedRect,
+    Framebuffer, GlyphAtlas, GpuQuad, GuiData, NineSliceMode, PixelHitKind, RenderBatch,
+    StaticAtlas, TextureId, TextureImage, TextureStore, OVERLAY_LAYER_THRESHOLD,
+    TEX_ID_GLYPH_ATLAS, TEX_ID_STATIC_ATLAS, TEX_ID_STATIC_BASE, TEX_ID_WHITE, WHITE_1X1_RGBA,
 };
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -37,14 +37,16 @@ use crate::layout::{
     LayoutAxisExpr, LayoutAxisPair, DEFAULT_MAX_BOUND, DEFAULT_MIN_BOUND,
 };
 use crate::render_bridge::{
-    build_display_list, export_screens_to_mudl, CachedTextureEntry, TextureCache,
+    build_display_list, collect_rendered_rects, export_screens_to_mudl, CachedTextureEntry,
+    RenderedRectEntry, TextureCache,
 };
 use crate::widgets::{
-    handle_key, handle_pointer_down, handle_pointer_move, handle_pointer_up, handle_wheel,
-    reset_button_visual_to_default, resolve_scroll_parts, scroll_view_axis,
-    set_scroll_pos_internal, set_slider_value_internal, set_text_edit_content,
-    set_text_edit_selected, set_toggle_state_internal, sync_scroll_view_layout,
-    sync_slider_visuals, tick_scroll_views, EngineEvent, InputMode, ScreenInputState,
+    clear_all_hover_states, handle_key, handle_pointer_down, handle_pointer_move,
+    handle_pointer_up, handle_wheel, hit_test_control, reset_button_visual_to_default,
+    resolve_scroll_parts, scroll_view_axis, set_scroll_pos_internal, set_slider_value_internal,
+    set_text_edit_content, set_text_edit_selected, set_toggle_state_internal,
+    sync_scroll_view_layout, sync_slider_visuals, tick_scroll_views, EngineEvent, HitTestResult,
+    InputMode, ScreenInputState,
 };
 use crate::CoreError;
 
@@ -370,6 +372,8 @@ pub struct UiEngine {
     pub last_mudl_buf: Vec<u8>,
     /// Default `no_text` toggle respected by `mcui_export_display_list`.
     pub no_text: bool,
+    /// Optional cold-texture 1-frame blank simulation (`SpriteComponent::render 0x6f489d0`).
+    pub cold_audit: ColdTextureAuditState,
 }
 
 /// Default UI texture subdirectories scanned by [`UiEngine::prewarm_textures`] when `dirs` is empty.
@@ -456,6 +460,7 @@ impl UiEngine {
             mudl_quads: Vec::new(),
             last_mudl_buf: Vec::new(),
             no_text: false,
+            cold_audit: ColdTextureAuditState::new(),
         };
         engine.sync_default_global_bindings();
         Ok(engine)
@@ -505,6 +510,7 @@ impl UiEngine {
             mudl_quads: Vec::new(),
             last_mudl_buf: Vec::new(),
             no_text: false,
+            cold_audit: ColdTextureAuditState::new(),
         };
         engine.sync_default_global_bindings();
         engine
@@ -970,6 +976,11 @@ impl UiEngine {
             .map(|p| unsafe { &mut *p })
             .collect();
 
+        let cold_opt = if self.cold_audit.enabled {
+            Some(&mut self.cold_audit)
+        } else {
+            None
+        };
         let (dl, bboxes, stats) = build_display_list(
             &mut screen_refs,
             &self.packs,
@@ -978,8 +989,107 @@ impl UiEngine {
             self.font_engine.as_ref(),
             &self.gui_data,
             draw_placeholders,
+            cold_opt,
         );
         (dl, bboxes, stats.sprite_cmds, stats.glyph_cmds)
+    }
+
+    fn invalidate_render_caches(&mut self) {
+        self.last_display_list = None;
+        self.last_dl_fingerprint = None;
+        self.last_render_state = None;
+        self.last_dl_has_overlay = false;
+        self.last_sent_rgba.clear();
+        self.last_sent_fb_gen = 0;
+        self.backdrop_batches.clear();
+        self.backdrop_cache_key = None;
+    }
+
+    /// Enable or disable cold-texture 1-frame blank simulation (`0x6f489d0`).
+    pub fn set_cold_texture_audit(&mut self, enabled: bool) {
+        if self.cold_audit.enabled != enabled {
+            self.cold_audit.enabled = enabled;
+            self.invalidate_render_caches();
+        }
+    }
+
+    /// Reset all warm textures and pending cold misses for cold-texture auditing.
+    pub fn reset_warm_textures(&mut self) {
+        self.cold_audit.reset();
+        self.invalidate_render_caches();
+    }
+
+    /// Take and clear deduplicated cold texture misses observed so far (insertion order).
+    pub fn take_cold_misses(&mut self) -> Vec<String> {
+        self.cold_audit.take_cold_misses()
+    }
+
+    /// Return sorted list of texture paths currently warmed in the cold-texture audit set.
+    pub fn get_warm_textures(&self) -> Vec<String> {
+        self.cold_audit.warm_textures_sorted()
+    }
+
+    /// Pure hit-test query in logical GUI units matching [`handle_pointer_down`].
+    pub fn hit_test(
+        &mut self,
+        logical_pos: [f32; 2],
+        screen_id: Option<&str>,
+    ) -> Result<Option<HitTestResult>, CoreError> {
+        let target_sid = match screen_id {
+            Some(sid) => {
+                if !self.screens.contains_key(sid) {
+                    return Err(CoreError::ScreenNotFound(sid.to_string()));
+                }
+                sid.to_string()
+            }
+            None => match self.top_input_screen_id() {
+                Some(sid) => sid,
+                None => return Ok(None),
+            },
+        };
+        self.update_visual_tree(&target_sid, false);
+        let mode = self.input_mode();
+        let res = self
+            .screens
+            .get_mut(&target_sid)
+            .and_then(|scr| hit_test_control(&mut scr.tree, mode, logical_pos));
+        Ok(res)
+    }
+
+    /// Return exact visible rendered bounding rects in logical GUI units (post-layout,
+    /// post-visibility, post-clipping, `alpha > 0.0005`, skipping transparent images).
+    pub fn get_rendered_rects(
+        &mut self,
+        screen_id: Option<&str>,
+    ) -> Result<Vec<RenderedRectEntry>, CoreError> {
+        let order = match screen_id {
+            Some(sid) => {
+                if !self.screens.contains_key(sid) {
+                    return Err(CoreError::ScreenNotFound(sid.to_string()));
+                }
+                vec![sid.to_string()]
+            }
+            None => self.render_screen_order(),
+        };
+        for sid in &order {
+            self.update_visual_tree(sid, false);
+        }
+        let mut screen_ptrs: Vec<*mut VisualTree> = Vec::with_capacity(order.len());
+        for sid in &order {
+            if let Some(scr) = self.screens.get_mut(sid) {
+                screen_ptrs.push(&mut scr.tree as *mut VisualTree);
+            }
+        }
+        let mut screen_refs: Vec<&mut VisualTree> = screen_ptrs
+            .into_iter()
+            .map(|p| unsafe { &mut *p })
+            .collect();
+        Ok(collect_rendered_rects(
+            &mut screen_refs,
+            &self.packs,
+            &mut self.texture_cache,
+            &mut self.textures,
+        ))
     }
 
     /// Parallel-decode and cache all `.png` files under requested texture subdirectories
@@ -1224,6 +1334,11 @@ impl UiEngine {
             .map(|p| unsafe { &mut *p })
             .collect();
 
+        let cold_opt = if self.cold_audit.enabled {
+            Some(&mut self.cold_audit)
+        } else {
+            None
+        };
         export_screens_to_mudl(
             &mut screen_refs,
             &self.packs,
@@ -1235,6 +1350,7 @@ impl UiEngine {
             &mut self.static_atlas,
             draw_placeholders,
             no_text,
+            cold_opt,
             &mut self.mudl_quads,
             &mut self.last_mudl_buf,
         );
@@ -1362,6 +1478,11 @@ impl UiEngine {
         force_full: bool,
     ) -> FastFrameMeta {
         let (dl, bboxes, _, _) = self.build_current_display_list(draw_placeholders);
+        let cold_miss_this_frame =
+            self.cold_audit.enabled && self.cold_audit.last_frame_had_cold_miss;
+        if cold_miss_this_frame {
+            self.backdrop_cache_key = None;
+        }
         let w = self.gui_data.phys_w;
         let h = self.gui_data.phys_h;
         let excluded = dl.collect_excluded_masks(&self.gui_data);
@@ -3010,6 +3131,31 @@ impl UiEngine {
             .unwrap_or(false)
     }
 
+    /// Enable or disable `GestureComponent::handle_button_move_event` (`0x6fd1ce4`).
+    pub fn fast_set_handle_button_move_event(
+        &mut self,
+        screen_id: &str,
+        path: &str,
+        enabled: bool,
+    ) -> bool {
+        self.screens
+            .get_mut(screen_id)
+            .and_then(|s| {
+                let id = s.tree.get_by_path(path)?;
+                let is_pressed = s.input_state.pressed_button == Some(id);
+                let last_pos = s.input_state.pointer_logical;
+                let c = s.tree.get_mut(id)?;
+                let g = c.gesture.get_or_insert_with(Default::default);
+                g.handle_button_move_event = enabled;
+                if is_pressed {
+                    g.tracking = true;
+                    g.last_pos = last_pos;
+                }
+                Some(true)
+            })
+            .unwrap_or(false)
+    }
+
     pub fn fast_set_slider_value(&mut self, screen_id: &str, path: &str, value: f32) -> bool {
         self.screens
             .get_mut(screen_id)
@@ -3136,7 +3282,13 @@ impl UiEngine {
                 let ph = req_u32(req, "phys_height")?;
                 let gs = req.get("gui_scale").and_then(Value::as_f64).map(|v| v as f32);
                 if let Some(tm) = req.get("touch_mode").and_then(Value::as_bool) {
+                    let prev_tm = self.touch_mode;
                     self.touch_mode = tm;
+                    if tm && !prev_tm {
+                        for scr in self.screens.values_mut() {
+                            clear_all_hover_states(&mut scr.tree, &mut scr.input_state);
+                        }
+                    }
                 }
                 if let Some(arr) = req.get("safe_area_insets").and_then(Value::as_array) {
                     if arr.len() >= 4 {
@@ -3702,6 +3854,17 @@ impl UiEngine {
                     .unwrap_or(true);
                 Ok(json!(self.fast_add_touch_event_params(
                     sid, path, is_swallow
+                )))
+            }
+            "set_handle_button_move_event" => {
+                let sid = req_str(req, "screen_id")?;
+                let path = req_str(req, "path")?;
+                let enabled = req
+                    .get("enabled")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                Ok(json!(self.fast_set_handle_button_move_event(
+                    sid, path, enabled
                 )))
             }
             "set_toggle_state" => {
@@ -4384,6 +4547,51 @@ impl UiEngine {
                     "lock_size": c.lock_size_by_modsdk,
                     "lock_pos": c.lock_pos_by_modsdk,
                 }))
+            }
+            "set_cold_texture_audit" => {
+                let enabled = req_bool(req, "enabled")?;
+                self.set_cold_texture_audit(enabled);
+                Ok(json!(enabled))
+            }
+            "reset_warm_textures" => {
+                self.reset_warm_textures();
+                Ok(json!(true))
+            }
+            "take_cold_misses" => Ok(json!(self.take_cold_misses())),
+            "get_warm_textures" => Ok(json!(self.get_warm_textures())),
+            "hit_test" => {
+                let sid = req.get("screen_id").and_then(Value::as_str);
+                let is_physical = req
+                    .get("is_physical")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let lpos = if let (Some(x), Some(y)) = (
+                    req.get("x").and_then(Value::as_f64),
+                    req.get("y").and_then(Value::as_f64),
+                ) {
+                    if is_physical {
+                        [
+                            (x as f32) * self.gui_data.inv_gui_scale,
+                            (y as f32) * self.gui_data.inv_gui_scale,
+                        ]
+                    } else {
+                        [x as f32, y as f32]
+                    }
+                } else {
+                    let px = req_f32(req, "phys_x")?;
+                    let py = req_f32(req, "phys_y")?;
+                    [
+                        px * self.gui_data.inv_gui_scale,
+                        py * self.gui_data.inv_gui_scale,
+                    ]
+                };
+                let hit = self.hit_test(lpos, sid)?;
+                Ok(json!(hit))
+            }
+            "get_rendered_rects" => {
+                let sid = req.get("screen_id").and_then(Value::as_str);
+                let rects = self.get_rendered_rects(sid)?;
+                Ok(json!(rects))
             }
             "diff_png" => {
                 let ref_path = req_str(req, "ref_png_path")?;

@@ -63,13 +63,14 @@ pub use layout::{
     Orientation, PriorityRule,
 };
 pub use render_bridge::{
-    build_display_list, export_screens_to_mudl, BuildDisplayListStats, TextureCache,
+    build_display_list, collect_rendered_rects, export_screens_to_mudl, BuildDisplayListStats,
+    RenderedRectEntry, TextureCache,
 };
 pub use widgets::{
-    ButtonComponent, ButtonMapping, DropdownComponent, EngineEvent, FocusComponent,
-    FocusContainerComponent, FocusNavMode, GestureComponent, InputComponent, InputMode,
-    ScreenInputState, ScrollViewComponent, SliderBoxComponent, SliderComponent, TextEditComponent,
-    TextType, ToggleComponent,
+    clear_all_hover_states, hit_test_control, ButtonComponent, ButtonMapping, DropdownComponent,
+    EngineEvent, FocusComponent, FocusContainerComponent, FocusNavMode, GestureComponent,
+    HitTestResult, InputComponent, InputMode, ScreenInputState, ScrollViewComponent,
+    SliderBoxComponent, SliderComponent, TextEditComponent, TextType, ToggleComponent,
 };
 
 #[cfg(test)]
@@ -1598,13 +1599,12 @@ mod tests {
         eng.handle_rpc_value(&json!({"op": "inject_pointer_move", "phys_x": 80.0, "phys_y": 56.0})).unwrap();
         assert_hidden(&eng, "cont hover_in");
 
-        // mouse_down at logical x=40 => norm = (40 - 20) / 100 = 0.2
+        // mouse_down at logical x=40: real Bedrock 0x6f4501c sets mDragging=true WITHOUT emitting SliderChanged!
         let dn = eng.handle_rpc_value(&json!({"op": "inject_pointer_down", "phys_x": 80.0, "phys_y": 56.0, "button": 0})).unwrap();
-        assert_eq!(dn["events"][0]["kind"], json!("slider_changed"));
-        assert!((dn["events"][0]["payload"]["value"].as_f64().unwrap() - 0.2).abs() < 1e-4);
+        assert_eq!(dn["events"], json!([]));
         assert_hidden(&eng, "cont mouse_down");
 
-        // drag to logical x=95 => norm = 0.75
+        // drag to logical x=95 (>1px main axis) => norm = 0.75
         let mv = eng.handle_rpc_value(&json!({"op": "inject_pointer_move", "phys_x": 190.0, "phys_y": 56.0})).unwrap();
         assert_eq!(mv["events"][0]["kind"], json!("slider_changed"));
         assert!((mv["events"][0]["payload"]["value"].as_f64().unwrap() - 0.75).abs() < 1e-4);
@@ -1625,10 +1625,9 @@ mod tests {
         eng.handle_rpc_value(&json!({"op": "inject_pointer_move", "phys_x": 90.0, "phys_y": 136.0})).unwrap();
         assert_hidden(&eng, "step hover_in");
 
-        // mouse_down at logical x=45 => norm=0.25 => step 1
+        // mouse_down at logical x=45: no premature SliderChanged on mouse_down
         let s_dn = eng.handle_rpc_value(&json!({"op": "inject_pointer_down", "phys_x": 90.0, "phys_y": 136.0, "button": 0})).unwrap();
-        assert_eq!(s_dn["events"][0]["kind"], json!("slider_changed"));
-        assert_eq!(s_dn["events"][0]["payload"]["value"], json!(1.0));
+        assert_eq!(s_dn["events"], json!([]));
         assert_hidden(&eng, "step mouse_down");
 
         // drag to logical x=95 => norm=0.75 => step 3
@@ -2473,5 +2472,650 @@ mod tests {
         }
         eng.update_visual_tree("main", false);
         assert_eq!(eng.fast_get_position("main", "/stk/s1"), Some([0.0, 35.0]));
+    }
+
+    #[test]
+    fn test_slider_pointer_down_no_emit_and_pointer_up_commit_gate() {
+        let ui = r#"{
+            "namespace": "sld_re",
+            "scr": {
+                "type": "screen",
+                "controls": [
+                    {
+                        "slider": {
+                            "type": "slider",
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "offset": [20, 20],
+                            "size": [100, 16],
+                            "slider_name": "vol",
+                            "slider_direction": "horizontal"
+                        }
+                    }
+                ]
+            }
+        }"#;
+        let mut eng = engine_with_ui(ui, "sld_re.scr");
+        assert!(eng.fast_set_slider_value("main", "/slider", 0.5));
+
+        // 1. pointer_down at logical (40, 28) [phys (80, 56)] MUST NOT emit slider_changed or change value!
+        eng.handle_rpc_value(&json!({"op": "inject_pointer_move", "phys_x": 80.0, "phys_y": 56.0}))
+            .unwrap();
+        let dn = eng
+            .handle_rpc_value(
+                &json!({"op": "inject_pointer_down", "phys_x": 80.0, "phys_y": 56.0, "button": 0}),
+            )
+            .unwrap();
+        assert_eq!(dn["events"], json!([]));
+        assert!((eng.fast_get_slider_value("main", "/slider").unwrap() - 0.5).abs() < 1e-5);
+
+        // 2. Normal click release while hovered -> commits slider_finished at norm = (40-20)/100 = 0.2
+        let up = eng
+            .handle_rpc_value(
+                &json!({"op": "inject_pointer_up", "phys_x": 80.0, "phys_y": 56.0, "button": 0}),
+            )
+            .unwrap();
+        assert_eq!(up["events"].as_array().unwrap().len(), 1);
+        assert_eq!(up["events"][0]["kind"], json!("slider_finished"));
+        assert!((up["events"][0]["payload"]["value"].as_f64().unwrap() - 0.2).abs() < 1e-4);
+
+        // 3. Orthogonal cross-axis drag > 1px aborts drag without emitting slider_changed/slider_finished
+        let dn2 = eng
+            .handle_rpc_value(
+                &json!({"op": "inject_pointer_down", "phys_x": 140.0, "phys_y": 56.0, "button": 0}),
+            )
+            .unwrap();
+        assert_eq!(dn2["events"], json!([]));
+        let mv_abort = eng
+            .handle_rpc_value(&json!({"op": "inject_pointer_move", "phys_x": 140.0, "phys_y": 62.0}))
+            .unwrap();
+        assert_eq!(mv_abort["events"], json!([]));
+        let up_abort = eng
+            .handle_rpc_value(
+                &json!({"op": "inject_pointer_up", "phys_x": 140.0, "phys_y": 62.0, "button": 0}),
+            )
+            .unwrap();
+        assert_eq!(up_abort["events"], json!([]));
+        assert!((eng.fast_get_slider_value("main", "/slider").unwrap() - 0.2).abs() < 1e-4);
+
+        // 4. Release when !hovered && !drag_locked (press at top edge y=20, move 0.5px outside to y=19.5)
+        //    MUST NOT commit (`0x6f450ec`: `if (mHovered || mDragLocked)`).
+        eng.handle_rpc_value(&json!({"op": "inject_pointer_move", "phys_x": 180.0, "phys_y": 40.0}))
+            .unwrap();
+        eng.handle_rpc_value(
+            &json!({"op": "inject_pointer_down", "phys_x": 180.0, "phys_y": 40.0, "button": 0}),
+        )
+        .unwrap();
+        eng.handle_rpc_value(&json!({"op": "inject_pointer_move", "phys_x": 180.0, "phys_y": 39.0}))
+            .unwrap();
+        let up_no_commit = eng
+            .handle_rpc_value(
+                &json!({"op": "inject_pointer_up", "phys_x": 180.0, "phys_y": 39.0, "button": 0}),
+            )
+            .unwrap();
+        assert_eq!(up_no_commit["events"], json!([]));
+        assert!((eng.fast_get_slider_value("main", "/slider").unwrap() - 0.2).abs() < 1e-4);
+
+        // 5. Main-axis drag > 1px locks drag (`drag_locked = true`), continues outside rect, and commits on up!
+        eng.handle_rpc_value(&json!({"op": "inject_pointer_move", "phys_x": 100.0, "phys_y": 56.0}))
+            .unwrap();
+        eng.handle_rpc_value(
+            &json!({"op": "inject_pointer_down", "phys_x": 100.0, "phys_y": 56.0, "button": 0}),
+        )
+        .unwrap();
+        let mv_lock = eng
+            .handle_rpc_value(&json!({"op": "inject_pointer_move", "phys_x": 160.0, "phys_y": 56.0}))
+            .unwrap();
+        assert_eq!(mv_lock["events"][0]["kind"], json!("slider_changed"));
+        assert!((mv_lock["events"][0]["payload"]["value"].as_f64().unwrap() - 0.6).abs() < 1e-4);
+        let up_outside = eng
+            .handle_rpc_value(
+                &json!({"op": "inject_pointer_up", "phys_x": 300.0, "phys_y": 150.0, "button": 0}),
+            )
+            .unwrap();
+        assert_eq!(up_outside["events"][0]["kind"], json!("slider_finished"));
+        assert!((up_outside["events"][0]["payload"]["value"].as_f64().unwrap() - 1.0).abs() < 1e-4);
+
+        // 6. Touch mode tap (no prior hover move) commits and leaves hovered=false after up
+        eng.handle_rpc_value(
+            &json!({"op": "set_viewport", "phys_width": 640, "phys_height": 360, "gui_scale": 2.0, "touch_mode": true}),
+        )
+        .unwrap();
+        let t_dn = eng
+            .handle_rpc_value(
+                &json!({"op": "inject_pointer_down", "phys_x": 140.0, "phys_y": 56.0, "button": 0}),
+            )
+            .unwrap();
+        assert_eq!(t_dn["events"], json!([]));
+        let t_up = eng
+            .handle_rpc_value(
+                &json!({"op": "inject_pointer_up", "phys_x": 140.0, "phys_y": 56.0, "button": 0}),
+            )
+            .unwrap();
+        assert_eq!(t_up["events"][0]["kind"], json!("slider_finished"));
+        assert!((t_up["events"][0]["payload"]["value"].as_f64().unwrap() - 0.5).abs() < 1e-4);
+        let sid = eng.screens.get("main").unwrap().tree.get_by_path("/slider").unwrap();
+        assert!(!eng.screens.get("main").unwrap().tree.get(sid).unwrap().slider.as_ref().unwrap().hovered);
+    }
+
+    #[test]
+    fn test_button_gesture_touch_move_outside_rect_and_hover_restore() {
+        let ui = r#"{
+            "namespace": "btn_re",
+            "scr": {
+                "type": "screen",
+                "controls": [
+                    {
+                        "btn": {
+                            "type": "button",
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "offset": [10, 10],
+                            "size": [40, 20],
+                            "controls": [
+                                { "default": { "type": "image", "texture": "", "size": ["100%", "100%"] } },
+                                { "hover": { "type": "image", "texture": "", "size": ["100%", "100%"] } },
+                                { "pressed": { "type": "image", "texture": "", "size": ["100%", "100%"] } }
+                            ]
+                        }
+                    }
+                ]
+            }
+        }"#;
+        let mut eng = engine_with_ui(ui, "btn_re.scr");
+
+        // 1. Default handle_button_move_event == false: moving while pressed does NOT emit button_touch_move
+        eng.handle_rpc_value(&json!({"op": "inject_pointer_move", "phys_x": 40.0, "phys_y": 40.0}))
+            .unwrap();
+        eng.handle_rpc_value(
+            &json!({"op": "inject_pointer_down", "phys_x": 40.0, "phys_y": 40.0, "button": 0}),
+        )
+        .unwrap();
+        let mv_off = eng
+            .handle_rpc_value(&json!({"op": "inject_pointer_move", "phys_x": 50.0, "phys_y": 40.0}))
+            .unwrap();
+        assert!(
+            !mv_off["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["kind"] == "button_touch_move")
+        );
+        // Release inside button in Mouse mode restores hover visual!
+        let up_pc = eng
+            .handle_rpc_value(
+                &json!({"op": "inject_pointer_up", "phys_x": 50.0, "phys_y": 40.0, "button": 0}),
+            )
+            .unwrap();
+        assert_eq!(up_pc["events"][0]["kind"], json!("button_touch_up"));
+        assert_eq!(eng.fast_get_visible("main", "/btn/hover"), Some(true));
+        assert_eq!(eng.fast_get_visible("main", "/btn/default"), Some(false));
+
+        // 2. Enable handle_button_move_event via RPC -> emits button_touch_move EVEN OUTSIDE button rect!
+        let set_res = eng
+            .handle_rpc_value(&json!({
+                "op": "set_handle_button_move_event",
+                "screen_id": "main",
+                "path": "/btn",
+                "enabled": true
+            }))
+            .unwrap();
+        assert_eq!(set_res, json!(true));
+
+        eng.handle_rpc_value(
+            &json!({"op": "inject_pointer_down", "phys_x": 40.0, "phys_y": 40.0, "button": 0}),
+        )
+        .unwrap();
+        // Sub-threshold move (<= 0.001 logical) MUST NOT emit button_touch_move
+        let mv_tiny = eng
+            .handle_rpc_value(
+                &json!({"op": "inject_pointer_move", "phys_x": 40.001, "phys_y": 40.0}),
+            )
+            .unwrap();
+        assert!(
+            !mv_tiny["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["kind"] == "button_touch_move")
+        );
+        // Move far outside button rect (logical 120.0, 80.0 => phys 240.0, 160.0):
+        // emits button_touch_move_out AND button_touch_move with exact TouchPosX/Y, TouchEvent=4, ButtonState=1!
+        let mv_out = eng
+            .handle_rpc_value(&json!({"op": "inject_pointer_move", "phys_x": 240.0, "phys_y": 160.0}))
+            .unwrap();
+        let evs = mv_out["events"].as_array().unwrap();
+        assert!(evs.iter().any(|e| e["kind"] == "button_touch_move_out"));
+        let move_ev = evs
+            .iter()
+            .find(|e| e["kind"] == "button_touch_move")
+            .expect("button_touch_move must fire outside button rect while tracking");
+        assert_eq!(move_ev["payload"]["TouchEvent"], json!(4));
+        assert_eq!(move_ev["payload"]["ButtonState"], json!(1));
+        assert!((move_ev["payload"]["TouchPosX"].as_f64().unwrap() - 120.0).abs() < 1e-4);
+        assert!((move_ev["payload"]["TouchPosY"].as_f64().unwrap() - 80.0).abs() < 1e-4);
+
+        // Continue moving outside button rect -> keeps emitting button_touch_move!
+        let mv_out2 = eng
+            .handle_rpc_value(&json!({"op": "inject_pointer_move", "phys_x": 260.0, "phys_y": 170.0}))
+            .unwrap();
+        let move_ev2 = mv_out2["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["kind"] == "button_touch_move")
+            .expect("second outside button_touch_move");
+        assert!((move_ev2["payload"]["TouchPosX"].as_f64().unwrap() - 130.0).abs() < 1e-4);
+        assert!((move_ev2["payload"]["TouchPosY"].as_f64().unwrap() - 85.0).abs() < 1e-4);
+
+        // Release outside -> button_touch_cancel and default visual
+        let up_cancel = eng
+            .handle_rpc_value(
+                &json!({"op": "inject_pointer_up", "phys_x": 260.0, "phys_y": 170.0, "button": 0}),
+            )
+            .unwrap();
+        assert_eq!(up_cancel["events"][0]["kind"], json!("button_touch_cancel"));
+        assert_eq!(eng.fast_get_visible("main", "/btn/default"), Some(true));
+
+        // 3. Touch mode: releasing inside button MUST clear hover (returns to /default, NOT /hover)!
+        eng.handle_rpc_value(
+            &json!({"op": "set_viewport", "phys_width": 640, "phys_height": 360, "gui_scale": 2.0, "touch_mode": true}),
+        )
+        .unwrap();
+        eng.handle_rpc_value(
+            &json!({"op": "inject_pointer_down", "phys_x": 40.0, "phys_y": 40.0, "button": 0}),
+        )
+        .unwrap();
+        let up_touch = eng
+            .handle_rpc_value(
+                &json!({"op": "inject_pointer_up", "phys_x": 40.0, "phys_y": 40.0, "button": 0}),
+            )
+            .unwrap();
+        assert_eq!(up_touch["events"][0]["kind"], json!("button_touch_up"));
+        assert_eq!(eng.fast_get_visible("main", "/btn/default"), Some(true));
+        assert_eq!(eng.fast_get_visible("main", "/btn/hover"), Some(false));
+    }
+
+    #[test]
+    fn test_scrollview_touch_drag_5px_suppression_and_text_edit_clear() {
+        let ui = r#"{
+            "namespace": "sv_te_re",
+            "scr": {
+                "type": "screen",
+                "controls": [
+                    {
+                        "sv": {
+                            "type": "scroll_view",
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "offset": [10, 10],
+                            "size": [100, 60],
+                            "touch_mode": true,
+                            "scroll_view_port": "vp",
+                            "scroll_content": "content",
+                            "controls": [
+                                {
+                                    "vp": {
+                                        "type": "panel",
+                                        "size": [100, 60],
+                                        "clips_children": true,
+                                        "controls": [
+                                            {
+                                                "content": {
+                                                    "type": "panel",
+                                                    "size": [100, 200],
+                                                    "anchor_from": "top_left",
+                                                    "anchor_to": "top_left",
+                                                    "controls": [
+                                                        {
+                                                            "item_btn": {
+                                                                "type": "button",
+                                                                "size": [80, 24],
+                                                                "offset": [10, 10],
+                                                                "anchor_from": "top_left",
+                                                                "anchor_to": "top_left"
+                                                            }
+                                                        }
+                                                    ]
+                                                }
+                                            }
+                                        ]
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    {
+                        "edit": {
+                            "type": "edit_box",
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "offset": [130, 10],
+                            "size": [100, 20],
+                            "text_control": "lbl",
+                            "controls": [
+                                { "lbl": { "type": "label", "size": ["100%", "100%"], "text": "" } }
+                            ]
+                        }
+                    }
+                ]
+            }
+        }"#;
+        let mut eng = engine_with_ui(ui, "sv_te_re.scr");
+
+        // 1. Touch drag > 5px starting on child button inside ScrollView -> cancels click (`button_touch_cancel`)
+        eng.handle_rpc_value(
+            &json!({"op": "inject_pointer_down", "phys_x": 60.0, "phys_y": 60.0, "button": 0}),
+        )
+        .unwrap();
+        eng.handle_rpc_value(&json!({"op": "inject_pointer_move", "phys_x": 60.0, "phys_y": 40.0}))
+            .unwrap();
+        let up_drag = eng
+            .handle_rpc_value(
+                &json!({"op": "inject_pointer_up", "phys_x": 60.0, "phys_y": 40.0, "button": 0}),
+            )
+            .unwrap();
+        assert_eq!(up_drag["events"][0]["kind"], json!("button_touch_cancel"));
+
+        // 2. Small tap <= 5px on child button -> fires `button_touch_up`
+        eng.handle_rpc_value(
+            &json!({"op": "inject_pointer_down", "phys_x": 60.0, "phys_y": 60.0, "button": 0}),
+        )
+        .unwrap();
+        eng.handle_rpc_value(&json!({"op": "inject_pointer_move", "phys_x": 60.0, "phys_y": 56.0}))
+            .unwrap();
+        let up_tap = eng
+            .handle_rpc_value(
+                &json!({"op": "inject_pointer_up", "phys_x": 60.0, "phys_y": 56.0, "button": 0}),
+            )
+            .unwrap();
+        assert_eq!(up_tap["events"][0]["kind"], json!("button_touch_up"));
+
+        // 3. TextEdit: typing then clearing updates `wrapped_text` (no stale rendered text!)
+        eng.handle_rpc_value(
+            &json!({"op": "inject_pointer_down", "phys_x": 300.0, "phys_y": 40.0, "button": 0}),
+        )
+        .unwrap();
+        eng.handle_rpc_value(&json!({"op": "inject_key", "key_code": 65, "is_down": true, "text": "ab"}))
+            .unwrap();
+        assert_eq!(
+            eng.handle_rpc_value(&json!({"op": "get_edit_text", "screen_id": "main", "path": "/edit"}))
+                .unwrap(),
+            json!("ab")
+        );
+        eng.handle_rpc_value(
+            &json!({"op": "set_edit_text", "screen_id": "main", "path": "/edit", "text": ""}),
+        )
+        .unwrap();
+        let lbl_id = eng
+            .screens
+            .get("main")
+            .unwrap()
+            .tree
+            .get_by_path("/edit/lbl")
+            .unwrap();
+        let tc = eng
+            .screens
+            .get("main")
+            .unwrap()
+            .tree
+            .get(lbl_id)
+            .unwrap()
+            .text
+            .as_ref()
+            .unwrap();
+        assert_eq!(tc.resolved_text, "");
+        assert_eq!(tc.wrapped_text, "");
+    }
+
+    #[test]
+    fn test_cold_texture_audit_skips_frame0_and_warms_frame1() {
+        let tmp_pack = std::env::temp_dir().join("mcui_core_cold_audit_pack");
+        let _ = std::fs::remove_dir_all(&tmp_pack);
+        let skin_dir = tmp_pack.join("textures").join("pyreact_ore").join("skin");
+        std::fs::create_dir_all(&skin_dir).unwrap();
+        mcui_render::Framebuffer::with_clear_color(16, 16, [240, 30, 30, 255])
+            .save_png(skin_dir.join("card.png"))
+            .unwrap();
+        mcui_render::Framebuffer::with_clear_color(16, 16, [30, 220, 60, 255])
+            .save_png(skin_dir.join("hover_pre.png"))
+            .unwrap();
+
+        let mut eng = UiEngine::new(EngineConfig {
+            extra_packs: vec![tmp_pack.to_string_lossy().into_owned()],
+            phys_width: 160,
+            phys_height: 90,
+            gui_scale: Some(2.0),
+            ..EngineConfig::default()
+        })
+        .expect("init engine");
+
+        // Prewarming PNG decode cache MUST NOT bypass cold_texture_audit!
+        assert_eq!(eng.prewarm_textures(&["textures/pyreact_ore/skin"]), 2);
+
+        let ui = r#"{
+            "namespace": "cold",
+            "scr": {
+                "type": "screen",
+                "controls": [
+                    {
+                        "card": {
+                            "type": "image",
+                            "texture": "textures/pyreact_ore/skin/card.png",
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "offset": [4, 4],
+                            "size": [20, 20]
+                        }
+                    },
+                    {
+                        "preloader": {
+                            "type": "image",
+                            "texture": "textures/pyreact_ore/skin/hover_pre",
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "offset": [0, 0],
+                            "size": [1, 1],
+                            "alpha": 0.002
+                        }
+                    }
+                ]
+            }
+        }"#;
+        eng.registry.load_ui_str(ui).unwrap();
+        eng.create_screen("main", "cold.scr", false, true, None)
+            .unwrap();
+
+        // Enable cold-texture audit
+        assert_eq!(
+            eng.handle_rpc_value(&json!({"op": "set_cold_texture_audit", "enabled": true}))
+                .unwrap(),
+            json!(true)
+        );
+        let bg = [10u8, 12, 14, 255];
+
+        // Frame 0: both textures are cold -> skipped in framebuffer AND recorded in cold_misses!
+        let f0 = eng.render_rgba_fast(false, bg, false);
+        let px0 = unsafe { std::slice::from_raw_parts(f0.ptr, f0.len) };
+        assert!(
+            px0.chunks_exact(4).all(|px| px == bg),
+            "Frame 0 must skip cold sprite (1-frame blank simulation)"
+        );
+        let misses0 = eng.take_cold_misses();
+        assert_eq!(
+            misses0,
+            vec![
+                "textures/pyreact_ore/skin/card".to_string(),
+                "textures/pyreact_ore/skin/hover_pre".to_string(),
+            ]
+        );
+        assert_eq!(eng.get_warm_textures(), vec![
+            "textures/pyreact_ore/skin/card".to_string(),
+            "textures/pyreact_ore/skin/hover_pre".to_string(),
+        ]);
+
+        // Frame 1: both textures are now warm -> card renders red pixels & 0 new cold misses!
+        let f1 = eng.render_rgba_fast(false, bg, false);
+        assert!(f1.dirty > 0);
+        let fb1 = eng.last_framebuffer.as_ref().unwrap();
+        // Sample inside card rect (logical 14, 14 -> phys 28, 28)
+        let off = ((28 * fb1.width + 28) * 4) as usize;
+        assert_eq!(&fb1.pixels[off..off + 4], &[240, 30, 30, 255]);
+        assert!(eng.take_cold_misses().is_empty());
+
+        // Also verify export_display_list respects cold_texture_audit after reset_warm_textures!
+        eng.reset_warm_textures();
+        assert!(eng.get_warm_textures().is_empty());
+        let mudl0 = eng.export_display_list(false, true).to_vec();
+        let (hdr0, _) = mcui_render::decode_mudl_buffer(&mudl0).unwrap();
+        assert_eq!(hdr0.quad_count, 0, "MUDL Frame 0 must skip cold sprites");
+        assert_eq!(eng.take_cold_misses().len(), 2);
+
+        let mudl1 = eng.export_display_list(false, true).to_vec();
+        let (hdr1, _) = mcui_render::decode_mudl_buffer(&mudl1).unwrap();
+        assert!(hdr1.quad_count >= 1, "MUDL Frame 1 must emit warmed sprite");
+        assert!(eng.take_cold_misses().is_empty());
+
+        let _ = std::fs::remove_dir_all(&tmp_pack);
+    }
+
+    #[test]
+    fn test_hit_test_and_get_rendered_rects() {
+        let tmp_pack = std::env::temp_dir().join("mcui_core_a5_audit_pack");
+        let _ = std::fs::remove_dir_all(&tmp_pack);
+        let skin_dir = tmp_pack.join("textures").join("pyreact_ore").join("skin");
+        std::fs::create_dir_all(&skin_dir).unwrap();
+        mcui_render::Framebuffer::with_clear_color(4, 4, [255, 255, 255, 255])
+            .save_png(skin_dir.join("btn_bg.png"))
+            .unwrap();
+        mcui_render::Framebuffer::with_clear_color(4, 4, [0, 0, 0, 0])
+            .save_png(skin_dir.join("transparent.png"))
+            .unwrap();
+
+        let mut eng = UiEngine::new(EngineConfig {
+            extra_packs: vec![tmp_pack.to_string_lossy().into_owned()],
+            phys_width: 640,
+            phys_height: 360,
+            gui_scale: Some(2.0),
+            ..EngineConfig::default()
+        })
+        .expect("init engine");
+
+        let ui = r#"{
+            "namespace": "a5",
+            "scr": {
+                "type": "screen",
+                "controls": [
+                    {
+                        "back_btn": {
+                            "type": "button",
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "offset": [10, 10],
+                            "size": [80, 30],
+                            "layer": 1,
+                            "controls": [
+                                { "bg": { "type": "image", "texture": "textures/pyreact_ore/skin/btn_bg", "size": ["100%", "100%"] } },
+                                { "trans": { "type": "image", "texture": "textures/pyreact_ore/skin/transparent", "size": ["100%", "100%"] } },
+                                { "zero_a": { "type": "image", "texture": "textures/pyreact_ore/skin/btn_bg", "size": ["100%", "100%"], "alpha": 0.0 } }
+                            ]
+                        }
+                    },
+                    {
+                        "front_btn": {
+                            "type": "button",
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "offset": [50, 10],
+                            "size": [80, 30],
+                            "layer": 5,
+                            "controls": [
+                                { "bg": { "type": "image", "texture": "textures/pyreact_ore/skin/btn_bg", "size": ["100%", "100%"] } }
+                            ]
+                        }
+                    },
+                    {
+                        "clip_box": {
+                            "type": "panel",
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "offset": [10, 60],
+                            "size": [40, 20],
+                            "clips_children": true,
+                            "controls": [
+                                {
+                                    "clipped_btn": {
+                                        "type": "button",
+                                        "anchor_from": "top_left",
+                                        "anchor_to": "top_left",
+                                        "offset": [0, 0],
+                                        "size": [80, 20],
+                                        "controls": [
+                                            { "bg": { "type": "image", "texture": "textures/pyreact_ore/skin/btn_bg", "size": ["100%", "100%"] } }
+                                        ]
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        }"#;
+        eng.registry.load_ui_str(ui).unwrap();
+        eng.create_screen("main", "a5.scr", false, true, None)
+            .unwrap();
+
+        // 1. hit_test on empty background -> null
+        let miss = eng
+            .handle_rpc_value(&json!({"op": "hit_test", "x": 300.0, "y": 170.0}))
+            .unwrap();
+        assert!(miss.is_null());
+
+        // 2. hit_test on overlap region (logical 60, 20) -> front_btn wins, all_hits shows occlusion!
+        let overlap = eng
+            .handle_rpc_value(&json!({"op": "hit_test", "x": 60.0, "y": 20.0}))
+            .unwrap();
+        assert_eq!(overlap["path"], json!("/front_btn"));
+        assert_eq!(overlap["kind"], json!("button"));
+        assert_eq!(overlap["rect"], json!([50.0, 10.0, 80.0, 30.0]));
+        assert_eq!(overlap["enabled"], json!(true));
+        assert_eq!(overlap["swallow"], json!(true));
+        assert_eq!(overlap["layer"], json!(5));
+        assert_eq!(overlap["all_hits"], json!(["/front_btn", "/back_btn"]));
+
+        // 3. hit_test respects clipping ancestor: inside clip (30, 70) hits, outside clip (70, 70) misses!
+        let in_clip = eng
+            .handle_rpc_value(&json!({"op": "hit_test", "x": 30.0, "y": 70.0}))
+            .unwrap();
+        assert_eq!(in_clip["path"], json!("/clip_box/clipped_btn"));
+        let out_clip = eng
+            .handle_rpc_value(&json!({"op": "hit_test", "x": 70.0, "y": 70.0}))
+            .unwrap();
+        assert!(out_clip.is_null());
+
+        // 4. get_rendered_rects skips transparent & zero-alpha sprites and includes exact clip rect!
+        let rects = eng
+            .handle_rpc_value(&json!({"op": "get_rendered_rects"}))
+            .unwrap();
+        let arr = rects.as_array().unwrap();
+        let paths: Vec<&str> = arr
+            .iter()
+            .filter_map(|r| r["path"].as_str())
+            .collect();
+        assert!(paths.contains(&"/back_btn/bg"));
+        assert!(paths.contains(&"/front_btn/bg"));
+        assert!(paths.contains(&"/clip_box/clipped_btn/bg"));
+        assert!(!paths.contains(&"/back_btn/trans"));
+        assert!(!paths.contains(&"/back_btn/zero_a"));
+
+        let clipped_entry = arr
+            .iter()
+            .find(|r| r["path"] == "/clip_box/clipped_btn/bg")
+            .unwrap();
+        assert_eq!(clipped_entry["rect"], json!([10.0, 60.0, 80.0, 20.0]));
+        assert_eq!(clipped_entry["clip"], json!([10.0, 60.0, 40.0, 20.0]));
+        assert_eq!(clipped_entry["texture"], json!("textures/pyreact_ore/skin/btn_bg"));
+
+        let _ = std::fs::remove_dir_all(&tmp_pack);
     }
 }

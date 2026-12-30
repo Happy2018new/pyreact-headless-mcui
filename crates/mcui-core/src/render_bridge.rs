@@ -7,10 +7,12 @@ use std::collections::HashMap;
 use mcui_font::{Color, FontEngine, GlyphPixels, PositionedGlyph, TextLayoutParams};
 use mcui_json::{ResourcePackStack, TextureSidecar};
 use mcui_render::{
-    emit_glyph_gpu_quad, emit_placeholder_gpu_quads, emit_sprite_gpu_quads, encode_mudl_quads,
-    ControlBbox, DisplayList, GlyphAtlas, GlyphQuadCmd, GpuQuad, GuiData, NineSliceMode,
-    PlaceholderDrawCmd, SpriteDrawCmd, SpriteMaterial, StaticAtlas, TextureId, TextureStore,
+    apply_clip, emit_glyph_gpu_quad, emit_placeholder_gpu_quads, emit_sprite_gpu_quads,
+    encode_mudl_quads, normalize_texture_key, ClipDirection, ColdTextureAuditState, ControlBbox,
+    DisplayList, GlyphAtlas, GlyphQuadCmd, GpuQuad, GuiData, NineSliceMode, PlaceholderDrawCmd,
+    SpriteDrawCmd, SpriteMaterial, StaticAtlas, TextureId, TextureStore,
 };
+use serde::{Deserialize, Serialize};
 
 use crate::control::{CachedTextLayout, ControlId, TextComponent, VisualTree};
 
@@ -297,10 +299,15 @@ pub fn build_display_list(
     font_engine: Option<&FontEngine>,
     gui_data: &GuiData,
     draw_placeholders: bool,
+    mut cold_audit: Option<&mut ColdTextureAuditState>,
 ) -> (DisplayList, Vec<ControlBbox>, BuildDisplayListStats) {
     let mut display_list = DisplayList::new();
     let mut bboxes = Vec::new();
     let mut stats = BuildDisplayListStats::default();
+
+    if let Some(audit) = cold_audit.as_deref_mut() {
+        audit.begin_frame();
+    }
 
     for (screen_idx, tree) in screens.iter_mut().enumerate() {
         if !tree.visible {
@@ -455,6 +462,21 @@ pub fn build_display_list(
                     };
 
                     if !skip_missing {
+                        let clipped_out = sp.clip_direction != ClipDirection::None
+                            && sp.clip_ratio >= 1.0_f32;
+                        let cold_skipped = if !clipped_out && !sp.texture.is_empty() {
+                            if let Some(audit) = cold_audit.as_deref_mut() {
+                                !audit.check_sprite_texture(&sp.texture)
+                            } else {
+                                false
+                            }
+                        } else {
+                            false
+                        };
+                        if cold_skipped {
+                            continue;
+                        }
+
                         let sidecar = cached.as_ref().and_then(|e| e.sidecar.as_ref());
                         let nineslice = if sp.is_new_nine_slice {
                             NineSliceMode::NetEaseOld {
@@ -616,7 +638,286 @@ pub fn build_display_list(
         }
     }
 
+    if let Some(audit) = cold_audit.as_deref_mut() {
+        audit.end_frame();
+    }
+
     (display_list, bboxes, stats)
+}
+
+/// One visible rendered draw-command rect in logical GUI units for Algorithm A5
+/// ("所见即所点" hitbox parity).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RenderedRectEntry {
+    pub path: String,
+    pub kind: String,
+    pub rect: [f32; 4],
+    pub clip: Option<[f32; 4]>,
+    pub texture: String,
+    pub alpha: f32,
+    pub layer: i32,
+}
+
+#[inline]
+fn is_transparent_texture_key(norm: &str) -> bool {
+    norm == "transparent" || norm.ends_with("/transparent")
+}
+
+#[inline]
+fn rect_has_visible_clip_intersection(rect: [f32; 4], clip: Option<[f32; 4]>) -> bool {
+    if rect[2] <= 0.0 || rect[3] <= 0.0 {
+        return false;
+    }
+    let Some(sc) = clip else {
+        return true;
+    };
+    let inter = intersect_rect(rect, sc);
+    inter[2] > 0.0 && inter[3] > 0.0
+}
+
+/// Walk the exact visible rendered draw commands (post-layout, post-visibility, post-clipping,
+/// `alpha > 0.0005`, skipping empty/transparent images) and return logical-GUI-unit rects.
+pub fn collect_rendered_rects(
+    screens: &mut [&mut VisualTree],
+    packs: &ResourcePackStack,
+    texture_cache: &mut TextureCache,
+    textures: &mut TextureStore,
+) -> Vec<RenderedRectEntry> {
+    const MIN_VISIBLE_ALPHA: f32 = 0.0005_f32;
+    let mut out = Vec::new();
+
+    for (screen_idx, tree) in screens.iter_mut().enumerate() {
+        if !tree.visible {
+            continue;
+        }
+        tree.flush_dirty_global_positions();
+
+        let mut items: Vec<CollectedItem> = Vec::new();
+        let mut dfs_order = 0usize;
+
+        struct Frame {
+            id: ControlId,
+            parent_layer: i32,
+            parent_prop_alpha: f32,
+            inherited_scissor: Option<[f32; 4]>,
+        }
+
+        let mut stack = vec![Frame {
+            id: tree.root,
+            parent_layer: 0,
+            parent_prop_alpha: 1.0_f32,
+            inherited_scissor: None,
+        }];
+
+        while let Some(frame) = stack.pop() {
+            let Some(c) = tree.get(frame.id) else {
+                continue;
+            };
+            if !c.visible_self {
+                continue;
+            }
+            let eff_layer = frame.parent_layer.saturating_add(c.layer);
+            let eff_scissor = if c.allow_clipping {
+                frame.inherited_scissor
+            } else {
+                None
+            };
+            let gpos = c.cached_global_pos;
+            let size = c.size;
+
+            let is_renderable =
+                c.sprite.is_some() || c.text.is_some() || c.custom_render.is_some();
+            if is_renderable {
+                items.push(CollectedItem {
+                    screen_idx,
+                    effective_layer: eff_layer,
+                    dfs_order,
+                    control_id: frame.id,
+                    control_uid: c.uid,
+                    control_path: tree.get_path(frame.id),
+                    gpos,
+                    size,
+                    parent_prop_alpha: frame.parent_prop_alpha,
+                    scissor: eff_scissor,
+                });
+            }
+            dfs_order += 1;
+
+            let child_prop_alpha = if c.propagate_alpha {
+                frame.parent_prop_alpha * c.alpha
+            } else {
+                frame.parent_prop_alpha
+            };
+            let child_scissor = if c.clips_children {
+                let my_clip = [
+                    gpos[0] + c.clip_offset[0],
+                    gpos[1] + c.clip_offset[1],
+                    size[0],
+                    size[1],
+                ];
+                match eff_scissor {
+                    Some(prev) => Some(intersect_rect(prev, my_clip)),
+                    None => Some(my_clip),
+                }
+            } else {
+                eff_scissor
+            };
+
+            for &ch in c.children.iter().rev() {
+                stack.push(Frame {
+                    id: ch,
+                    parent_layer: eff_layer,
+                    parent_prop_alpha: child_prop_alpha,
+                    inherited_scissor: child_scissor,
+                });
+            }
+        }
+
+        items.sort_by(|a, b| {
+            a.screen_idx
+                .cmp(&b.screen_idx)
+                .then_with(|| a.effective_layer.cmp(&b.effective_layer))
+                .then_with(|| a.dfs_order.cmp(&b.dfs_order))
+        });
+
+        for item in items {
+            if let Some(sc) = item.scissor {
+                if is_culled_by_scissor(item.gpos, item.size, sc) {
+                    continue;
+                }
+            }
+
+            // 1. SpriteComponent
+            let sprite_opt = tree
+                .get(item.control_id)
+                .and_then(|c| c.sprite.clone().map(|sp| (sp, c.alpha)));
+            if let Some((sp, ctrl_alpha)) = sprite_opt {
+                let base_a = if sp.is_new_nine_slice && (ctrl_alpha - 1.0_f32).abs() > 1e-6 {
+                    ctrl_alpha
+                } else {
+                    ctrl_alpha * item.parent_prop_alpha
+                };
+                let eff_alpha = (sp.color[3] * base_a).clamp(0.0, 1.0);
+                let clipped_out =
+                    sp.clip_direction != ClipDirection::None && sp.clip_ratio >= 1.0_f32;
+                if !clipped_out
+                    && eff_alpha > MIN_VISIBLE_ALPHA
+                    && item.size[0] > 0.0
+                    && item.size[1] > 0.0
+                {
+                    let norm_tex = normalize_texture_key(&sp.texture);
+                    if !is_transparent_texture_key(&norm_tex) {
+                        let cached = texture_cache
+                            .resolve_and_load(&sp.texture, packs, textures)
+                            .cloned();
+                        let skip_missing = match (&cached, sp.texture.as_str()) {
+                            (Some(_), _) => false,
+                            (None, "") => false,
+                            (None, p) if p.ends_with("white_bg") || p.ends_with("White") => false,
+                            (None, _) => true,
+                        };
+                        let is_uniform_transparent = cached
+                            .as_ref()
+                            .and_then(|e| textures.get(e.texture_id))
+                            .is_some_and(|img| matches!(img.uniform_rgba, Some([_, _, _, 0])));
+                        if !skip_missing && !is_uniform_transparent {
+                            let mut pos = item.gpos;
+                            let mut size = item.size;
+                            if sp.clip_direction != ClipDirection::None && sp.clip_ratio > 0.0_f32 {
+                                let mut uv = sp.uv.unwrap_or([0.0, 0.0]);
+                                let mut uv_sz = sp.uv_size.unwrap_or_else(|| {
+                                    cached
+                                        .as_ref()
+                                        .map(|e| [e.dims[0].max(1) as f32, e.dims[1].max(1) as f32])
+                                        .unwrap_or([1.0, 1.0])
+                                });
+                                apply_clip(
+                                    sp.clip_direction,
+                                    sp.clip_ratio,
+                                    false,
+                                    &mut pos,
+                                    &mut size,
+                                    &mut uv,
+                                    &mut uv_sz,
+                                );
+                            }
+                            let rect = [pos[0], pos[1], size[0], size[1]];
+                            if rect_has_visible_clip_intersection(rect, item.scissor) {
+                                out.push(RenderedRectEntry {
+                                    path: item.control_path.clone(),
+                                    kind: "sprite".to_string(),
+                                    rect,
+                                    clip: item.scissor,
+                                    texture: norm_tex,
+                                    alpha: eff_alpha,
+                                    layer: item.effective_layer,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. CustomRenderComponent
+            let custom_info = tree
+                .get(item.control_id)
+                .and_then(|c| c.custom_render.as_ref().map(|_| c.alpha));
+            if let Some(ctrl_alpha) = custom_info {
+                let eff_alpha = (ctrl_alpha * item.parent_prop_alpha).clamp(0.0, 1.0);
+                let rect = [item.gpos[0], item.gpos[1], item.size[0], item.size[1]];
+                if eff_alpha > MIN_VISIBLE_ALPHA
+                    && rect_has_visible_clip_intersection(rect, item.scissor)
+                {
+                    out.push(RenderedRectEntry {
+                        path: item.control_path.clone(),
+                        kind: "custom".to_string(),
+                        rect,
+                        clip: item.scissor,
+                        texture: String::new(),
+                        alpha: eff_alpha,
+                        layer: item.effective_layer,
+                    });
+                }
+            }
+
+            // 3. TextComponent
+            let text_info = tree.get(item.control_id).and_then(|c| {
+                let tc = c.text.as_ref()?;
+                let txt = if !tc.wrapped_text.is_empty() {
+                    tc.wrapped_text.as_str()
+                } else {
+                    tc.resolved_text.as_str()
+                };
+                if txt.trim().is_empty() {
+                    return None;
+                }
+                let eff_alpha = if c.is_effectively_enabled() {
+                    (tc.color[3] * c.alpha * item.parent_prop_alpha).clamp(0.0, 1.0)
+                } else {
+                    (tc.locked_color[3] * tc.locked_alpha * item.parent_prop_alpha).clamp(0.0, 1.0)
+                };
+                Some(eff_alpha)
+            });
+            if let Some(eff_alpha) = text_info {
+                let rect = [item.gpos[0], item.gpos[1], item.size[0], item.size[1]];
+                if eff_alpha > MIN_VISIBLE_ALPHA
+                    && rect_has_visible_clip_intersection(rect, item.scissor)
+                {
+                    out.push(RenderedRectEntry {
+                        path: item.control_path.clone(),
+                        kind: "text".to_string(),
+                        rect,
+                        clip: item.scissor,
+                        texture: String::new(),
+                        alpha: eff_alpha,
+                        layer: item.effective_layer,
+                    });
+                }
+            }
+        }
+    }
+
+    out
 }
 
 /// Fast zero-allocation direct export from live visible `VisualTree`s into a binary `MUDL` v2
@@ -634,10 +935,14 @@ pub fn export_screens_to_mudl(
     static_atlas: &mut StaticAtlas,
     draw_placeholders: bool,
     no_text: bool,
+    mut cold_audit: Option<&mut ColdTextureAuditState>,
     scratch_quads: &mut Vec<GpuQuad>,
     out_buf: &mut Vec<u8>,
 ) -> u32 {
     scratch_quads.clear();
+    if let Some(audit) = cold_audit.as_deref_mut() {
+        audit.begin_frame();
+    }
 
     let mut items: Vec<ExportItem> = Vec::with_capacity(512);
     struct Frame {
@@ -769,69 +1074,82 @@ pub fn export_screens_to_mudl(
                         };
 
                         if !skip_missing {
-                            let sidecar = cached.and_then(|e| e.sidecar.as_ref());
-                            let nineslice = if sp.is_new_nine_slice {
-                                NineSliceMode::NetEaseOld {
-                                    top: sp.nine_slice_top,
-                                    bottom: sp.nine_slice_bottom,
-                                    left: sp.nine_slice_left,
-                                    right: sp.nine_slice_right,
+                            let clipped_out = sp.clip_direction != ClipDirection::None
+                                && sp.clip_ratio >= 1.0_f32;
+                            let cold_skipped = if !clipped_out && !sp.texture.is_empty() {
+                                if let Some(audit) = cold_audit.as_deref_mut() {
+                                    !audit.check_sprite_texture(&sp.texture)
+                                } else {
+                                    false
                                 }
-                            } else if sp.has_explicit_nineslice {
-                                NineSliceMode::Bedrock {
-                                    slices_ltrb: sp.nineslice_size,
-                                    base_size: sidecar.and_then(|s| s.base_size),
-                                    tiled: sidecar.is_some_and(|s| s.tiled),
-                                }
-                            } else if let Some(sc) = sidecar {
-                                if let Some(slices) = sc.nineslice_size {
+                            } else {
+                                false
+                            };
+                            if !cold_skipped {
+                                let sidecar = cached.and_then(|e| e.sidecar.as_ref());
+                                let nineslice = if sp.is_new_nine_slice {
+                                    NineSliceMode::NetEaseOld {
+                                        top: sp.nine_slice_top,
+                                        bottom: sp.nine_slice_bottom,
+                                        left: sp.nine_slice_left,
+                                        right: sp.nine_slice_right,
+                                    }
+                                } else if sp.has_explicit_nineslice {
                                     NineSliceMode::Bedrock {
-                                        slices_ltrb: slices,
-                                        base_size: sc.base_size,
-                                        tiled: sc.tiled,
+                                        slices_ltrb: sp.nineslice_size,
+                                        base_size: sidecar.and_then(|s| s.base_size),
+                                        tiled: sidecar.is_some_and(|s| s.tiled),
+                                    }
+                                } else if let Some(sc) = sidecar {
+                                    if let Some(slices) = sc.nineslice_size {
+                                        NineSliceMode::Bedrock {
+                                            slices_ltrb: slices,
+                                            base_size: sc.base_size,
+                                            tiled: sc.tiled,
+                                        }
+                                    } else {
+                                        NineSliceMode::None
                                     }
                                 } else {
                                     NineSliceMode::None
-                                }
-                            } else {
-                                NineSliceMode::None
-                            };
+                                };
 
-                            let cmd = SpriteDrawCmd {
-                                control_id: c.uid,
-                                control_path: String::new(),
-                                layer: item.effective_layer,
-                                pos: item.gpos,
-                                size: item.size,
-                                texture_id: tex_id,
-                                uv: sp.uv,
-                                uv_size: sp.uv_size,
-                                color: [sp.color[0], sp.color[1], sp.color[2], eff_alpha],
-                                material: SpriteMaterial::from_flags(sp.grayscale, sp.bilinear),
-                                nineslice,
-                                clip_direction: sp.clip_direction,
-                                clip_ratio: sp.clip_ratio,
-                                clip_pixelperfect: sp.clip_pixelperfect,
-                                fill: sp.fill,
-                                keep_ratio: sp.keep_ratio,
-                                tiled: sp.tiled,
-                                tiled_scale: sp.tiled_scale,
-                                pixel_perfect: sp.pixel_perfect,
-                                color_corrected: sp.color_corrected,
-                                rotate_angle_deg: sp.rotate_angle,
-                                rotate_pivot: sp.rotate_pivot,
-                                scissor: item.scissor,
-                            };
-                            emit_sprite_gpu_quads(
-                                &cmd,
-                                [1.0, 1.0, 1.0, 1.0],
-                                1.0,
-                                item.scissor,
-                                textures,
-                                gui_data,
-                                static_atlas,
-                                scratch_quads,
-                            );
+                                let cmd = SpriteDrawCmd {
+                                    control_id: c.uid,
+                                    control_path: String::new(),
+                                    layer: item.effective_layer,
+                                    pos: item.gpos,
+                                    size: item.size,
+                                    texture_id: tex_id,
+                                    uv: sp.uv,
+                                    uv_size: sp.uv_size,
+                                    color: [sp.color[0], sp.color[1], sp.color[2], eff_alpha],
+                                    material: SpriteMaterial::from_flags(sp.grayscale, sp.bilinear),
+                                    nineslice,
+                                    clip_direction: sp.clip_direction,
+                                    clip_ratio: sp.clip_ratio,
+                                    clip_pixelperfect: sp.clip_pixelperfect,
+                                    fill: sp.fill,
+                                    keep_ratio: sp.keep_ratio,
+                                    tiled: sp.tiled,
+                                    tiled_scale: sp.tiled_scale,
+                                    pixel_perfect: sp.pixel_perfect,
+                                    color_corrected: sp.color_corrected,
+                                    rotate_angle_deg: sp.rotate_angle,
+                                    rotate_pivot: sp.rotate_pivot,
+                                    scissor: item.scissor,
+                                };
+                                emit_sprite_gpu_quads(
+                                    &cmd,
+                                    [1.0, 1.0, 1.0, 1.0],
+                                    1.0,
+                                    item.scissor,
+                                    textures,
+                                    gui_data,
+                                    static_atlas,
+                                    scratch_quads,
+                                );
+                            }
                         }
                     }
                 }
@@ -942,6 +1260,10 @@ pub fn export_screens_to_mudl(
                 }
             }
         }
+    }
+
+    if let Some(audit) = cold_audit.as_deref_mut() {
+        audit.end_frame();
     }
 
     let count = scratch_quads.len() as u32;

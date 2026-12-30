@@ -496,6 +496,106 @@ impl TextureStore {
     }
 }
 
+/// Normalize a sprite texture path consistently: convert backslashes to forward slashes,
+/// strip leading slashes, and strip common image extensions (`.png`, `.tga`, `.jpg`, `.jpeg`).
+pub fn normalize_texture_key(raw: &str) -> String {
+    if raw.is_empty() {
+        return String::new();
+    }
+    let norm = raw.replace('\\', "/");
+    let trimmed = norm.trim_start_matches('/');
+    let lower = trimmed.to_ascii_lowercase();
+    let stripped = if lower.ends_with(".png") || lower.ends_with(".tga") || lower.ends_with(".jpg")
+    {
+        &trimmed[..trimmed.len() - 4]
+    } else if lower.ends_with(".jpeg") {
+        &trimmed[..trimmed.len() - 5]
+    } else {
+        trimmed
+    };
+    stripped.to_string()
+}
+
+/// Cold-texture audit state simulating NetEase Bedrock `SpriteComponent::render` (`0x6f489d0`):
+/// when `enabled == true`, the first frame a sprite texture is rendered skips drawing that sprite
+/// (recording it in `cold_misses`), then promotes it into `warm_textures` at the end of the frame
+/// so subsequent frames render it normally.
+#[derive(Debug, Default, Clone)]
+pub struct ColdTextureAuditState {
+    pub enabled: bool,
+    pub warm_textures: HashSet<String>,
+    pub cold_misses: Vec<String>,
+    cold_misses_seen: HashSet<String>,
+    frame_misses: HashSet<String>,
+    pub last_frame_had_cold_miss: bool,
+}
+
+impl ColdTextureAuditState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    #[inline]
+    pub fn begin_frame(&mut self) {
+        self.frame_misses.clear();
+        self.last_frame_had_cold_miss = false;
+    }
+
+    /// Audit a sprite's `raw_path`. Returns `true` if the sprite should be rendered on this frame,
+    /// or `false` if it was cold and must be skipped for 1 frame (`0x6f489d0` simulation).
+    pub fn check_sprite_texture(&mut self, raw_path: &str) -> bool {
+        if !self.enabled {
+            return true;
+        }
+        let norm = normalize_texture_key(raw_path);
+        if norm.is_empty() || norm.starts_with("font/glyph_") {
+            return true;
+        }
+        if self.warm_textures.contains(&norm) {
+            return true;
+        }
+        self.last_frame_had_cold_miss = true;
+        self.frame_misses.insert(norm.clone());
+        if self.cold_misses_seen.insert(norm.clone()) {
+            self.cold_misses.push(norm);
+        }
+        false
+    }
+
+    /// Promote all textures first seen during this frame into `warm_textures` so the next frame
+    /// renders them normally.
+    #[inline]
+    pub fn end_frame(&mut self) {
+        if !self.frame_misses.is_empty() {
+            for k in self.frame_misses.drain() {
+                self.warm_textures.insert(k);
+            }
+        }
+    }
+
+    /// Clear all warmed textures and recorded misses.
+    pub fn reset(&mut self) {
+        self.warm_textures.clear();
+        self.cold_misses.clear();
+        self.cold_misses_seen.clear();
+        self.frame_misses.clear();
+        self.last_frame_had_cold_miss = false;
+    }
+
+    /// Drain and return the deduplicated insertion-order list of recorded cold misses.
+    pub fn take_cold_misses(&mut self) -> Vec<String> {
+        self.cold_misses_seen.clear();
+        std::mem::take(&mut self.cold_misses)
+    }
+
+    /// Return a deterministically sorted list of all warm texture keys.
+    pub fn warm_textures_sorted(&self) -> Vec<String> {
+        let mut out: Vec<String> = self.warm_textures.iter().cloned().collect();
+        out.sort();
+        out
+    }
+}
+
 fn collect_pngs_under_root(root_dir: &Path, cur_dir: &Path, out: &mut Vec<(String, PathBuf)>) {
     let Ok(rd) = fs::read_dir(cur_dir) else {
         return;

@@ -595,6 +595,14 @@ pub fn passes_clipping_ancestor(tree: &mut VisualTree, id: ControlId, pos: [f32;
 /// Collect visible interactive controls ordered descending by cumulative `(effective_layer, dfs_order)`
 /// (`0x74b0890` tie-break: later DFS wins on same layer), filtered by active `modal` (`0x74af014`).
 pub fn collect_hit_order(tree: &VisualTree) -> Vec<ControlId> {
+    collect_hit_order_with_layers(tree)
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect()
+}
+
+/// Like [`collect_hit_order`], also returning each control's cumulative `effective_layer`.
+pub fn collect_hit_order_with_layers(tree: &VisualTree) -> Vec<(ControlId, i32)> {
     let mut entries: Vec<(i32, usize, ControlId, bool, bool)> = Vec::new();
     let mut stack: Vec<(ControlId, i32)> = vec![(tree.root, 0)];
     let mut dfs_idx = 0usize;
@@ -650,7 +658,7 @@ pub fn collect_hit_order(tree: &VisualTree) -> Vec<ControlId> {
     // Sort descending by `(effective_layer, dfs_idx)` so higher layer and later DFS come FIRST!
     let mut sorted = filtered;
     sorted.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
-    sorted.into_iter().map(|(_, _, id)| id).collect()
+    sorted.into_iter().map(|(layer, _, id)| (id, layer)).collect()
 }
 
 // ============================================================================
@@ -1138,7 +1146,10 @@ pub fn set_text_edit_content(tree: &mut VisualTree, id: ControlId, text: &str) {
             if let Some(tc) = &mut c.text {
                 tc.raw_text = clamped.clone();
                 tc.resolved_text = clamped.clone();
+                tc.wrapped_text = clamped.clone();
                 tc.text_dirty = true;
+                tc.measure_cache = None;
+                tc.layout_cache = Default::default();
             }
             c.property_bag
                 .insert("#item_name".to_string(), json!(clamped));
@@ -1702,6 +1713,7 @@ pub fn handle_pointer_move(
                         sl.dragging = false;
                         sl.drag_locked = false;
                     }
+                    sync_slider_visuals(tree, sid);
                     input_state.active_slider = None;
                 } else if locked {
                     if let Some(sl) = tree.get_mut(sid).and_then(|x| x.slider.as_mut()) {
@@ -1717,7 +1729,11 @@ pub fn handle_pointer_move(
     // 2. Active scroll view drag (`0x6f3f56c`)
     if let Some(sv_id) = input_state.active_scroll {
         let axis = scroll_view_axis(tree, sv_id);
-        let (_, content_id, track_id, _, _) = resolve_scroll_parts(tree, sv_id);
+        let (vp_id, content_id, track_id, _, _) = resolve_scroll_parts(tree, sv_id);
+        let vp_ext = vp_id
+            .and_then(|i| tree.get(i))
+            .map(|c| c.size[axis])
+            .unwrap_or_else(|| tree.get(sv_id).map(|c| c.size[axis]).unwrap_or(0.0));
         let content_ext = content_id
             .and_then(|i| tree.get(i))
             .map(|c| c.size[axis])
@@ -1731,11 +1747,17 @@ pub fn handle_pointer_move(
         let mut handled_thumb = false;
         let mut new_thumb_pos = 0.0_f32;
         if let Some(sv) = tree.get_mut(sv_id).and_then(|c| c.scroll_view.as_mut()) {
-            if sv.can_scroll {
+            if sv.can_scroll
+                && (content_ext > vp_ext || sv.allow_scroll_even_when_content_fits)
+            {
                 if sv.dragging_thumb {
                     new_thumb_pos = sv.scroll_pos + (delta[axis] * content_ext) / track_ext;
                     handled_thumb = true;
-                } else if sv.is_touch_dragging && (sv.gesture_control_enabled || input_mode == InputMode::Touch) {
+                } else if sv.is_touch_dragging
+                    && (sv.touch_mode
+                        || sv.gesture_control_enabled
+                        || input_mode == InputMode::Touch)
+                {
                     sv.touch_drag_target_delta -= delta[axis];
                     sv.total_drag_distance += delta[axis].abs();
                 }
@@ -1747,7 +1769,7 @@ pub fn handle_pointer_move(
         }
     }
 
-    // 3. Active pressed button move / move-in / move-out tracking
+    // 3. Active pressed button move / move-in / move-out tracking (`0x6fd1ce4`)
     if let Some(btn_id) = input_state.pressed_button {
         let inside = point_in_control(tree, btn_id, logical_pos)
             && passes_clipping_ancestor(tree, btn_id, logical_pos);
@@ -1780,12 +1802,19 @@ pub fn handle_pointer_move(
                 ),
             });
         }
-        if (delta[0].abs() > 0.001_f32 || delta[1].abs() > 0.001_f32)
-            && tree.get(btn_id).is_some()
-        {
-            if let Some(g) = tree.get_mut(btn_id).and_then(|c| c.gesture.as_mut()) {
-                g.last_pos = logical_pos;
+        // GestureComponent::receive (`0x6fd1ce4`): while `mTracking == true`, emit `TouchMove`
+        // (`TouchEvent=4`, `ButtonState=1`) whenever `mHandleButtonMoveEvent == true` and
+        // `|x - last_x| > 0.001 || |y - last_y| > 0.001`, EVEN WHEN outside the button rect!
+        let gesture_state = tree.get(btn_id).and_then(|c| {
+            let g = c.gesture.as_ref()?;
+            if !g.tracking {
+                return None;
             }
+            let dx = logical_pos[0] - g.last_pos[0];
+            let dy = logical_pos[1] - g.last_pos[1];
+            Some((g.handle_button_move_event, dx, dy))
+        });
+        if let Some((handle_move, dx, dy)) = gesture_state {
             if let Some(c) = tree.get_mut(btn_id) {
                 c.property_bag
                     .insert("#gesture_mouse_delta_x".to_string(), json!(delta[0]));
@@ -1794,12 +1823,17 @@ pub fn handle_pointer_move(
                 c.property_bag
                     .insert("#gesture_delta_source".to_string(), json!(7));
             }
-            events.push(EngineEvent {
-                kind: "button_touch_move".to_string(),
-                screen_id: screen_id.to_string(),
-                control_path: path,
-                payload: build_touch_payload(tree, btn_id, 1, 4, logical_pos),
-            });
+            if handle_move && (dx.abs() > 0.001_f32 || dy.abs() > 0.001_f32) {
+                if let Some(g) = tree.get_mut(btn_id).and_then(|c| c.gesture.as_mut()) {
+                    g.last_pos = logical_pos;
+                }
+                events.push(EngineEvent {
+                    kind: "button_touch_move".to_string(),
+                    screen_id: screen_id.to_string(),
+                    control_path: path,
+                    payload: build_touch_payload(tree, btn_id, 1, 4, logical_pos),
+                });
+            }
         }
     }
 
@@ -1974,73 +2008,86 @@ pub fn handle_pointer_down(
             let _ = ic.check_double_press(button, true, now_s, logical_pos);
         }
 
-        // ScrollView: check direct thumb drag, track jump, or touch drag
+        // ScrollView: check direct thumb drag, track jump, or touch drag (`0x6f3efcc`)
         if has_scroll && enabled {
-            let (_, _, track_id, box_id, _) = resolve_scroll_parts(tree, id);
-            let hit_thumb = box_id.is_some_and(|b| point_in_control(tree, b, logical_pos));
-            let hit_track = track_id.is_some_and(|t| point_in_control(tree, t, logical_pos));
-            if hit_thumb {
-                if let Some(sv) = tree.get_mut(id).and_then(|c| c.scroll_view.as_mut()) {
-                    sv.dragging_thumb = true;
-                    sv.last_pointer_pos = logical_pos;
+            let can_scroll = tree
+                .get(id)
+                .and_then(|c| c.scroll_view.as_ref())
+                .is_some_and(|sv| sv.can_scroll);
+            if can_scroll {
+                let (_, _, track_id, box_id, _) = resolve_scroll_parts(tree, id);
+                let hit_thumb = box_id.is_some_and(|b| point_in_control(tree, b, logical_pos));
+                let hit_track = track_id.is_some_and(|t| point_in_control(tree, t, logical_pos));
+                if hit_thumb {
+                    if let Some(sv) = tree.get_mut(id).and_then(|c| c.scroll_view.as_mut()) {
+                        sv.dragging_thumb = true;
+                        sv.scrollbar_active = true;
+                        sv.last_pointer_pos = logical_pos;
+                    }
+                    input_state.active_scroll = Some(id);
+                    break;
+                } else if hit_track {
+                    // Track click jump (`0x6f3f1e8`)
+                    let axis = scroll_view_axis(tree, id);
+                    let tid = track_id.unwrap();
+                    let tpos = tree.calculate_global_position(tid)[axis];
+                    let tsize = tree.get(tid).map(|c| c.size[axis]).unwrap_or(0.0);
+                    let (vp_id, content_id, _, _, _) = resolve_scroll_parts(tree, id);
+                    let vp_ext = vp_id
+                        .and_then(|i| tree.get(i))
+                        .map(|c| c.size[axis])
+                        .unwrap_or(0.0);
+                    let content_ext = content_id
+                        .and_then(|i| tree.get(i))
+                        .map(|c| c.size[axis])
+                        .unwrap_or(0.0);
+                    let ratio = if tsize <= 0.5_f32 {
+                        1.0_f32
+                    } else {
+                        (logical_pos[axis] - tpos) / tsize
+                    };
+                    let target = content_ext * ratio - vp_ext * 0.5_f32;
+                    set_scroll_pos_internal(tree, id, target);
+                    break;
+                } else if input_mode == InputMode::Touch
+                    || tree
+                        .get(id)
+                        .and_then(|c| c.scroll_view.as_ref())
+                        .is_some_and(|sv| sv.touch_mode || sv.gesture_control_enabled)
+                {
+                    // Touch drag starts AND returns Ignore so child buttons can still see press (`0x6f3efcc`)
+                    if let Some(sv) = tree.get_mut(id).and_then(|c| c.scroll_view.as_mut()) {
+                        sv.is_touch_dragging = true;
+                        sv.inertia_active = false;
+                        sv.velocity = 0.0;
+                        sv.touch_drag_target_delta = 0.0;
+                        sv.total_drag_distance = 0.0;
+                        sv.last_pointer_pos = logical_pos;
+                    }
+                    input_state.active_scroll = Some(id);
+                    continue;
                 }
-                input_state.active_scroll = Some(id);
-                break;
-            } else if hit_track {
-                // Track click jump (`0x6f3f1e8`)
-                let axis = scroll_view_axis(tree, id);
-                let tid = track_id.unwrap();
-                let tpos = tree.calculate_global_position(tid)[axis];
-                let tsize = tree.get(tid).map(|c| c.size[axis]).unwrap_or(0.0);
-                let (vp_id, content_id, _, _, _) = resolve_scroll_parts(tree, id);
-                let vp_ext = vp_id
-                    .and_then(|i| tree.get(i))
-                    .map(|c| c.size[axis])
-                    .unwrap_or(0.0);
-                let content_ext = content_id
-                    .and_then(|i| tree.get(i))
-                    .map(|c| c.size[axis])
-                    .unwrap_or(0.0);
-                let ratio = if tsize <= 0.5_f32 {
-                    1.0_f32
-                } else {
-                    (logical_pos[axis] - tpos) / tsize
-                };
-                let target = content_ext * ratio - vp_ext * 0.5_f32;
-                set_scroll_pos_internal(tree, id, target);
-                break;
-            } else if input_mode == InputMode::Touch
-                || tree
-                    .get(id)
-                    .and_then(|c| c.scroll_view.as_ref())
-                    .is_some_and(|sv| sv.gesture_control_enabled)
-            {
-                // Touch drag starts AND returns Ignore so child buttons can still see press (`0x6f3efcc`)
-                if let Some(sv) = tree.get_mut(id).and_then(|c| c.scroll_view.as_mut()) {
-                    sv.is_touch_dragging = true;
-                    sv.inertia_active = false;
-                    sv.velocity = 0.0;
-                    sv.touch_drag_target_delta = 0.0;
-                    sv.total_drag_distance = 0.0;
-                    sv.last_pointer_pos = logical_pos;
-                }
-                input_state.active_scroll = Some(id);
-                continue;
             }
         }
 
-        // Slider press
+        // Slider press (`0x6f4501c`): ONLY set `mDragging = true`, `mDragLocked = false`,
+        // `drag_start_pos`, and `active_slider` — NEVER update value or emit `SliderChanged`
+        // on `mouse_down`!
         if has_slider {
             if !enabled {
                 break;
             }
-            if let Some(s) = tree.get_mut(id).and_then(|c| c.slider.as_mut()) {
-                s.dragging = true;
-                s.drag_locked = false;
-                s.drag_start_pos = logical_pos;
+            if let Some(c) = tree.get_mut(id) {
+                c.hovered = true;
+                if let Some(s) = c.slider.as_mut() {
+                    s.dragging = true;
+                    s.drag_locked = false;
+                    s.drag_start_pos = logical_pos;
+                    s.hovered = true;
+                }
             }
             input_state.active_slider = Some(id);
-            update_slider_from_pointer(tree, id, logical_pos, screen_id, false, events);
+            sync_slider_visuals(tree, id);
             trigger_control_sound(tree, id, None, frame, now_s, sound_recorder);
             break;
         }
@@ -2087,6 +2134,10 @@ pub fn handle_pointer_down(
                 .and_then(|c| c.button.as_ref())
                 .is_none_or(|b| b.consume_event)
                 || is_swallow;
+            let handles_move = tree
+                .get(id)
+                .and_then(|c| c.gesture.as_ref())
+                .is_some_and(|g| g.handle_button_move_event);
             if let Some(b) = tree.get_mut(id).and_then(|c| c.button.as_mut()) {
                 b.pressed = true;
                 b.pointer_inside_while_pressed = true;
@@ -2097,6 +2148,41 @@ pub fn handle_pointer_down(
             }
             sync_button_visuals(tree, id);
             input_state.pressed_button = Some(id);
+
+            // If this normal button sits inside a scrollable ancestor in Touch / gesture mode,
+            // also arm the ancestor ScrollView so dragging > 5px scrolls and cancels the click (`0x6f3efcc`).
+            if input_state.active_scroll.is_none() && !handles_move {
+                let mut anc = tree.get(id).and_then(|c| c.parent);
+                while let Some(aid) = anc {
+                    let can_touch_scroll = tree.get(aid).is_some_and(|ac| {
+                        ac.is_effectively_visible()
+                            && ac.is_effectively_enabled()
+                            && ac.scroll_view.as_ref().is_some_and(|sv| {
+                                sv.can_scroll
+                                    && (input_mode == InputMode::Touch
+                                        || sv.touch_mode
+                                        || sv.gesture_control_enabled)
+                            })
+                    });
+                    if can_touch_scroll
+                        && point_in_control(tree, aid, logical_pos)
+                        && passes_clipping_ancestor(tree, aid, logical_pos)
+                    {
+                        if let Some(sv) = tree.get_mut(aid).and_then(|c| c.scroll_view.as_mut()) {
+                            sv.is_touch_dragging = true;
+                            sv.inertia_active = false;
+                            sv.velocity = 0.0;
+                            sv.touch_drag_target_delta = 0.0;
+                            sv.total_drag_distance = 0.0;
+                            sv.last_pointer_pos = logical_pos;
+                        }
+                        input_state.active_scroll = Some(aid);
+                        break;
+                    }
+                    anc = tree.get(aid).and_then(|c| c.parent);
+                }
+            }
+
             trigger_control_sound(tree, id, Some("button.menu_select"), frame, now_s, sound_recorder);
 
             let path = tree.get_path(id);
@@ -2119,7 +2205,9 @@ pub fn handle_pointer_down(
     if let Some(old_edit) = prev_edit {
         if !hit_same_edit && input_state.selected_text_edit == Some(old_edit) {
             set_text_edit_selected(tree, old_edit, false);
-            input_state.selected_text_edit = None;
+            if tree.get(old_edit).is_none_or(|c| !c.selected) {
+                input_state.selected_text_edit = None;
+            }
         }
     }
 
@@ -2144,7 +2232,7 @@ pub fn handle_pointer_down(
 pub fn handle_pointer_up(
     tree: &mut VisualTree,
     input_state: &mut ScreenInputState,
-    _input_mode: InputMode,
+    input_mode: InputMode,
     screen_id: &str,
     logical_pos: [f32; 2],
     button: i32,
@@ -2154,13 +2242,35 @@ pub fn handle_pointer_up(
     input_state.pointer_logical = logical_pos;
     input_state.pointer_down = false;
 
-    // 1. Finish active slider drag
+    // 1. Finish active slider drag (`0x6f450ec`: commit iff `mHovered || mDragLocked`!)
     if let Some(sid) = input_state.active_slider.take() {
-        if let Some(s) = tree.get_mut(sid).and_then(|c| c.slider.as_mut()) {
-            s.dragging = false;
-            s.drag_locked = false;
+        let should_commit = tree
+            .get(sid)
+            .and_then(|c| c.slider.as_ref())
+            .is_some_and(|s| s.hovered || s.drag_locked);
+        let still_hovered = input_mode == InputMode::Mouse
+            && point_in_control(tree, sid, logical_pos)
+            && passes_clipping_ancestor(tree, sid, logical_pos);
+        if let Some(c) = tree.get_mut(sid) {
+            c.hovered = still_hovered;
+            if let Some(s) = c.slider.as_mut() {
+                s.dragging = false;
+                s.drag_locked = false;
+                s.hovered = still_hovered;
+            }
         }
-        update_slider_from_pointer(tree, sid, logical_pos, screen_id, true, events);
+        if still_hovered {
+            if !input_state.hovered_controls.contains(&sid) {
+                input_state.hovered_controls.push(sid);
+            }
+        } else {
+            input_state.hovered_controls.retain(|&id| id != sid);
+        }
+        if should_commit {
+            update_slider_from_pointer(tree, sid, logical_pos, screen_id, true, events);
+        } else {
+            sync_slider_visuals(tree, sid);
+        }
     }
 
     // 2. Finish active scroll view drag (5.0px click suppression rule `0x6f3f138`!)
@@ -2179,28 +2289,38 @@ pub fn handle_pointer_up(
         }
     }
 
-    // 3. Finish active pressed button
+    // 3. Finish active pressed button (`0x6fc4e60`: restore hover on PC mode, clear on Touch mode!)
     if let Some(btn_id) = input_state.pressed_button.take() {
         if let Some(ic) = tree.get_mut(btn_id).and_then(|c| c.input.as_mut()) {
             let _ = ic.check_double_press(button, false, now_s, logical_pos);
         }
-        let inside = !suppress_button_click
-            && point_in_control(tree, btn_id, logical_pos)
+        let pointer_in_btn = point_in_control(tree, btn_id, logical_pos)
             && passes_clipping_ancestor(tree, btn_id, logical_pos);
-        if let Some(b) = tree.get_mut(btn_id).and_then(|c| c.button.as_mut()) {
-            b.pressed = false;
-            b.pointer_inside_while_pressed = false;
-        }
-        if let Some(g) = tree.get_mut(btn_id).and_then(|c| c.gesture.as_mut()) {
-            g.tracking = false;
-        }
+        let inside = !suppress_button_click && pointer_in_btn;
+        let still_hovered = input_mode == InputMode::Mouse && pointer_in_btn;
         if let Some(c) = tree.get_mut(btn_id) {
+            c.hovered = still_hovered;
+            if let Some(b) = c.button.as_mut() {
+                b.pressed = false;
+                b.pointer_inside_while_pressed = false;
+                b.hovered = still_hovered && b.allow_hover_style;
+            }
+            if let Some(g) = c.gesture.as_mut() {
+                g.tracking = false;
+            }
             c.property_bag
                 .insert("#gesture_mouse_delta_x".to_string(), json!(0.0));
             c.property_bag
                 .insert("#gesture_mouse_delta_y".to_string(), json!(0.0));
             c.property_bag
                 .insert("#gesture_delta_source".to_string(), json!(1));
+        }
+        if still_hovered {
+            if !input_state.hovered_controls.contains(&btn_id) {
+                input_state.hovered_controls.push(btn_id);
+            }
+        } else {
+            input_state.hovered_controls.retain(|&id| id != btn_id);
         }
         sync_button_visuals(tree, btn_id);
 
@@ -2228,8 +2348,16 @@ pub fn handle_wheel(tree: &mut VisualTree, logical_pos: [f32; 2], delta_y: f32) 
     let hit_order = collect_hit_order(tree);
     for id in hit_order {
         let sv_info = tree.get(id).and_then(|c| {
+            if !(c.enabled_self && c.enabled_tree) {
+                return None;
+            }
             let sv = c.scroll_view.as_ref()?;
-            Some((sv.can_scroll, sv.always_handle_scrolling, sv.scroll_speed, sv.scroll_pos))
+            Some((
+                sv.can_scroll,
+                sv.always_handle_scrolling,
+                sv.scroll_speed,
+                sv.scroll_pos,
+            ))
         });
         let Some((can_scroll, always_handle, speed, cur_pos)) = sv_info else {
             continue;
@@ -2237,12 +2365,201 @@ pub fn handle_wheel(tree: &mut VisualTree, logical_pos: [f32; 2], delta_y: f32) 
         if !can_scroll {
             continue;
         }
-        if always_handle || point_in_control(tree, id, logical_pos) {
+        if always_handle
+            || (point_in_control(tree, id, logical_pos)
+                && passes_clipping_ancestor(tree, id, logical_pos))
+        {
             let next_pos = cur_pos - delta_y * speed;
             set_scroll_pos_internal(tree, id, next_pos);
             break;
         }
     }
+}
+
+/// Result of [`hit_test_control`] mirroring the exact `collect_hit_order` + `point_in_control` +
+/// `passes_clipping_ancestor` dispatch loop of [`handle_pointer_down`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HitTestResult {
+    pub path: String,
+    pub kind: String,
+    pub rect: [f32; 4],
+    pub enabled: bool,
+    pub swallow: bool,
+    pub layer: i32,
+    pub all_hits: Vec<String>,
+}
+
+/// Clear all active hover visuals on a screen (e.g. `InputModeChanged` to Touch, `0x6fc4e60`).
+pub fn clear_all_hover_states(tree: &mut VisualTree, input_state: &mut ScreenInputState) {
+    let prev = std::mem::take(&mut input_state.hovered_controls);
+    for id in prev {
+        let (is_btn, is_toggle, is_slider, is_edit) = match tree.get_mut(id) {
+            Some(c) => {
+                c.hovered = false;
+                if let Some(b) = &mut c.button {
+                    b.hovered = false;
+                }
+                if let Some(t) = &mut c.toggle {
+                    t.hovered = false;
+                }
+                if let Some(s) = &mut c.slider {
+                    s.hovered = false;
+                }
+                if let Some(te) = &mut c.text_edit {
+                    te.hovered = false;
+                }
+                (
+                    c.button.is_some(),
+                    c.toggle.is_some(),
+                    c.slider.is_some(),
+                    c.text_edit.is_some(),
+                )
+            }
+            None => continue,
+        };
+        if is_btn {
+            sync_button_visuals(tree, id);
+        }
+        if is_toggle {
+            sync_toggle_visuals(tree, id);
+        }
+        if is_slider {
+            sync_slider_visuals(tree, id);
+        }
+        if is_edit {
+            let sel = tree.get(id).is_some_and(|x| x.selected);
+            if !sel {
+                set_text_edit_selected(tree, id, false);
+            }
+        }
+    }
+}
+
+/// Pure hit-test query matching [`handle_pointer_down`] (`collect_hit_order` + `point_in_control`
+/// + `passes_clipping_ancestor`). Returns the FIRST blocking/interactive hit along with `all_hits`
+/// in top-to-bottom order, or `None` if nothing interactive/swallowing was hit.
+pub fn hit_test_control(
+    tree: &mut VisualTree,
+    input_mode: InputMode,
+    logical_pos: [f32; 2],
+) -> Option<HitTestResult> {
+    let hit_order = collect_hit_order_with_layers(tree);
+    let mut first: Option<(String, String, [f32; 4], bool, bool, i32)> = None;
+    let mut all_hits: Vec<String> = Vec::new();
+
+    for (id, eff_layer) in hit_order {
+        if !point_in_control(tree, id, logical_pos)
+            || !passes_clipping_ancestor(tree, id, logical_pos)
+        {
+            continue;
+        }
+
+        let (
+            enabled,
+            has_btn,
+            has_toggle,
+            has_dropdown,
+            has_slider,
+            has_edit,
+            has_scroll,
+            can_scroll,
+            scroll_gesture,
+            is_swallow,
+            btn_consume,
+            ctype,
+            size,
+        ) = {
+            let Some(c) = tree.get(id) else { continue };
+            (
+                c.enabled_self && c.enabled_tree,
+                c.button.is_some(),
+                c.toggle.is_some(),
+                c.dropdown.is_some(),
+                c.slider.is_some(),
+                c.text_edit.is_some(),
+                c.scroll_view.is_some(),
+                c.scroll_view.as_ref().is_some_and(|sv| sv.can_scroll),
+                c.scroll_view
+                    .as_ref()
+                    .is_some_and(|sv| sv.touch_mode || sv.gesture_control_enabled),
+                c.input.as_ref().is_some_and(|ic| ic.is_swallow),
+                c.button.as_ref().is_none_or(|b| b.consume_event),
+                c.control_type.clone(),
+                c.size,
+            )
+        };
+
+        let mut hit_kind: Option<String> = None;
+        let mut swallow = is_swallow;
+
+        if has_scroll {
+            let (_, _, track_id, box_id, _) = resolve_scroll_parts(tree, id);
+            let hit_thumb = box_id.is_some_and(|b| point_in_control(tree, b, logical_pos));
+            let hit_track = track_id.is_some_and(|t| point_in_control(tree, t, logical_pos));
+            if enabled && can_scroll && (hit_thumb || hit_track) {
+                hit_kind = Some("scroll_view".to_string());
+                swallow = true;
+            } else if is_swallow {
+                hit_kind = Some("scroll_view".to_string());
+                swallow = true;
+            } else if enabled
+                && can_scroll
+                && (input_mode == InputMode::Touch || scroll_gesture)
+            {
+                hit_kind = Some("scroll_view".to_string());
+                swallow = false;
+            }
+        }
+
+        if hit_kind.is_none() {
+            if has_slider {
+                hit_kind = Some("slider".to_string());
+                swallow = true;
+            } else if has_edit {
+                hit_kind = Some("edit_box".to_string());
+                swallow = true;
+            } else if has_toggle {
+                hit_kind = Some(if has_dropdown {
+                    "dropdown".to_string()
+                } else {
+                    "toggle".to_string()
+                });
+                swallow = true;
+            } else if has_btn {
+                hit_kind = Some("button".to_string());
+                swallow = !enabled || btn_consume || is_swallow;
+            } else if is_swallow {
+                hit_kind = Some(ctype);
+                swallow = true;
+            }
+        }
+
+        if let Some(kind) = hit_kind {
+            let path = tree.get_path(id);
+            if first.is_none() {
+                let gpos = tree.calculate_global_position(id);
+                first = Some((
+                    path.clone(),
+                    kind,
+                    [gpos[0], gpos[1], size[0], size[1]],
+                    enabled,
+                    swallow,
+                    eff_layer,
+                ));
+            }
+            all_hits.push(path);
+        }
+    }
+
+    first.map(|(path, kind, rect, enabled, swallow, layer)| HitTestResult {
+        path,
+        kind,
+        rect,
+        enabled,
+        swallow,
+        layer,
+        all_hits,
+    })
 }
 
 /// Inject keyboard event (`key_code`, `is_down`, optional `text`) for TextEdit & Focus navigation.

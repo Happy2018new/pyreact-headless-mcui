@@ -46,6 +46,6 @@ pub use rasterizer::{
     PixelHitKind,
 };
 pub use texture::{
-    apply_sprite_material_tint, rgb_to_grayscale_luma, TextureId, TextureImage, TextureStore,
-    WrapMode, GRAYSCALE_WEIGHTS,
+    apply_sprite_material_tint, normalize_texture_key, rgb_to_grayscale_luma,
+    ColdTextureAuditState, TextureId, TextureImage, TextureStore, WrapMode, GRAYSCALE_WEIGHTS,
 };

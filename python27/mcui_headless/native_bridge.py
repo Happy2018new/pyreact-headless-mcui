@@ -18,6 +18,7 @@ Implements the complete C ABI and JSON-RPC protocol documented in
 
 import ctypes
 import os
+import struct
 import sys
 
 from .compat import (
@@ -27,6 +28,42 @@ from .compat import (
     to_py2_native,
     to_utf8_str,
 )
+
+
+# Binary MUDL v2 wire format constants
+MUDL_MAGIC = "MUDL"
+MUDL_VERSION = 2
+MUDL_HEADER_BYTES = 28
+MUDL_QUAD_BYTES = 48
+
+TEX_ID_WHITE = 0
+TEX_ID_GLYPH_ATLAS = 1
+TEX_ID_STATIC_ATLAS = 2
+TEX_ID_STATIC_BASE = 3
+
+
+def parse_mudl_header(buf):
+    """Unpack a 28-byte little-endian ``MUDL`` v2 header (``<4sIIIIII``).
+
+    Returns ``{"magic", "version", "fb_w", "fb_h", "quad_count",
+    "glyph_atlas_gen", "static_atlas_gen"}`` or ``None`` if invalid.
+    """
+    if not buf or len(buf) < MUDL_HEADER_BYTES:
+        return None
+    magic, version, fb_w, fb_h, quad_count, glyph_atlas_gen, static_atlas_gen = (
+        struct.unpack("<4sIIIIII", buf[:MUDL_HEADER_BYTES])
+    )
+    if magic != MUDL_MAGIC or version != MUDL_VERSION:
+        return None
+    return {
+        "magic": magic,
+        "version": int(version),
+        "fb_w": int(fb_w),
+        "fb_h": int(fb_h),
+        "quad_count": int(quad_count),
+        "glyph_atlas_gen": int(glyph_atlas_gen),
+        "static_atlas_gen": int(static_atlas_gen),
+    }
 
 
 class NativeEngineError(RuntimeError):
@@ -111,6 +148,9 @@ class NativeBridge(object):
         self._handle = None
         self._closed = False
         self._viewport_gen = 0
+        self._state_gen = 0
+        self._binding_gen = 0
+        self._last_mudl_header = None
 
         # C ABI function handles
         self._fn_version = None
@@ -118,6 +158,8 @@ class NativeBridge(object):
         self._fn_engine_new = None
         self._fn_engine_free = None
         self._fn_engine_call = None
+        self._fn_prewarm_textures = None
+        self._fn_resize = None
 
         # Fast hot-path typed helpers
         self._type_buf = ctypes.create_string_buffer(64)
@@ -238,6 +280,12 @@ class NativeBridge(object):
         # exact raw pointer to pass back to mcui_free_string without leaking!
         self._fn_engine_call = _bind_optional(
             dll, "mcui_engine_call", [c_void_p, c_char_p], c_void_p
+        )
+        self._fn_prewarm_textures = _bind_optional(
+            dll, "mcui_prewarm_textures", [c_void_p, c_char_p], c_int32
+        )
+        self._fn_resize = _bind_optional(
+            dll, "mcui_resize", [c_void_p, c_uint32, c_uint32, c_float], c_int32
         )
 
         # Optional fast hot-path typed helpers (zero-JSON direct C ABI)
@@ -700,6 +748,9 @@ class NativeBridge(object):
     def create_engine(self, config=None):
         """Create a native engine handle via ``mcui_engine_new``."""
         self._viewport_gen += 1
+        self._state_gen += 1
+        self._binding_gen += 1
+        self._last_mudl_header = None
         if self._transport is not None:
             if config is not None and hasattr(self._transport, "configure"):
                 self._transport.configure(to_py2_native(config))
@@ -718,6 +769,8 @@ class NativeBridge(object):
         self._handle = handle
         self._closed = False
         self._viewport_gen += 1
+        self._state_gen += 1
+        self._binding_gen += 1
         return True
 
     def close(self):
@@ -726,6 +779,9 @@ class NativeBridge(object):
             return
         self._closed = True
         self._viewport_gen += 1
+        self._state_gen += 1
+        self._binding_gen += 1
+        self._last_mudl_header = None
         if self._transport is not None:
             if hasattr(self._transport, "close"):
                 try:
@@ -763,8 +819,21 @@ class NativeBridge(object):
         Raises ``NativeEngineError`` if the engine returns ``{"ok": false}``.
         """
         op_name = to_utf8_str(op)
-        if op_name == "set_viewport":
+        if op_name in ("set_viewport", "resize"):
             self._viewport_gen += 1
+            self._state_gen += 1
+        elif op_name in ("set_global_bindings", "set_screen_bindings", "set_bindings"):
+            self._state_gen += 1
+            self._binding_gen += 1
+        elif op_name in (
+            "tick",
+            "inject_pointer_move",
+            "inject_pointer_down",
+            "inject_pointer_up",
+            "inject_wheel",
+            "inject_key",
+        ):
+            self._state_gen += 1
         req = {}
         for k, v in kwargs.iteritems():
             req[to_utf8_str(k)] = v
@@ -1991,18 +2060,103 @@ class NativeBridge(object):
             ),
         }
 
+    @property
+    def last_mudl_header(self):
+        return dict(self._last_mudl_header) if self._last_mudl_header is not None else None
+
+    @property
+    def last_quad_count(self):
+        if self._last_mudl_header is None:
+            return 0
+        return self._last_mudl_header["quad_count"]
+
+    @property
+    def last_glyph_atlas_gen(self):
+        if self._last_mudl_header is None:
+            return 0
+        return self._last_mudl_header["glyph_atlas_gen"]
+
+    @property
+    def last_static_atlas_gen(self):
+        if self._last_mudl_header is None:
+            return 0
+        return self._last_mudl_header["static_atlas_gen"]
+
+    def prewarm_textures(self, dirs=None):
+        """Parallel-decode `.png` files under ``dirs`` into Rust ``TextureStore`` using ``rayon``.
+
+        Pass ``dirs=None`` to scan default UI texture directories.
+        Returns the count of newly decoded textures.
+        """
+        norm_dirs = None if dirs is None else [to_utf8_str(d) for d in dirs]
+        if self._transport is not None:
+            res = self.call("prewarm_textures", dirs=norm_dirs or [])
+            return int(res) if res is not None else 0
+        if self._closed or not self._handle:
+            raise NativeEngineError(
+                "Engine handle is not initialized or already closed",
+                op="prewarm_textures",
+            )
+        if self._fn_prewarm_textures is not None:
+            payload = None if norm_dirs is None else to_json_utf8(norm_dirs)
+            rc = int(self._fn_prewarm_textures(self._handle, payload))
+            if rc < 0:
+                raise NativeEngineError(
+                    "mcui_prewarm_textures failed (rc=%d)" % rc,
+                    op="prewarm_textures",
+                )
+            return rc
+        res = self.call("prewarm_textures", dirs=norm_dirs or [])
+        return int(res) if res is not None else 0
+
+    def resize(self, phys_w, phys_h, gui_scale=None):
+        """Resize the viewport in-place without destroying textures, fonts, or atlases."""
+        pw = int(phys_w)
+        ph = int(phys_h)
+        gs = float(gui_scale) if gui_scale is not None else 0.0
+        self._viewport_gen += 1
+        self._state_gen += 1
+        if self._transport is not None:
+            kwargs = {"phys_width": pw, "phys_height": ph}
+            if gui_scale is not None:
+                kwargs["gui_scale"] = gs
+            self.call("set_viewport", **kwargs)
+            return True
+        if self._closed or not self._handle:
+            raise NativeEngineError(
+                "Engine handle is not initialized or already closed",
+                op="resize",
+            )
+        if self._fn_resize is not None:
+            rc = int(self._fn_resize(self._handle, pw, ph, gs))
+            if rc != 1:
+                raise NativeEngineError(
+                    "mcui_resize failed (phys=%dx%d, gui_scale=%r)" % (pw, ph, gui_scale),
+                    op="resize",
+                )
+            return True
+        kwargs = {"phys_width": pw, "phys_height": ph}
+        if gui_scale is not None:
+            kwargs["gui_scale"] = gs
+        self.call("set_viewport", **kwargs)
+        return True
+
     def export_display_list(self, draw_placeholders=False, no_text=False):
-        """Export the current visible screen stack as binary ``MUDL`` v1 ``bytes``.
+        """Export the current visible screen stack as binary ``MUDL`` v2 ``bytes``.
 
         Uses a preallocated reusable ``ctypes`` buffer so steady-state frames
         complete in a single C ABI call with zero buffer reallocation churn.
+        Also updates ``last_quad_count``, ``last_glyph_atlas_gen``, and
+        ``last_static_atlas_gen`` from the 28-byte ``MUDL`` v2 header.
         """
         if self._transport is not None:
-            return self.call(
+            data = self.call(
                 "export_display_list",
                 draw_placeholders=bool(draw_placeholders),
                 no_text=bool(no_text),
             )
+            self._last_mudl_header = parse_mudl_header(data) if isinstance(data, str) else None
+            return data
 
         if self._closed or not self._handle:
             raise NativeEngineError(
@@ -2071,15 +2225,36 @@ class NativeBridge(object):
 
         length = int(out_len.value)
         if length <= 0:
+            self._last_mudl_header = None
             return ""
-        return ctypes.string_at(self._mudl_buf, length)
+        buf = ctypes.string_at(self._mudl_buf, length)
+        self._last_mudl_header = parse_mudl_header(buf)
+        return buf
+
+    def export_display_list_info(self, draw_placeholders=False, no_text=False):
+        """Export binary ``MUDL`` v2 buffer along with parsed header fields
+        (``quad_count``, ``glyph_atlas_gen``, ``static_atlas_gen``, ``fb_w``, ``fb_h``)."""
+        buf = self.export_display_list(
+            draw_placeholders=draw_placeholders, no_text=no_text
+        )
+        hdr = self._last_mudl_header or parse_mudl_header(buf) or {}
+        return {
+            "buf": buf,
+            "version": hdr.get("version", MUDL_VERSION),
+            "fb_w": hdr.get("fb_w", 0),
+            "fb_h": hdr.get("fb_h", 0),
+            "quad_count": hdr.get("quad_count", 0),
+            "glyph_atlas_gen": hdr.get("glyph_atlas_gen", 0),
+            "static_atlas_gen": hdr.get("static_atlas_gen", 0),
+        }
 
     def get_texture_rgba(self, tex_id):
         """Fetch ``(width, height, gen, rgba_bytes)`` for ``tex_id``, or ``None``.
 
         - ``tex_id == 0``: static 1x1 white RGBA8
         - ``tex_id == 1``: dynamic RGBA8 glyph atlas
-        - ``tex_id >= 2``: static loaded texture
+        - ``tex_id == 2``: dynamic RGBA8 static small-texture / movable-type atlas
+        - ``tex_id >= 3``: large/repeating static loaded texture
         """
         tid = int(tex_id)
         if tid < 0:

@@ -80,6 +80,27 @@ class ScreenNode(object):
         self._max_size_cache = {}
         self._min_size_cache = {}
         self._stack_orientation_cache = {}
+        # Per-control redundant-FFI short-circuit & read caches (keyed by normalized path).
+        self._pos_cache = {}  # path -> ((fx, fy), geom_seq)
+        self._pos_written = {}  # path -> ((fx, fy), geom_seq)
+        self._size_cache = {}  # path -> ((fw, fh), geom_seq)
+        self._size_written = {}  # path -> ((fw, fh, resize_children), geom_seq)
+        self._size_locked = set()  # paths where SetSize(..., False) locked size in Rust
+        self._geom_seq = 0
+        self._ancestor_geom_seq = {}  # path -> geom_seq (O(depth) descendant invalidation)
+        self._vis_cache = {}  # path -> bool
+        self._alpha_cache = {}  # path -> float
+        self._layer_cache = {}  # path -> int
+        self._sprite_cache = {}  # path -> str
+        self._sprite_color_cache = {}  # path -> (r, g, b)
+        self._adaption_cache = {}  # path -> (mode, nine_slice_tuple_or_None)
+        # Path-tree index for O(1) new-Clone skip and O(subtree_size) cache purge.
+        self._tracked_paths = set()  # all paths in any cache or with tracked descendants
+        self._children_by_parent = {}  # parent_path -> set(direct_child_paths)
+        self._button_cb_kinds = {}  # path -> set(kind)
+        self._anim_cb_names = {}  # path -> set(anim_name)
+        self._last_bridge_gen = getattr(self._bridge, "_state_gen", 0)
+        self._last_binding_gen = getattr(self._bridge, "_binding_gen", 0)
         self._removed = False
 
         self._scan_static_view_binders()
@@ -130,6 +151,7 @@ class ScreenNode(object):
             return None
         ctrl = BaseUIControl(self, norm)
         self._control_cache[norm] = ctrl
+        self._track_path(norm)
         return ctrl
 
     def Clone(self, templatePath, parentPath, newName, syncRefresh=True,
@@ -147,15 +169,13 @@ class ScreenNode(object):
             bool(forceUpdate),
         )
         if ok:
+            self._invalidate_geometry_caches()
             target_path = (
                 "/" + name_str
                 if norm_parent == "/"
                 else norm_parent + "/" + name_str
             )
-            if (
-                target_path in self._control_cache
-                or target_path in self._control_type_cache
-            ):
+            if target_path in self._tracked_paths:
                 self._purge_subtree_caches(target_path)
         return ok
 
@@ -166,64 +186,196 @@ class ScreenNode(object):
             path = control.GetPath()
         else:
             path = normalize_control_path(control)
+        self._invalidate_geometry_caches()
         self._purge_subtree_caches(path)
         return self._bridge.remove_control(self._screen_id, path)
 
+    # ---- FFI Cache Coherence & Invalidation ----
+
+    def _sync_bridge_gen(self):
+        """Detect engine-level mutations (tick/input/resize/bindings) in O(1)."""
+        bridge = self._bridge
+        if bridge is None:
+            return
+        bg = getattr(bridge, "_state_gen", 0)
+        bind_g = getattr(bridge, "_binding_gen", 0)
+        if self._last_bridge_gen != bg or self._last_binding_gen != bind_g:
+            bind_changed = self._last_binding_gen != bind_g
+            self._last_bridge_gen = bg
+            self._last_binding_gen = bind_g
+            self._invalidate_dynamic_caches(include_bindings=bind_changed)
+
+    def _is_geom_entry_valid(self, path, stored_seq):
+        """Return False if any strict ancestor of ``path`` had SetPosition/SetSize after ``stored_seq``."""
+        anc_map = self._ancestor_geom_seq
+        if not anc_map or path == "/":
+            return True
+        idx = path.rfind("/")
+        while idx > 0:
+            anc = path[:idx]
+            aseq = anc_map.get(anc)
+            if aseq is not None and aseq > stored_seq:
+                return False
+            idx = path.rfind("/", 0, idx)
+        root_seq = anc_map.get("/")
+        if root_seq is not None and root_seq > stored_seq:
+            return False
+        return True
+
+    def _bump_ancestor_geom(self, path):
+        self._geom_seq += 1
+        seq = self._geom_seq
+        self._ancestor_geom_seq[path] = seq
+        return seq
+
+    def _invalidate_geometry_caches(self):
+        """Clear cached control positions and sizes (O(1))."""
+        self._pos_cache.clear()
+        self._pos_written.clear()
+        self._size_cache.clear()
+        self._size_written.clear()
+        self._ancestor_geom_seq.clear()
+
+    def _invalidate_dynamic_caches(self, include_bindings=False,
+                                   include_alpha=True):
+        """Clear geometry and visibility caches (plus alpha/sprite/adaption when bindings or ticks change)."""
+        self._invalidate_geometry_caches()
+        self._vis_cache.clear()
+        if include_alpha or include_bindings:
+            self._alpha_cache.clear()
+            self._sprite_color_cache.clear()
+        if include_bindings:
+            self._sprite_cache.clear()
+            self._adaption_cache.clear()
+
+    def _track_path(self, path):
+        """Link ``path`` and any untracked ancestors into ``_children_by_parent`` (amortized O(1))."""
+        tracked = self._tracked_paths
+        if path in tracked:
+            return
+        cbp = self._children_by_parent
+        cur = path
+        while cur not in tracked:
+            tracked.add(cur)
+            if cur == "/":
+                break
+            idx = cur.rfind("/")
+            parent = "/" if idx <= 0 else cur[:idx]
+            children = cbp.get(parent)
+            if children is None:
+                cbp[parent] = set((cur,))
+            else:
+                children.add(cur)
+            cur = parent
+
+    def _collect_subtree_bfs(self, roots):
+        """BFS over ``_children_by_parent`` detaching and returning all nodes in the subtrees."""
+        cbp = self._children_by_parent
+        to_purge = []
+        queue = list(roots)
+        idx = 0
+        while idx < len(queue):
+            cur = queue[idx]
+            idx += 1
+            to_purge.append(cur)
+            children = cbp.pop(cur, None)
+            if children:
+                queue.extend(children)
+        return to_purge
+
+    def _purge_paths(self, paths):
+        """Evict all cached entries for exact paths in ``paths`` (O(len(paths)))."""
+        if not paths:
+            return
+        tracked = self._tracked_paths
+        ctrl_cache = self._control_cache
+        type_cache = self._control_type_cache
+        pos_cache = self._pos_cache
+        pos_written = self._pos_written
+        size_cache = self._size_cache
+        size_written = self._size_written
+        anc_geom = self._ancestor_geom_seq
+        vis_cache = self._vis_cache
+        alpha_cache = self._alpha_cache
+        layer_cache = self._layer_cache
+        sprite_cache = self._sprite_cache
+        sprite_color_cache = self._sprite_color_cache
+        adapt_cache = self._adaption_cache
+        size_locked = self._size_locked
+        max_cache = self._max_size_cache
+        min_cache = self._min_size_cache
+        orient_cache = self._stack_orientation_cache
+        full_size = self._full_size_cache
+        full_pos = self._full_pos_cache
+        btn_cbs = self._button_callbacks
+        btn_kinds = self._button_cb_kinds
+        anim_cbs = self._anim_callbacks
+        anim_names = self._anim_cb_names
+
+        for p in paths:
+            tracked.discard(p)
+            ctrl_cache.pop(p, None)
+            type_cache.pop(p, None)
+            pos_cache.pop(p, None)
+            pos_written.pop(p, None)
+            size_cache.pop(p, None)
+            size_written.pop(p, None)
+            anc_geom.pop(p, None)
+            vis_cache.pop(p, None)
+            alpha_cache.pop(p, None)
+            layer_cache.pop(p, None)
+            sprite_cache.pop(p, None)
+            sprite_color_cache.pop(p, None)
+            adapt_cache.pop(p, None)
+            size_locked.discard(p)
+            max_cache.pop(p, None)
+            min_cache.pop(p, None)
+            orient_cache.pop(p, None)
+            if full_size:
+                full_size.pop((p, "x"), None)
+                full_size.pop((p, "y"), None)
+            if full_pos:
+                full_pos.pop((p, "x"), None)
+                full_pos.pop((p, "y"), None)
+            kinds = btn_kinds.pop(p, None)
+            if kinds:
+                for k in kinds:
+                    btn_cbs.pop((p, k), None)
+            anames = anim_names.pop(p, None)
+            if anames:
+                for a in anames:
+                    anim_cbs.pop((p, a), None)
+
     def _purge_subtree_caches(self, root_path):
-        prefix = root_path + "/"
-        for cache in (self._control_cache, self._control_type_cache):
-            for key in list(cache.keys()):
-                if key == root_path or key.startswith(prefix):
-                    cache.pop(key, None)
-        for key in list(self._button_callbacks.keys()):
-            p = key[0]
-            if p == root_path or p.startswith(prefix):
-                self._button_callbacks.pop(key, None)
-        for key in list(self._anim_callbacks.keys()):
-            p = key[0]
-            if p == root_path or p.startswith(prefix):
-                self._anim_callbacks.pop(key, None)
-        for cache in (self._max_size_cache, self._min_size_cache,
-                      self._stack_orientation_cache):
-            for key in list(cache.keys()):
-                if key == root_path or key.startswith(prefix):
-                    cache.pop(key, None)
-        for cache in (self._full_size_cache, self._full_pos_cache):
-            for key in list(cache.keys()):
-                p = key[0]
-                if p == root_path or p.startswith(prefix):
-                    cache.pop(key, None)
+        """Purge ``root_path`` and all tracked descendants in O(subtree_size)."""
+        if root_path not in self._tracked_paths:
+            return
+        if root_path != "/":
+            slash = root_path.rfind("/")
+            parent = "/" if slash <= 0 else root_path[:slash]
+            siblings = self._children_by_parent.get(parent)
+            if siblings is not None:
+                siblings.discard(root_path)
+                if not siblings:
+                    self._children_by_parent.pop(parent, None)
+        to_purge = self._collect_subtree_bfs((root_path,))
+        self._purge_paths(to_purge)
 
     def _purge_descendant_caches(self, root_path):
-        """Purge cached descendants strictly under ``root_path`` (e.g. after Grid refresh)."""
-        prefix = "/" if root_path == "/" else root_path + "/"
-        for cache in (self._control_cache, self._control_type_cache):
-            for key in list(cache.keys()):
-                if key != root_path and key.startswith(prefix):
-                    cache.pop(key, None)
-        for key in list(self._button_callbacks.keys()):
-            p = key[0]
-            if p != root_path and p.startswith(prefix):
-                self._button_callbacks.pop(key, None)
-        for key in list(self._anim_callbacks.keys()):
-            p = key[0]
-            if p != root_path and p.startswith(prefix):
-                self._anim_callbacks.pop(key, None)
-        for cache in (self._max_size_cache, self._min_size_cache,
-                      self._stack_orientation_cache):
-            for key in list(cache.keys()):
-                if key != root_path and key.startswith(prefix):
-                    cache.pop(key, None)
-        for cache in (self._full_size_cache, self._full_pos_cache):
-            for key in list(cache.keys()):
-                p = key[0]
-                if p != root_path and p.startswith(prefix):
-                    cache.pop(key, None)
+        """Purge cached descendants strictly under ``root_path`` (e.g. after Grid refresh) in O(subtree_size)."""
+        direct_children = self._children_by_parent.pop(root_path, None)
+        if not direct_children:
+            return
+        to_purge = self._collect_subtree_bfs(direct_children)
+        self._purge_paths(to_purge)
 
     def UpdateScreen(self, forceUpdate=True):
         if self._bridge is None:
             return None
         res = self._bridge.update_screen(self._screen_id, bool(forceUpdate))
+        # Rust layout / StackPanel priority / scroll & slider sync may mutate geometry or
+        # visibility, but never mutates alpha/layer/sprite unless bindings or animations ran.
+        self._invalidate_dynamic_caches(include_bindings=False, include_alpha=False)
         if isinstance(res, dict) and res.get("events") and self._context is not None:
             self._context.dispatch_native_events(res["events"])
         return res
@@ -309,24 +461,54 @@ class ScreenNode(object):
 
     def _register_button_callback(self, path, kind, callback):
         norm = normalize_control_path(path)
-        key = (norm, to_utf8_str(kind))
+        k = to_utf8_str(kind)
+        key = (norm, k)
         if callback is None:
             self._button_callbacks.pop(key, None)
+            kinds = self._button_cb_kinds.get(norm)
+            if kinds is not None:
+                kinds.discard(k)
+                if not kinds:
+                    self._button_cb_kinds.pop(norm, None)
         else:
+            self._track_path(norm)
             self._button_callbacks[key] = callback
+            kinds = self._button_cb_kinds.get(norm)
+            if kinds is None:
+                self._button_cb_kinds[norm] = set((k,))
+            else:
+                kinds.add(k)
 
     def _register_anim_callback(self, path, anim_name, callback):
         norm = normalize_control_path(path)
-        key = (norm, to_utf8_str(anim_name))
+        aname = to_utf8_str(anim_name)
+        key = (norm, aname)
         if callback is None:
             self._anim_callbacks.pop(key, None)
+            anames = self._anim_cb_names.get(norm)
+            if anames is not None:
+                anames.discard(aname)
+                if not anames:
+                    self._anim_cb_names.pop(norm, None)
             return False
+        self._track_path(norm)
         self._anim_callbacks[key] = callback
+        anames = self._anim_cb_names.get(norm)
+        if anames is None:
+            self._anim_cb_names[norm] = set((aname,))
+        else:
+            anames.add(aname)
         return True
 
     def _unregister_anim_callback(self, path, anim_name):
         norm = normalize_control_path(path)
-        return self._anim_callbacks.pop((norm, to_utf8_str(anim_name)), None) is not None
+        aname = to_utf8_str(anim_name)
+        anames = self._anim_cb_names.get(norm)
+        if anames is not None:
+            anames.discard(aname)
+            if not anames:
+                self._anim_cb_names.pop(norm, None)
+        return self._anim_callbacks.pop((norm, aname), None) is not None
 
     def _is_anim_callback_registered(self, path, anim_name):
         norm = normalize_control_path(path)
@@ -437,10 +619,17 @@ class ScreenNode(object):
         self._control_cache.clear()
         self._control_type_cache.clear()
         self._button_callbacks.clear()
+        self._button_cb_kinds.clear()
         self._anim_callbacks.clear()
+        self._anim_cb_names.clear()
         del self._view_binders[:]
         self._full_size_cache.clear()
         self._full_pos_cache.clear()
         self._max_size_cache.clear()
         self._min_size_cache.clear()
         self._stack_orientation_cache.clear()
+        self._invalidate_dynamic_caches(include_bindings=True)
+        self._size_locked.clear()
+        self._layer_cache.clear()
+        self._tracked_paths.clear()
+        self._children_by_parent.clear()

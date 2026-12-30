@@ -62,6 +62,8 @@ class BaseUIControl(object):
         self._path = normalize_control_path(path)
         self.FullPath = self._path
         self._cached_type_name = None
+        if self._path not in screen_node._tracked_paths:
+            screen_node._track_path(self._path)
 
     def __repr__(self):
         return "<%s screen=%r path=%r>" % (
@@ -136,38 +138,98 @@ class BaseUIControl(object):
     # ---- Visibility & layer (all ModSDK arities) ----
 
     def SetVisible(self, visible, forceUpdate=True):
-        return self._bridge.set_visible(
-            self._screen_id, self._path, bool(visible), bool(forceUpdate)
-        )
+        scr = self._screen
+        scr._sync_bridge_gen()
+        path = self._path
+        vis = bool(visible)
+        if scr._vis_cache.get(path) is vis:
+            return True
+        fu = bool(forceUpdate)
+        ok = self._bridge.set_visible(self._screen_id, path, vis, fu)
+        if ok:
+            if fu:
+                scr._invalidate_dynamic_caches(include_bindings=False, include_alpha=False)
+            scr._vis_cache[path] = vis
+        return ok
 
     def GetVisible(self):
-        return self._bridge.get_visible(self._screen_id, self._path)
+        scr = self._screen
+        scr._sync_bridge_gen()
+        path = self._path
+        cached = scr._vis_cache.get(path)
+        if cached is not None:
+            return cached
+        val = bool(self._bridge.get_visible(self._screen_id, path))
+        scr._vis_cache[path] = val
+        return val
 
     def SetLayer(self, layer, syncRefresh=True, forceUpdate=False):
-        return self._bridge.set_layer(
-            self._screen_id,
-            self._path,
-            int(layer),
-            bool(syncRefresh),
-            bool(forceUpdate),
-        )
+        scr = self._screen
+        scr._sync_bridge_gen()
+        path = self._path
+        li = int(layer)
+        if scr._layer_cache.get(path) == li:
+            return True
+        sr = bool(syncRefresh)
+        fu = bool(forceUpdate)
+        ok = self._bridge.set_layer(self._screen_id, path, li, sr, fu)
+        if ok:
+            if sr or fu:
+                scr._invalidate_dynamic_caches(include_bindings=False, include_alpha=False)
+            scr._layer_cache[path] = li
+        return ok
 
     def GetLayer(self):
-        return self._bridge.get_layer(self._screen_id, self._path)
+        scr = self._screen
+        scr._sync_bridge_gen()
+        path = self._path
+        cached = scr._layer_cache.get(path)
+        if cached is not None:
+            return cached
+        val = int(self._bridge.get_layer(self._screen_id, path))
+        scr._layer_cache[path] = val
+        return val
 
     # ---- Geometry & layout ----
 
     def SetSize(self, size, resizeChildren=True):
-        return self._bridge.set_size(
-            self._screen_id,
-            self._path,
-            float(size[0]),
-            float(size[1]),
-            bool(resizeChildren),
-        )
+        scr = self._screen
+        scr._sync_bridge_gen()
+        path = self._path
+        fw = float(size[0])
+        fh = float(size[1])
+        rc = bool(resizeChildren)
+        wkey = (fw, fh, rc)
+        cached = scr._size_written.get(path)
+        if (
+            cached is not None
+            and cached[0] == wkey
+            and scr._is_geom_entry_valid(path, cached[1])
+        ):
+            return True
+        ok = self._bridge.set_size(self._screen_id, path, fw, fh, rc)
+        if ok:
+            seq = scr._bump_ancestor_geom(path)
+            scr._size_written[path] = (wkey, seq)
+            if not rc:
+                scr._size_locked.add(path)
+                scr._size_cache[path] = ((fw, fh), seq)
+            elif path in scr._size_locked:
+                scr._size_cache.pop(path, None)
+            else:
+                scr._size_cache[path] = ((fw, fh), seq)
+        return ok
 
     def GetSize(self):
-        return self._bridge.get_size(self._screen_id, self._path)
+        scr = self._screen
+        scr._sync_bridge_gen()
+        path = self._path
+        cached = scr._size_cache.get(path)
+        if cached is not None and scr._is_geom_entry_valid(path, cached[1]):
+            return cached[0]
+        val = self._bridge.get_size(self._screen_id, path)
+        scr._size_cache[path] = (val, scr._geom_seq)
+        return val
 
     def SetFullSize(self, axis, paramDict, relativeValue=None,
                     absoluteValue=None):
@@ -188,6 +250,7 @@ class BaseUIControl(object):
             "relativeValue": rel,
             "absoluteValue": abs_val,
         }
+        self._screen._invalidate_geometry_caches()
         return self._bridge.set_full_size(
             self._screen_id,
             self._path,
@@ -216,6 +279,7 @@ class BaseUIControl(object):
         fw = float(size[0])
         fh = float(size[1])
         self._screen._max_size_cache[self._path] = (fw, fh)
+        self._screen._invalidate_geometry_caches()
         return self._bridge.set_max_size(self._screen_id, self._path, fw, fh)
 
     def GetMaxSize(self):
@@ -225,18 +289,41 @@ class BaseUIControl(object):
         fw = float(size[0])
         fh = float(size[1])
         self._screen._min_size_cache[self._path] = (fw, fh)
+        self._screen._invalidate_geometry_caches()
         return self._bridge.set_min_size(self._screen_id, self._path, fw, fh)
 
     def GetMinSize(self):
         return self._screen._min_size_cache.get(self._path, (0.0, 0.0))
 
     def SetPosition(self, pos):
-        return self._bridge.set_position(
-            self._screen_id, self._path, float(pos[0]), float(pos[1])
-        )
+        scr = self._screen
+        scr._sync_bridge_gen()
+        path = self._path
+        val = (float(pos[0]), float(pos[1]))
+        cached = scr._pos_written.get(path)
+        if (
+            cached is not None
+            and cached[0] == val
+            and scr._is_geom_entry_valid(path, cached[1])
+        ):
+            return True
+        ok = self._bridge.set_position(self._screen_id, path, val[0], val[1])
+        if ok:
+            seq = scr._bump_ancestor_geom(path)
+            scr._pos_cache[path] = (val, seq)
+            scr._pos_written[path] = (val, seq)
+        return ok
 
     def GetPosition(self):
-        return self._bridge.get_position(self._screen_id, self._path)
+        scr = self._screen
+        scr._sync_bridge_gen()
+        path = self._path
+        cached = scr._pos_cache.get(path)
+        if cached is not None and scr._is_geom_entry_valid(path, cached[1]):
+            return cached[0]
+        val = self._bridge.get_position(self._screen_id, path)
+        scr._pos_cache[path] = (val, scr._geom_seq)
+        return val
 
     def SetFullPosition(self, axis, paramDict, relativeValue=None,
                         absoluteValue=None):
@@ -254,6 +341,7 @@ class BaseUIControl(object):
             "relativeValue": rel,
             "absoluteValue": abs_val,
         }
+        self._screen._invalidate_geometry_caches()
         return self._bridge.set_full_position(
             self._screen_id, self._path, axis_str, follow_type, rel, abs_val
         )
@@ -275,11 +363,13 @@ class BaseUIControl(object):
         return self._bridge.get_global_position(self._screen_id, self._path)
 
     def SetAnchorFrom(self, anchor):
+        self._screen._invalidate_geometry_caches()
         return self._bridge.set_anchor_from(
             self._screen_id, self._path, to_utf8_str(anchor)
         )
 
     def SetAnchorTo(self, anchor):
+        self._screen._invalidate_geometry_caches()
         return self._bridge.set_anchor_to(
             self._screen_id, self._path, to_utf8_str(anchor)
         )
@@ -297,14 +387,31 @@ class BaseUIControl(object):
         )
 
     def SetAlpha(self, alpha):
-        return self._bridge.set_alpha(
-            self._screen_id, self._path, float(alpha)
-        )
+        scr = self._screen
+        scr._sync_bridge_gen()
+        path = self._path
+        fa = float(alpha)
+        if scr._alpha_cache.get(path) == fa:
+            return True
+        ok = self._bridge.set_alpha(self._screen_id, path, fa)
+        if ok:
+            scr._alpha_cache[path] = fa
+        return ok
 
     def GetAlpha(self):
-        return self._bridge.get_alpha(self._screen_id, self._path)
+        scr = self._screen
+        scr._sync_bridge_gen()
+        path = self._path
+        cached = scr._alpha_cache.get(path)
+        if cached is not None:
+            return cached
+        val = float(self._bridge.get_alpha(self._screen_id, path))
+        scr._alpha_cache[path] = val
+        return val
 
     def SetTouchEnable(self, enabled):
+        # Button SetTouchEnable resets /default, /hover, /pressed visibility in Rust!
+        self._screen._vis_cache.clear()
         return self._bridge.set_touch_enable(
             self._screen_id, self._path, bool(enabled)
         )
@@ -317,11 +424,13 @@ class BaseUIControl(object):
 
     def SetPropertyBag(self, bag):
         payload = {} if bag is None else to_py2_native(bag)
+        self._screen._invalidate_dynamic_caches(include_bindings=True)
         return bool(self._call("set_property_bag", bag=payload))
 
     # ---- Animations & sound cancellation ----
 
     def ResetAnimation(self):
+        self._screen._invalidate_dynamic_caches(include_bindings=False)
         return bool(self._call("reset_animation"))
 
     def AddPropertyAnimation(self, animName):
@@ -333,10 +442,12 @@ class BaseUIControl(object):
         full_name = "%s.%s" % (to_utf8_str(namespace), to_utf8_str(animName))
         ok = bool(self._call("add_property_anim", anim_name=full_name))
         if ok and autoPlay:
+            self._screen._invalidate_dynamic_caches(include_bindings=False)
             self._call("play_property_anim", anim_name=to_utf8_str(propertyName))
         return ok
 
     def PlayPropertyAnimation(self, animName="all"):
+        self._screen._invalidate_dynamic_caches(include_bindings=False)
         return bool(
             self._call("play_property_anim", anim_name=to_utf8_str(animName))
         )
@@ -353,6 +464,7 @@ class BaseUIControl(object):
         return self.PausePropertyAnimation(propertyName)
 
     def StopPropertyAnimation(self, animName="all"):
+        self._screen._invalidate_dynamic_caches(include_bindings=False)
         return bool(
             self._call("stop_property_anim", anim_name=to_utf8_str(animName))
         )
@@ -427,6 +539,7 @@ class LabelUIControl(BaseUIControl):
 
     def SetText(self, text, syncSize=False):
         t = "" if text is None else to_utf8_str(text)
+        self._screen._invalidate_geometry_caches()
         return self._bridge.set_text(
             self._screen_id, self._path, t, bool(syncSize)
         )
@@ -445,11 +558,13 @@ class LabelUIControl(BaseUIControl):
         )
 
     def SetTextFontSize(self, scale):
+        self._screen._invalidate_geometry_caches()
         return self._bridge.set_text_font_size(
             self._screen_id, self._path, float(scale)
         )
 
     def SetTextLinePadding(self, padding):
+        self._screen._invalidate_geometry_caches()
         return self._bridge.set_text_line_padding(
             self._screen_id, self._path, float(padding)
         )
@@ -466,6 +581,7 @@ class LabelUIControl(BaseUIControl):
         return self._bridge.set_text_shadow(self._screen_id, self._path, False)
 
     def SetTextFont(self, fontType):
+        self._screen._invalidate_geometry_caches()
         return self._bridge.set_text_font(
             self._screen_id, self._path, to_utf8_str(fontType)
         )
@@ -475,18 +591,34 @@ class ImageUIControl(BaseUIControl):
     """Emulates NetEase ModSDK ``ImageUIControl``."""
 
     def SetSprite(self, texturePath):
-        return self._bridge.set_sprite(
-            self._screen_id, self._path, to_utf8_str(texturePath)
-        )
+        scr = self._screen
+        scr._sync_bridge_gen()
+        path = self._path
+        tex = to_utf8_str(texturePath)
+        if scr._sprite_cache.get(path) == tex:
+            return True
+        ok = self._bridge.set_sprite(self._screen_id, path, tex)
+        if ok:
+            scr._sprite_cache[path] = tex
+        return ok
 
     def SetSpriteColor(self, color):
-        return self._bridge.set_sprite_color(
+        scr = self._screen
+        scr._sync_bridge_gen()
+        path = self._path
+        rgb = (float(color[0]), float(color[1]), float(color[2]))
+        if scr._sprite_color_cache.get(path) == rgb:
+            return True
+        ok = self._bridge.set_sprite_color(
             self._screen_id,
-            self._path,
-            float(color[0]),
-            float(color[1]),
-            float(color[2]),
+            path,
+            rgb[0],
+            rgb[1],
+            rgb[2],
         )
+        if ok:
+            scr._sprite_color_cache[path] = rgb
+        return ok
 
     def SetSpriteUV(self, uv):
         return self._bridge.set_sprite_uv(
@@ -532,12 +664,31 @@ class ImageUIControl(BaseUIControl):
 
     def SetImageAdaptionType(self, adaptionType, nineSliceData=None):
         """Set image adaption mode; ``nineSliceData`` is in ModSDK ``(L, R, T, B)`` order."""
-        return self._bridge.set_image_adaption_type(
+        scr = self._screen
+        scr._sync_bridge_gen()
+        path = self._path
+        mode = to_utf8_str(adaptionType)
+        if nineSliceData is not None:
+            ns_key = (
+                float(nineSliceData[0]),
+                float(nineSliceData[1]),
+                float(nineSliceData[2]),
+                float(nineSliceData[3]),
+            )
+        else:
+            ns_key = None
+        cache_val = (mode, ns_key)
+        if scr._adaption_cache.get(path) == cache_val:
+            return True
+        ok = self._bridge.set_image_adaption_type(
             self._screen_id,
-            self._path,
-            to_utf8_str(adaptionType),
-            nineSliceData,
+            path,
+            mode,
+            ns_key,
         )
+        if ok:
+            scr._adaption_cache[path] = cache_val
+        return ok
 
 
 class ButtonUIControl(BaseUIControl):
@@ -600,6 +751,7 @@ class TextEditBoxUIControl(BaseUIControl):
 
     def SetEditText(self, text):
         t = "" if text is None else to_utf8_str(text)
+        self._screen._vis_cache.clear()
         return bool(self._call("set_edit_text", text=t))
 
     def GetEditText(self):
@@ -616,6 +768,7 @@ class SliderUIControl(BaseUIControl):
     """Emulates NetEase ModSDK ``SliderUIControl``."""
 
     def SetSliderValue(self, value):
+        self._screen._invalidate_geometry_caches()
         return self._bridge.set_slider_value(
             self._screen_id, self._path, float(value)
         )
@@ -628,6 +781,7 @@ class ScrollViewUIControl(BaseUIControl):
     """Emulates NetEase ModSDK ``ScrollViewUIControl``."""
 
     def SetScrollViewPos(self, pos):
+        self._screen._invalidate_geometry_caches()
         return self._bridge.set_scroll_pos(
             self._screen_id, self._path, float(pos)
         )
@@ -636,6 +790,7 @@ class ScrollViewUIControl(BaseUIControl):
         return self._bridge.get_scroll_pos(self._screen_id, self._path)
 
     def SetScrollViewPercentValue(self, percent):
+        self._screen._invalidate_geometry_caches()
         return self._bridge.set_scroll_percent(
             self._screen_id, self._path, float(percent)
         )
@@ -658,6 +813,7 @@ class ToggleUIControl(BaseUIControl):
     """Emulates NetEase ModSDK ``ToggleUIControl``."""
 
     def SetToggleState(self, checked):
+        self._screen._vis_cache.clear()
         return self._bridge.set_toggle_state(
             self._screen_id, self._path, bool(checked)
         )
@@ -670,6 +826,7 @@ class GridUIControl(BaseUIControl):
     """Emulates NetEase ModSDK ``GridUIControl``."""
 
     def SetGridDimension(self, dims):
+        self._screen._invalidate_geometry_caches()
         self._screen._purge_descendant_caches(self._path)
         return bool(
             self._call(
@@ -678,6 +835,7 @@ class GridUIControl(BaseUIControl):
         )
 
     def SetStackGridItemCount(self, count):
+        self._screen._invalidate_geometry_caches()
         self._screen._purge_descendant_caches(self._path)
         return bool(
             self._call("set_stack_grid_item_count", count=int(count))
@@ -695,6 +853,7 @@ class StackPanelUIControl(BaseUIControl):
 
     def SetOrientation(self, orientation):
         orient_str = to_utf8_str(orientation)
+        self._screen._invalidate_geometry_caches()
         ok = bool(self._call("set_stack_orientation", orientation=orient_str))
         if ok:
             self._screen._stack_orientation_cache[self._path] = orient_str

@@ -160,7 +160,10 @@ class InMemoryMockTransport(object):
         if op == "force_error":
             return {"ok": False, "error": "injected failure"}
 
-        if op == "set_viewport":
+        if op == "prewarm_textures":
+            return {"ok": True, "data": len(req.get("dirs") or [])}
+
+        if op == "set_viewport" or op == "resize":
             self.phys_size = [float(req["phys_width"]), float(req["phys_height"])]
             if req.get("gui_scale"):
                 self.gui_scale = float(req["gui_scale"])
@@ -1808,24 +1811,36 @@ class TestMockModSDKLifecycle(unittest.TestCase):
             try:
                 mudl = sess.export_display_list()
                 self.assertIsInstance(mudl, str)
-                self.assertGreaterEqual(len(mudl), 24)
+                self.assertGreaterEqual(len(mudl), 28)
 
-                magic, ver, fb_w, fb_h, qcount, atlas_gen = struct.unpack("<4sIIIII", mudl[:24])
+                magic, ver, fb_w, fb_h, qcount, glyph_gen, static_gen = struct.unpack(
+                    "<4sIIIIII", mudl[:28]
+                )
                 self.assertEqual(magic, "MUDL")
-                self.assertEqual(ver, 1)
+                self.assertEqual(ver, 2)
                 self.assertEqual((fb_w, fb_h), (640, 360))
                 self.assertEqual(qcount, 2)
-                self.assertEqual(len(mudl), 24 + qcount * 48)
-                self.assertEqual(atlas_gen, 0)
+                self.assertEqual(len(mudl), 28 + qcount * 48)
+                self.assertEqual(glyph_gen, 0)
+                self.assertEqual(static_gen, 0)
+                self.assertEqual(sess.last_quad_count, 2)
+                self.assertEqual(sess.last_glyph_atlas_gen, 0)
+                self.assertEqual(sess.last_static_atlas_gen, 0)
+
+                info = sess.export_display_list_info()
+                self.assertEqual(info["version"], 2)
+                self.assertEqual(info["quad_count"], 2)
+                self.assertEqual(info["static_atlas_gen"], 0)
+                self.assertEqual(info["glyph_atlas_gen"], 0)
 
                 # Unpack quad 0 (bg) and quad 1 (clipped grayscale bar)
-                q0 = struct.unpack("<ffffffffhhhhIHH", mudl[24:72])
+                q0 = struct.unpack("<ffffffffhhhhIHH", mudl[28:76])
                 self.assertEqual(q0[0:4], (0.0, 0.0, 640.0, 360.0))
                 self.assertEqual(q0[8:12], (0, 0, 640, 360))
                 self.assertEqual(q0[13], 0)  # tex_id = 0 (solid white)
                 self.assertEqual(q0[14], 0)  # flags = 0
 
-                q1 = struct.unpack("<ffffffffhhhhIHH", mudl[72:120])
+                q1 = struct.unpack("<ffffffffhhhhIHH", mudl[76:124])
                 # bar logical pos=(25,25), size=(80*0.75=60, 20) @2x => phys (50,50,170,90)
                 self.assertEqual(q1[0:4], (50.0, 50.0, 170.0, 90.0))
                 # clip_box logical (20,20,100,60) @2x => phys (40,40,240,160)
@@ -1837,10 +1852,11 @@ class TestMockModSDKLifecycle(unittest.TestCase):
                 sess.bridge.set_position("s0", "/root/clip_box/bar", 15.0, 10.0)
                 sess.bridge.update_screen("s0", True)
                 mudl2 = sess.export_display_list(no_text=True)
-                q1_moved = struct.unpack("<ffffffffhhhhIHH", mudl2[72:120])
+                q1_moved = struct.unpack("<ffffffffhhhhIHH", mudl2[76:124])
                 self.assertEqual(q1_moved[0:4], (70.0, 60.0, 190.0, 100.0))
 
-                # Texture registry queries: tex_id=0 (white), tex_id=1 (atlas), unknown -> None
+                # Texture registry queries: tex_id=0 (white), tex_id=1 (glyph atlas),
+                # tex_id=2 (static atlas), unknown -> None
                 t0 = sess.get_texture_rgba(0)
                 self.assertIsNotNone(t0)
                 self.assertEqual(t0[0:3], (1, 1, 1))
@@ -1851,12 +1867,383 @@ class TestMockModSDKLifecycle(unittest.TestCase):
                 self.assertEqual(t1[0:3], (1, 1, 0))
                 self.assertEqual(len(t1[3]), 4)
 
+                t2 = sess.get_texture_rgba(2)
+                self.assertIsNotNone(t2)
+                self.assertEqual(t2[0:3], (1, 1, 0))
+                self.assertEqual(len(t2[3]), 4)
+
                 self.assertIsNone(sess.get_texture_rgba(9999))
                 self.assertIsNone(sess.get_texture_rgba(-1))
             finally:
                 sess.bridge.call = orig_call
 
             self.assertEqual(rpc_calls, [], "Expected 0 JSON-RPC calls, got: %r" % (rpc_calls,))
+
+    def test_prewarm_textures_static_atlas_and_inplace_resize_on_real_dll(self):
+        """Verify prewarm_textures, StaticAtlas (tex_id=2), and in-place resize via real DLL."""
+        import shutil
+        import struct
+        import zlib
+
+        def _make_png(w, h, rgba):
+            raw_row = "\x00" + ("".join(chr(c) for c in rgba) * w)
+            raw = raw_row * h
+            def _chunk(tag, data):
+                crc = zlib.crc32(tag + data) & 0xFFFFFFFF
+                return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
+            ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+            return (
+                "\x89PNG\r\n\x1a\n"
+                + _chunk("IHDR", ihdr)
+                + _chunk("IDAT", zlib.compress(raw))
+                + _chunk("IEND", "")
+            )
+
+        tmp_pack = tempfile.mkdtemp(prefix="mcui_py27_prewarm_")
+        try:
+            ui_dir = os.path.join(tmp_pack, "textures", "ui")
+            os.makedirs(ui_dir)
+            with open(os.path.join(ui_dir, "icon_a.png"), "wb") as fp:
+                fp.write(_make_png(16, 16, (200, 80, 40, 255)))
+            with open(os.path.join(ui_dir, "icon_b.png"), "wb") as fp:
+                fp.write(_make_png(24, 24, (40, 180, 220, 255)))
+
+            cfg = {
+                "extra_packs": [tmp_pack],
+                "phys_width": 640,
+                "phys_height": 360,
+                "gui_scale": 2.0,
+            }
+            with HeadlessSession(config=cfg, auto_install=False) as sess:
+                count = sess.prewarm_textures(["textures/ui"])
+                self.assertEqual(count, 2)
+                self.assertEqual(sess.prewarm_textures(["textures/ui"]), 0)
+
+                ui_json = (
+                    '{"namespace":"prwpy","scr":{"type":"screen","controls":['
+                    '{"root":{"type":"panel","size":["100%","100%"],"anchor_from":"top_left","anchor_to":"top_left","controls":['
+                    '{"a":{"type":"image","texture":"textures/ui/icon_a","size":[16,16],"offset":[4,4],"anchor_from":"top_left","anchor_to":"top_left"}},'
+                    '{"b":{"type":"image","texture":"textures/ui/icon_b","size":[24,24],"offset":[-4,-4],"anchor_from":"bottom_right","anchor_to":"bottom_right"}}'
+                    ']}}]}}'
+                )
+                sess.bridge.call("register_ui_animations", json_str=ui_json, overwrite=True)
+                sess.bridge.call(
+                    "create_screen",
+                    screen_id="s0",
+                    screen_def="prwpy.scr",
+                    is_hud=False,
+                    push=True,
+                )
+
+                info1 = sess.export_display_list_info()
+                self.assertEqual(info1["version"], 2)
+                self.assertEqual((info1["fb_w"], info1["fb_h"]), (640, 360))
+                self.assertEqual(info1["quad_count"], 2)
+                self.assertEqual(info1["static_atlas_gen"], 2)
+
+                # Both small textures packed into tex_id == 2 (StaticAtlas)
+                buf = info1["buf"]
+                q0 = struct.unpack("<ffffffffhhhhIHH", buf[28:76])
+                q1 = struct.unpack("<ffffffffhhhhIHH", buf[76:124])
+                self.assertEqual(q0[13], 2)
+                self.assertEqual(q1[13], 2)
+
+                t2 = sess.get_texture_rgba(2)
+                self.assertIsNotNone(t2)
+                self.assertEqual(t2[0:3], (1024, 1024, 2))
+                self.assertEqual(len(t2[3]), 1024 * 1024 * 4)
+
+                # In-place resize preserves StaticAtlas (gen stays 2) & updates logical layout!
+                resize_events = []
+                sess.client_system.ListenForEvent(
+                    "Minecraft",
+                    "Engine",
+                    "ScreenSizeChangedClientEvent",
+                    self,
+                    resize_events.append,
+                )
+                sc_info = sess.resize(1280, 720, gui_scale=2.0)
+                self.assertEqual(sc_info["phys_size"], [1280, 720])
+                self.assertEqual(sc_info["logical_size"], [640.0, 360.0])
+                self.assertEqual(len(resize_events), 1)
+                self.assertEqual(sess.bridge.get_size("s0", "/root"), (640.0, 360.0))
+                self.assertEqual(
+                    sess.bridge.get_global_position("s0", "/root/b"),
+                    (612.0, 332.0),
+                )
+
+                info2 = sess.export_display_list_info()
+                self.assertEqual((info2["fb_w"], info2["fb_h"]), (1280, 720))
+                self.assertEqual(info2["static_atlas_gen"], 2)  # preserved without repacking!
+        finally:
+            shutil.rmtree(tmp_pack, ignore_errors=True)
+
+    def test_mock_modsdk_write_dedup_cache_and_zero_stale_reads(self):
+        """Verify Python-side FFI write-dedup cache skips no-op calls AND never serves stale reads."""
+        import mod.client.extraClientApi as clientApi
+
+        def _count_op(op_name):
+            return sum(1 for r in self.transport.call_log if r.get("op") == op_name)
+
+        ScreenNodeCls = clientApi.GetScreenNodeCls()
+        clientApi.RegisterUI("TestNs", "dedup_scr", ScreenNodeCls, "PyreactBase.navigatorScreen00")
+        scr = clientApi.PushScreen("TestNs", "dedup_scr", {})
+        img_base = scr.GetBaseUIControl("/root/image_tmpl")
+        img = img_base.asImage()
+        lbl_base = scr.GetBaseUIControl("/root/label_tmpl")
+        lbl = lbl_base.asLabel()
+        del self.transport.call_log[:]
+
+        # 1. Repeated no-op SetPosition/SetSize/SetVisible/SetAlpha/SetLayer/SetSprite skip FFI!
+        for _ in range(10):
+            self.assertTrue(img_base.SetPosition((12.0, 34.0)))
+            self.assertTrue(img_base.SetSize((80.0, 40.0), True))
+            self.assertTrue(img_base.SetVisible(False, False))
+            self.assertTrue(img_base.SetAlpha(0.65))
+            self.assertTrue(img_base.SetLayer(7, False, False))
+            self.assertTrue(img.SetSprite("textures/ui/white_bg"))
+
+        self.assertEqual(_count_op("set_position"), 1)
+        self.assertEqual(_count_op("set_size"), 1)
+        self.assertEqual(_count_op("set_visible"), 1)
+        self.assertEqual(_count_op("set_alpha"), 1)
+        self.assertEqual(_count_op("set_layer"), 1)
+        self.assertEqual(_count_op("set_sprite"), 1)
+
+        # 2. Subsequent GetPosition/GetSize/GetVisible/GetAlpha/GetLayer hit cache (0 FFI)!
+        self.assertEqual(img_base.GetPosition(), (12.0, 34.0))
+        self.assertEqual(img_base.GetSize(), (80.0, 40.0))
+        self.assertFalse(img_base.GetVisible())
+        self.assertAlmostEqual(img_base.GetAlpha(), 0.65)
+        self.assertEqual(img_base.GetLayer(), 7)
+        self.assertEqual(_count_op("get_position"), 0)
+        self.assertEqual(_count_op("get_size"), 0)
+        self.assertEqual(_count_op("get_visible"), 0)
+        self.assertEqual(_count_op("get_alpha"), 0)
+        self.assertEqual(_count_op("get_layer"), 0)
+
+        # 3. Changing resizeChildren flag (True -> False) MUST NOT be deduped (sets lock flag in Rust!)
+        self.assertTrue(img_base.SetSize((80.0, 40.0), False))
+        self.assertEqual(_count_op("set_size"), 2)
+        self.assertTrue(img_base.SetSize((80.0, 40.0), False))
+        self.assertEqual(_count_op("set_size"), 2)
+
+        # 4. UpdateScreen(True) MUST invalidate cached geometry, visibility, and alpha (zero stale reads!)
+        scr.UpdateScreen(True)
+        self.assertEqual(img_base.GetPosition(), (12.0, 34.0))
+        self.assertEqual(img_base.GetSize(), (80.0, 40.0))
+        self.assertFalse(img_base.GetVisible())
+        self.assertEqual(_count_op("get_position"), 1)
+        self.assertEqual(_count_op("get_size"), 1)
+        self.assertEqual(_count_op("get_visible"), 1)
+        # SetSprite persists safely across UpdateScreen when no bindings changed
+        self.assertTrue(img.SetSprite("textures/ui/white_bg"))
+        self.assertEqual(_count_op("set_sprite"), 1)
+
+        # 5. Ancestor SetPosition / SetSize MUST invalidate descendant cached geometry!
+        root_ctrl = scr.GetBaseUIControl("/root")
+        del self.transport.call_log[:]
+        # Already cached from step 4 -> 0 FFI reads!
+        img_base.GetPosition()
+        img_base.GetSize()
+        self.assertEqual(_count_op("get_position"), 0)
+        self.assertEqual(_count_op("get_size"), 0)
+        # Ancestor SetPosition invalidates child geometry!
+        root_ctrl.SetPosition((5.0, 5.0))
+        img_base.GetPosition()
+        img_base.GetSize()
+        self.assertEqual(_count_op("get_position"), 1)
+        self.assertEqual(_count_op("get_size"), 1)
+        # Repeated read hits cache again
+        img_base.GetPosition()
+        img_base.GetSize()
+        self.assertEqual(_count_op("get_position"), 1)
+        self.assertEqual(_count_op("get_size"), 1)
+        # Ancestor SetSize invalidates child geometry!
+        root_ctrl.SetSize((400.0, 200.0), True)
+        img_base.GetPosition()
+        img_base.GetSize()
+        self.assertEqual(_count_op("get_position"), 2)
+        self.assertEqual(_count_op("get_size"), 2)
+
+        # 6. SetText MUST invalidate geometry (syncSize updates label size in Rust!)
+        lbl_base.GetSize()
+        del self.transport.call_log[:]
+        lbl.SetText("hello world", True)
+        sz = lbl_base.GetSize()
+        self.assertGreater(sz[0], 0.0)
+        self.assertEqual(_count_op("get_size"), 1)
+
+        # 7. Clone & RemoveChildControl MUST invalidate geometry!
+        img_base.GetPosition()
+        del self.transport.call_log[:]
+        self.assertTrue(scr.Clone("/root/image_tmpl", "/root", "c_dup", False, False))
+        img_base.GetPosition()
+        self.assertEqual(_count_op("get_position"), 1)
+        dup = scr.GetBaseUIControl("/root/c_dup")
+        self.assertTrue(scr.RemoveChildControl(dup))
+        img_base.GetPosition()
+        self.assertEqual(_count_op("get_position"), 2)
+
+        # 8. ScrollView & Slider mutations MUST invalidate cached geometry!
+        sv = scr.GetBaseUIControl("/root/scroll_tmpl/scroll_mouse/scroll_view").asScrollView()
+        content = sv.GetScrollViewContentControl()
+        content.GetPosition()
+        del self.transport.call_log[:]
+        sv.SetScrollViewPos(42.0)
+        content.GetPosition()
+        self.assertEqual(_count_op("get_position"), 1)
+
+        sld = scr.GetBaseUIControl("/root/slider_tmpl").asSlider()
+        sld.GetSize()
+        del self.transport.call_log[:]
+        sld.SetSliderValue(0.5)
+        sld.GetSize()
+        self.assertEqual(_count_op("get_size"), 1)
+
+        # 9. Session.resize MUST invalidate cached geometry & visibility on all live screens!
+        img_base.GetSize()
+        img_base.GetVisible()
+        del self.transport.call_log[:]
+        self.session.resize(1280, 720, gui_scale=2.0)
+        img_base.GetSize()
+        img_base.GetVisible()
+        self.assertEqual(_count_op("get_size"), 1)
+        self.assertEqual(_count_op("get_visible"), 1)
+
+        # 10. Real DLL end-to-end zero-stale-read test: StackPanel layout + resize + SetText
+        with HeadlessSession(
+            config={"phys_width": 640, "phys_height": 360, "gui_scale": 2.0},
+            auto_install=True,
+        ) as rsess:
+            import mod.client.extraClientApi as realApi
+
+            RealScreenNodeCls = realApi.GetScreenNodeCls()
+            ui_json = (
+                '{"namespace":"cache_real","scr":{"type":"screen","controls":['
+                '{"root":{"type":"panel","size":["100%","100%"],"anchor_from":"top_left","anchor_to":"top_left","controls":['
+                '{"stk":{"type":"stack_panel","orientation":"vertical","size":[100,100],"anchor_from":"top_left","anchor_to":"top_left","controls":['
+                '{"a":{"type":"panel","size":[100,20]}},'
+                '{"b":{"type":"panel","size":[100,20]}}'
+                ']}},'
+                '{"lbl":{"type":"label","text":"hi","size":["default","default"],"anchor_from":"top_left","anchor_to":"top_left"}}'
+                ']}}]}}'
+            )
+            rsess.bridge.call("register_ui_animations", json_str=ui_json, overwrite=True)
+            realApi.RegisterUI("RealNs", "real_scr", RealScreenNodeCls, "cache_real.scr")
+            rscr = realApi.PushScreen("RealNs", "real_scr", {})
+
+            root_c = rscr.GetBaseUIControl("/root")
+            a_c = rscr.GetBaseUIControl("/root/stk/a")
+            b_c = rscr.GetBaseUIControl("/root/stk/b")
+            lbl_c = rscr.GetBaseUIControl("/root/lbl")
+
+            self.assertEqual(root_c.GetSize(), (320.0, 180.0))
+            self.assertEqual(b_c.GetPosition(), (0.0, 20.0))
+
+            # Hiding `a` with forceUpdate=True shifts `b` to y=0.0 in Rust -> MUST NOT read stale y=20.0!
+            a_c.SetVisible(False, True)
+            self.assertEqual(b_c.GetPosition(), (0.0, 0.0))
+
+            # SetText with syncSize=True resizes label in Rust -> MUST NOT read stale width!
+            w_before = lbl_c.GetSize()[0]
+            lbl_c.asLabel().SetText("a much longer label text string", True)
+            self.assertGreater(lbl_c.GetSize()[0], w_before)
+
+            # In-place resize updates `/root` size from (320, 180) -> (640, 360) -> MUST NOT read stale size!
+            rsess.resize(1280, 720, gui_scale=2.0)
+            self.assertEqual(root_c.GetSize(), (640.0, 360.0))
+
+    def test_clone_o1_cache_skip_subtree_bfs_purge_and_adaption_dedup(self):
+        """Verify O(1) new-Clone skip, O(subtree) BFS cache purge, and SetImageAdaptionType dedup."""
+        import mod.client.extraClientApi as clientApi
+
+        def _count_op(op_name):
+            return sum(1 for r in self.transport.call_log if r.get("op") == op_name)
+
+        ScreenNodeCls = clientApi.GetScreenNodeCls()
+        clientApi.RegisterUI("TestNs", "tree_idx_scr", ScreenNodeCls, "PyreactBase.navigatorScreen00")
+        scr = clientApi.PushScreen("TestNs", "tree_idx_scr", {})
+
+        # 1. Brand-new Clone() MUST skip _purge_subtree_caches completely in O(1)!
+        purge_calls = []
+        orig_purge = scr._purge_subtree_caches
+
+        def _spy_purge(root_path):
+            purge_calls.append(root_path)
+            return orig_purge(root_path)
+
+        scr._purge_subtree_caches = _spy_purge
+        try:
+            self.assertTrue(scr.Clone("/root/panel_tmpl", "/root", "branch_a", False, False))
+            self.assertTrue(scr.Clone("/root/image_tmpl", "/root/branch_a", "leaf_1", False, False))
+            self.assertTrue(scr.Clone("/root/button_tmpl", "/root/branch_a", "btn_1", False, False))
+            self.assertTrue(scr.Clone("/root/panel_tmpl", "/root", "branch_b", False, False))
+            self.assertTrue(scr.Clone("/root/image_tmpl", "/root/branch_b", "leaf_2", False, False))
+            self.assertEqual(purge_calls, [])
+
+            # Populate caches on BOTH branches (deep access directly on leaf_1 & leaf_2 without
+            # fetching branch_a/branch_b first to verify ancestor-chain tracking!)
+            leaf1 = scr.GetBaseUIControl("/root/branch_a/leaf_1").asImage()
+            btn1 = scr.GetBaseUIControl("/root/branch_a/btn_1").asButton()
+            leaf2 = scr.GetBaseUIControl("/root/branch_b/leaf_2").asImage()
+
+            btn1.SetButtonTouchUpCallback(lambda _a: None)
+            leaf1.SetAnimEndCallback("fade", lambda: None)
+            leaf1.SetSprite("textures/ui/a")
+            leaf1.SetSpriteColor((0.5, 0.6, 0.7))
+            leaf1.SetImageAdaptionType("originNineSlice", (2, 2, 3, 3))
+            leaf2.SetSprite("textures/ui/b")
+            leaf2.SetSpriteColor((0.1, 0.2, 0.3))
+            leaf2.SetImageAdaptionType("originNineSlice", (4, 4, 4, 4))
+
+            # 2. SetImageAdaptionType & SetSpriteColor write-dedup skips redundant FFI!
+            del self.transport.call_log[:]
+            for _ in range(8):
+                self.assertTrue(leaf1.SetImageAdaptionType("originNineSlice", (2, 2, 3, 3)))
+                self.assertTrue(leaf1.SetSpriteColor((0.5, 0.6, 0.7)))
+            self.assertEqual(_count_op("set_image_adaption_type"), 0)
+            self.assertEqual(_count_op("set_sprite_color"), 0)
+
+            # Mutating mode or nine-slice data DOES invoke FFI!
+            self.assertTrue(leaf1.SetImageAdaptionType("originNineSlice", (3, 3, 3, 3)))
+            self.assertTrue(leaf1.SetImageAdaptionType("normal"))
+            self.assertTrue(leaf1.SetImageAdaptionType("normal"))
+            self.assertEqual(_count_op("set_image_adaption_type"), 2)
+
+            # Binding invalidation clears _adaption_cache & _sprite_color_cache!
+            self.session.set_global_bindings({"#dummy": True})
+            self.assertTrue(leaf1.SetImageAdaptionType("normal"))
+            self.assertTrue(leaf1.SetSpriteColor((0.5, 0.6, 0.7)))
+            self.assertEqual(_count_op("set_image_adaption_type"), 3)
+            self.assertEqual(_count_op("set_sprite_color"), 1)
+
+            # Re-populate sibling leaf2 caches after binding invalidation
+            leaf2.SetSprite("textures/ui/b")
+            leaf2.SetImageAdaptionType("originNineSlice", (4, 4, 4, 4))
+
+            # 3. RemoveChildControl("/root/branch_a") purges branch_a subtree ONLY (siblings untouched!)
+            self.assertTrue(scr.RemoveChildControl("/root/branch_a"))
+            self.assertEqual(purge_calls, ["/root/branch_a"])
+            self.assertNotIn("/root/branch_a", scr._tracked_paths)
+            self.assertNotIn("/root/branch_a/leaf_1", scr._control_cache)
+            self.assertNotIn("/root/branch_a/leaf_1", scr._sprite_cache)
+            self.assertNotIn("/root/branch_a/leaf_1", scr._adaption_cache)
+            self.assertNotIn("/root/branch_a/leaf_1", scr._sprite_color_cache)
+            self.assertNotIn(("/root/branch_a/btn_1", "button_touch_up"), scr._button_callbacks)
+            self.assertNotIn(("/root/branch_a/leaf_1", "fade"), scr._anim_callbacks)
+            # Sibling branch_b MUST remain intact!
+            self.assertIn("/root/branch_b/leaf_2", scr._control_cache)
+            self.assertIn("/root/branch_b/leaf_2", scr._adaption_cache)
+            self.assertIn("/root/branch_b/leaf_2", scr._sprite_cache)
+
+            # 4. Overwriting an ALREADY-TRACKED path via Clone() DOES purge that subtree!
+            self.assertTrue(scr.Clone("/root/panel_tmpl", "/root", "branch_b", False, False))
+            self.assertEqual(purge_calls, ["/root/branch_a", "/root/branch_b"])
+            self.assertNotIn("/root/branch_b/leaf_2", scr._control_cache)
+            self.assertNotIn("/root/branch_b/leaf_2", scr._adaption_cache)
+        finally:
+            scr._purge_subtree_caches = orig_purge
 
 
 if __name__ == "__main__":

@@ -125,6 +125,19 @@ class HeadlessSession(object):
         """Broadcast ``UiInitFinished`` so PyreactMC registers SafeAreaProbe & 16 navigator slots."""
         return self.fire_event("UiInitFinished", args={} if args is None else args)
 
+    def prewarm_textures(self, dirs=None):
+        """Parallel-decode `.png` textures under ``dirs`` into Rust ``TextureStore``."""
+        return self.bridge.prewarm_textures(dirs=dirs)
+
+    def resize(self, phys_w, phys_h, gui_scale=None):
+        """Resize the headless viewport in-place without destroying textures/fonts/atlases,
+        invalidate cached screen/control geometry, and emit ``ScreenSizeChangedClientEvent``."""
+        self.bridge.resize(phys_w, phys_h, gui_scale=gui_scale)
+        self._context.invalidate_screen_info_cache()
+        self._context.invalidate_all_screen_caches(include_bindings=False)
+        self.fire_event("ScreenSizeChangedClientEvent", args={})
+        return self.get_screen_info()
+
     def set_viewport(self, phys_width, phys_height, gui_scale=None,
                      touch_mode=None, safe_area_insets=None):
         """Resize the headless viewport and emit ``ScreenSizeChangedClientEvent``."""
@@ -141,6 +154,7 @@ class HeadlessSession(object):
             kwargs["safe_area_insets"] = [float(v) for v in safe_area_insets]
         info = self.bridge.call("set_viewport", **kwargs)
         self._context.invalidate_screen_info_cache()
+        self._context.invalidate_all_screen_caches(include_bindings=False)
         self.fire_event("ScreenSizeChangedClientEvent", args={})
         return info
 
@@ -151,7 +165,9 @@ class HeadlessSession(object):
         kwargs = {"bindings": to_py2_native(bindings or {})}
         if screen_id is not None:
             kwargs["screen_id"] = to_utf8_str(screen_id)
-        return self.bridge.call("set_global_bindings", **kwargs)
+        res = self.bridge.call("set_global_bindings", **kwargs)
+        self._context.invalidate_all_screen_caches(include_bindings=True)
+        return res
 
     # ---- Frame stepping ----
 
@@ -289,6 +305,24 @@ class HeadlessSession(object):
             draw_placeholders=draw_placeholders,
             no_text=no_text,
         )
+
+    def export_display_list_info(self, draw_placeholders=False, no_text=False):
+        return self.bridge.export_display_list_info(
+            draw_placeholders=draw_placeholders,
+            no_text=no_text,
+        )
+
+    @property
+    def last_quad_count(self):
+        return self.bridge.last_quad_count
+
+    @property
+    def last_glyph_atlas_gen(self):
+        return self.bridge.last_glyph_atlas_gen
+
+    @property
+    def last_static_atlas_gen(self):
+        return self.bridge.last_static_atlas_gen
 
     def get_texture_rgba(self, tex_id):
         return self.bridge.get_texture_rgba(tex_id)

@@ -128,6 +128,12 @@ class ModSDKContext(object):
         self._screen_info_cache = None
         self._screen_info_gen = -1
 
+    def invalidate_all_screen_caches(self, include_bindings=False):
+        """Invalidate cached control geometry/visibility/alpha on all live screens."""
+        for screen in list(self._screens_by_id.itervalues()):
+            if not getattr(screen, "_removed", False):
+                screen._invalidate_dynamic_caches(include_bindings=include_bindings)
+
     def _default_env_vars(self):
         return {
             "$touch": bool(self.touch_mode),

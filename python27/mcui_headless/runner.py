@@ -161,6 +161,15 @@ class HeadlessSession(object):
     def get_screen_info(self):
         return self._context.get_screen_info()
 
+    def get_clipboard(self):
+        """Return shared headless clipboard content as UTF-8 ``str``."""
+        return to_utf8_str(self._context.clipboard)
+
+    def set_clipboard(self, text):
+        """Store shared headless clipboard content as UTF-8 ``str``."""
+        self._context.clipboard = "" if text is None else to_utf8_str(text)
+        return True
+
     def set_global_bindings(self, bindings, screen_id=None):
         kwargs = {"bindings": to_py2_native(bindings or {})}
         if screen_id is not None:

@@ -67,10 +67,11 @@ pub use render_bridge::{
     RenderedRectEntry, TextureCache,
 };
 pub use widgets::{
-    clear_all_hover_states, hit_test_control, ButtonComponent, ButtonMapping, DropdownComponent,
-    EngineEvent, FocusComponent, FocusContainerComponent, FocusNavMode, GestureComponent,
-    HitTestResult, InputComponent, InputMode, ScreenInputState, ScrollViewComponent,
-    SliderBoxComponent, SliderComponent, TextEditComponent, TextType, ToggleComponent,
+    clear_all_hover_states, collect_hover_order, deselect_text_edit_and_emit, hit_test_control,
+    set_select_control, ButtonComponent, ButtonMapping, DropdownComponent, EngineEvent,
+    FocusComponent, FocusContainerComponent, FocusNavMode, GestureComponent, HitTestResult,
+    InputComponent, InputMode, ScreenInputState, ScrollViewComponent, SliderBoxComponent,
+    SliderComponent, TextEditComponent, TextType, ToggleComponent,
 };
 
 #[cfg(test)]
@@ -3212,5 +3213,368 @@ mod tests {
         assert_eq!(clipped_entry["texture"], json!("textures/pyreact_ore/skin/btn_bg"));
 
         let _ = std::fs::remove_dir_all(&tmp_pack);
+    }
+
+    #[test]
+    fn test_r3_cpp_0x6fd7b20_hover_penetration_parity() {
+        // Exact 1:1 reproduction of NetEase 3.11 / Bedrock C++ `0x74aba6c` + `0x6fd7b20`:
+        // High-z Modal button (layer=1308) + middle-z `slider_box` (layer=16, `hover_enabled: false`,
+        // even inside a HIDDEN inactive tab & offscreen!) + low-z background button (layer=10).
+        // Case 1: `slider_box` has `hover_enabled: false` -> wipes `consumed` back to false ->
+        //         BOTH modal button AND background button enter hover!
+        // Case 2: Remove `hover_enabled: false` (keep `hover_enabled: true`, `consume_hover_events: false`) ->
+        //         ONLY modal button is hovered; background button hover count is 0!
+        let make_ui = |slider_box_hover_enabled: bool| -> String {
+            format!(
+                r#"{{
+                    "namespace": "r3",
+                    "scr": {{
+                        "type": "screen",
+                        "controls": [
+                            {{
+                                "bg_btn": {{
+                                    "type": "button",
+                                    "anchor_from": "top_left",
+                                    "anchor_to": "top_left",
+                                    "offset": [10, 10],
+                                    "size": [120, 40],
+                                    "layer": 10
+                                }}
+                            }},
+                            {{
+                                "hidden_tab": {{
+                                    "type": "panel",
+                                    "visible": false,
+                                    "anchor_from": "top_left",
+                                    "anchor_to": "top_left",
+                                    "offset": [-500, -500],
+                                    "size": [100, 20],
+                                    "layer": 12,
+                                    "controls": [
+                                        {{
+                                            "slider_box": {{
+                                                "type": "slider_box",
+                                                "size": [16, 16],
+                                                "layer": 4,
+                                                "hover_enabled": {},
+                                                "consume_hover_events": false
+                                            }}
+                                        }}
+                                    ]
+                                }}
+                            }},
+                            {{
+                                "modal_btn": {{
+                                    "type": "button",
+                                    "anchor_from": "top_left",
+                                    "anchor_to": "top_left",
+                                    "offset": [10, 10],
+                                    "size": [120, 40],
+                                    "layer": 1308
+                                }}
+                            }}
+                        ]
+                    }}
+                }}"#,
+                slider_box_hover_enabled
+            )
+        };
+
+        // Case 1: `hover_enabled: false` on hidden offscreen `slider_box` (layer 12+4=16) ->
+        //         wipes consumed between modal_btn (1308) and bg_btn (10)!
+        let mut eng_bug = engine_with_ui(&make_ui(false), "r3.scr");
+        let mv_bug = eng_bug
+            .handle_rpc_value(&json!({"op": "inject_pointer_move", "phys_x": 60.0, "phys_y": 50.0}))
+            .unwrap();
+        let evs_bug = mv_bug["events"].as_array().unwrap();
+        let hovered_paths_bug: Vec<&str> = evs_bug
+            .iter()
+            .filter(|e| e["kind"] == "button_hover_in")
+            .filter_map(|e| e["control_path"].as_str())
+            .collect();
+        assert!(
+            hovered_paths_bug.contains(&"/modal_btn"),
+            "modal_btn must be hovered: {:?}",
+            hovered_paths_bug
+        );
+        assert!(
+            hovered_paths_bug.contains(&"/bg_btn"),
+            "bg_btn MUST ALSO be hovered due to 0x6fd7b20 hover_enabled=false wipe: {:?}",
+            hovered_paths_bug
+        );
+
+        // Case 2: `hover_enabled: true` + `consume_hover_events: false` on `slider_box` ->
+        //         consumed stays true -> ONLY modal_btn hovered, bg_btn hover count == 0!
+        let mut eng_fix = engine_with_ui(&make_ui(true), "r3.scr");
+        let mv_fix = eng_fix
+            .handle_rpc_value(&json!({"op": "inject_pointer_move", "phys_x": 60.0, "phys_y": 50.0}))
+            .unwrap();
+        let evs_fix = mv_fix["events"].as_array().unwrap();
+        let hovered_paths_fix: Vec<&str> = evs_fix
+            .iter()
+            .filter(|e| e["kind"] == "button_hover_in")
+            .filter_map(|e| e["control_path"].as_str())
+            .collect();
+        assert_eq!(hovered_paths_fix, vec!["/modal_btn"]);
+        assert_eq!(
+            hovered_paths_fix.iter().filter(|&&p| p == "/bg_btn").count(),
+            0
+        );
+    }
+
+    #[test]
+    fn test_r4_set_select_control_utf8_backspace_and_edit_finished() {
+        let ui = r##"{
+            "namespace": "r4",
+            "scr": {
+                "type": "screen",
+                "controls": [
+                    {
+                        "no_focus_edit": {
+                            "type": "edit_box",
+                            "focus_enabled": false,
+                            "text_box_name": "%r4.box_nofocus",
+                            "size": [100, 20],
+                            "controls": [
+                                { "display_text": { "type": "label", "size": ["100%", "100%"] } }
+                            ]
+                        }
+                    },
+                    {
+                        "edit_a": {
+                            "type": "edit_box",
+                            "focus_enabled": true,
+                            "max_length": 16,
+                            "text_box_name": "%r4.box_a",
+                            "offset": [-10000, -10000],
+                            "size": [1, 1],
+                            "controls": [
+                                { "display_text": { "type": "label", "size": ["100%", "100%"] } }
+                            ]
+                        }
+                    },
+                    {
+                        "edit_multi": {
+                            "type": "edit_box",
+                            "focus_enabled": true,
+                            "enabled_newline": true,
+                            "text_box_name": "%r4.box_multi",
+                            "offset": [-10000, -10000],
+                            "size": [1, 1],
+                            "controls": [
+                                { "display_text": { "type": "label", "size": ["100%", "100%"] } }
+                            ]
+                        }
+                    }
+                ]
+            }
+        }"##;
+        let mut eng = engine_with_ui(ui, "r4.scr");
+
+        // 1. SetSelectControl on focus_enabled=false MUST fail (return selected=false)
+        let r_fail = eng
+            .handle_rpc_value(&json!({
+                "op": "set_select_control",
+                "screen_id": "main",
+                "path": "/no_focus_edit",
+                "enable": true
+            }))
+            .unwrap();
+        assert_eq!(r_fail["selected"], json!(false));
+
+        // 2. SetSelectControl(true) on offscreen edit_a (focus_enabled=true) succeeds & sets #text_edit_selected!
+        let r_sel = eng
+            .handle_rpc_value(&json!({
+                "op": "set_select_control",
+                "screen_id": "main",
+                "path": "/edit_a",
+                "enable": true
+            }))
+            .unwrap();
+        assert_eq!(r_sel["selected"], json!(true));
+        assert_eq!(r_sel["events"], json!([]));
+        let bag_dt = eng
+            .handle_rpc_value(&json!({"op": "get_property_bag", "screen_id": "main", "path": "/edit_a/display_text"}))
+            .unwrap();
+        assert_eq!(bag_dt["#text_edit_selected"], json!(true));
+
+        // 3. Multi-byte UTF-8 guard pool (U+FDD0, U+200B, CJK, emoji) roundtrip + Backspace pops 1 full char!
+        let seed = "\u{fdd0}\u{200b}中";
+        eng.handle_rpc_value(&json!({
+            "op": "set_edit_text", "screen_id": "main", "path": "/edit_a", "text": seed
+        }))
+        .unwrap();
+        assert_eq!(
+            eng.handle_rpc_value(&json!({"op": "get_edit_text", "screen_id": "main", "path": "/edit_a"})).unwrap(),
+            json!(seed)
+        );
+        // Append multi-char IME + emoji string
+        let ev_ime = eng
+            .handle_rpc_value(&json!({"op": "inject_key", "key_code": 0, "is_down": true, "text": "文😀"}))
+            .unwrap();
+        assert_eq!(ev_ime["events"].as_array().unwrap().len(), 2);
+        assert_eq!(ev_ime["events"][1]["kind"], json!("edit_changed"));
+        assert_eq!(ev_ime["events"][1]["payload"]["Finish"], json!(false));
+        assert_eq!(
+            eng.handle_rpc_value(&json!({"op": "get_edit_text", "screen_id": "main", "path": "/edit_a"})).unwrap(),
+            json!("\u{fdd0}\u{200b}中文😀")
+        );
+
+        // Backspace (key_code=8) pops 4-byte emoji cleanly -> leaves "\u{fdd0}\u{200b}中文"
+        let ev_bs1 = eng
+            .handle_rpc_value(&json!({"op": "inject_key", "key_code": 8, "is_down": true}))
+            .unwrap();
+        assert_eq!(ev_bs1["events"][0]["kind"], json!("edit_changed"));
+        assert_eq!(
+            eng.handle_rpc_value(&json!({"op": "get_edit_text", "screen_id": "main", "path": "/edit_a"})).unwrap(),
+            json!("\u{fdd0}\u{200b}中文")
+        );
+
+        // text="\b" pops 3-byte CJK '文' cleanly -> leaves "\u{fdd0}\u{200b}中"
+        let ev_bs2 = eng
+            .handle_rpc_value(&json!({"op": "inject_key", "key_code": 0, "is_down": true, "text": "\x08"}))
+            .unwrap();
+        assert_eq!(ev_bs2["events"][0]["kind"], json!("edit_changed"));
+        assert_eq!(
+            eng.handle_rpc_value(&json!({"op": "get_edit_text", "screen_id": "main", "path": "/edit_a"})).unwrap(),
+            json!("\u{fdd0}\u{200b}中")
+        );
+
+        // Empty text="" MUST NOT swallow key_code=8!
+        eng.handle_rpc_value(&json!({"op": "inject_key", "key_code": 8, "is_down": true, "text": ""}))
+            .unwrap();
+        assert_eq!(
+            eng.handle_rpc_value(&json!({"op": "get_edit_text", "screen_id": "main", "path": "/edit_a"})).unwrap(),
+            json!("\u{fdd0}\u{200b}")
+        );
+
+        // 4. Selecting edit_multi while edit_a is selected emits edit_finished for edit_a!
+        let r_switch = eng
+            .handle_rpc_value(&json!({
+                "op": "set_select_control",
+                "screen_id": "main",
+                "path": "/edit_multi",
+                "enable": true
+            }))
+            .unwrap();
+        assert_eq!(r_switch["selected"], json!(true));
+        let sw_evs = r_switch["events"].as_array().unwrap();
+        assert_eq!(sw_evs.len(), 1);
+        assert_eq!(sw_evs[0]["kind"], json!("edit_finished"));
+        assert_eq!(sw_evs[0]["control_path"], json!("/edit_a"));
+        assert_eq!(sw_evs[0]["payload"]["Finish"], json!(false));
+        assert_eq!(sw_evs[0]["payload"]["Mode"], json!("Cancel"));
+
+        // 5. enabled_newline=true: Enter appends '\n' & keeps selected; Escape deselects & emits edit_finished!
+        let ev_nl = eng
+            .handle_rpc_value(&json!({"op": "inject_key", "key_code": 13, "is_down": true}))
+            .unwrap();
+        assert_eq!(ev_nl["events"][0]["kind"], json!("edit_changed"));
+        assert_eq!(
+            eng.handle_rpc_value(&json!({"op": "get_edit_text", "screen_id": "main", "path": "/edit_multi"})).unwrap(),
+            json!("\n")
+        );
+        let ev_esc = eng
+            .handle_rpc_value(&json!({"op": "inject_key", "key_code": 27, "is_down": true}))
+            .unwrap();
+        assert_eq!(ev_esc["events"][0]["kind"], json!("edit_finished"));
+        assert_eq!(ev_esc["events"][0]["control_path"], json!("/edit_multi"));
+        assert_eq!(ev_esc["events"][0]["payload"]["Finish"], json!(false));
+        assert_eq!(ev_esc["events"][0]["payload"]["Mode"], json!("Cancel"));
+
+        // 6. SetSelectControl(true) on single-line /edit_a + Enter submits with Finish=true, Mode="Finished"
+        eng.handle_rpc_value(&json!({
+            "op": "set_select_control", "screen_id": "main", "path": "/edit_a", "enable": true
+        }))
+        .unwrap();
+        let ev_enter = eng
+            .handle_rpc_value(&json!({"op": "inject_key", "key_code": 13, "is_down": true}))
+            .unwrap();
+        assert_eq!(ev_enter["events"][0]["kind"], json!("edit_finished"));
+        assert_eq!(ev_enter["events"][0]["control_path"], json!("/edit_a"));
+        assert_eq!(ev_enter["events"][0]["payload"]["Finish"], json!(true));
+        assert_eq!(ev_enter["events"][0]["payload"]["Mode"], json!("Finished"));
+
+        // 7. SetSelectControl(true) then SetSelectControl(false) emits edit_finished (Finish=false) and clears #text_edit_selected!
+        eng.handle_rpc_value(&json!({
+            "op": "set_select_control", "screen_id": "main", "path": "/edit_a", "enable": true
+        }))
+        .unwrap();
+        let r_desel = eng
+            .handle_rpc_value(&json!({
+                "op": "set_select_control", "screen_id": "main", "path": "/edit_a", "enable": false
+            }))
+            .unwrap();
+        assert_eq!(r_desel["selected"], json!(true));
+        assert_eq!(r_desel["events"][0]["kind"], json!("edit_finished"));
+        assert_eq!(r_desel["events"][0]["control_path"], json!("/edit_a"));
+        assert_eq!(r_desel["events"][0]["payload"]["Finish"], json!(false));
+        assert_eq!(r_desel["events"][0]["payload"]["Mode"], json!("Cancel"));
+        let bag_dt2 = eng
+            .handle_rpc_value(&json!({"op": "get_property_bag", "screen_id": "main", "path": "/edit_a/display_text"}))
+            .unwrap();
+        assert_eq!(bag_dt2["#text_edit_selected"], json!(false));
+    }
+
+    #[test]
+    fn test_r4_text_component_zero_alpha_renders_zero_pixels() {
+        let ui = r#"{
+            "namespace": "zero_a",
+            "scr": {
+                "type": "screen",
+                "controls": [
+                    {
+                        "lbl_zero": {
+                            "type": "label",
+                            "text": "Invisible Text 123",
+                            "alpha": 0.0,
+                            "size": [100, 20],
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left"
+                        }
+                    },
+                    {
+                        "lbl_locked_zero": {
+                            "type": "label",
+                            "text": "Locked Invisible 456",
+                            "enabled": false,
+                            "alpha": 1.0,
+                            "locked_alpha": 0.0,
+                            "size": [100, 20],
+                            "offset": [0, 30],
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left"
+                        }
+                    }
+                ]
+            }
+        }"#;
+        let mut eng = engine_with_ui(ui, "zero_a.scr");
+        // Even with track_caret = true on both labels, alpha<=0 / locked_alpha<=0 must emit 0 glyph cmds & 0 pixels!
+        {
+            let scr = eng.screens.get_mut("main").unwrap();
+            for p in ["/lbl_zero", "/lbl_locked_zero"] {
+                let id = scr.tree.get_by_path(p).unwrap();
+                if let Some(tc) = scr.tree.get_mut(id).and_then(|c| c.text.as_mut()) {
+                    tc.track_caret = true;
+                }
+            }
+        }
+        let bg = [17u8, 19, 23, 255];
+        let (_dl, _bboxes, sprite_cmds, glyph_cmds) = eng.build_current_display_list(false);
+        assert_eq!(sprite_cmds, 0);
+        assert_eq!(glyph_cmds, 0);
+
+        let f = eng.render_rgba_fast(false, bg, true);
+        let px = unsafe { std::slice::from_raw_parts(f.ptr, f.len) };
+        assert!(
+            px.chunks_exact(4).all(|c| c == bg),
+            "TextComponent with alpha<=0 or locked_alpha<=0 MUST render strictly zero pixels"
+        );
+
+        let mudl = eng.export_display_list(false, false).to_vec();
+        let (hdr, quads) = mcui_render::decode_mudl_buffer(&mudl).unwrap();
+        assert_eq!(hdr.quad_count, 0);
+        assert!(quads.is_empty());
     }
 }

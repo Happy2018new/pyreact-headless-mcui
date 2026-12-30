@@ -2014,6 +2014,34 @@ pub unsafe extern "C" fn mcui_set_handle_button_move_event(
     res.unwrap_or(0)
 }
 
+/// Fast hot-path typed helper: `ScreenNode.SetSelectControl(path, enable)`.
+///
+/// Selects or deselects a `TextEditComponent` (requiring `focus_enabled == true` when enabling).
+/// Any resulting `edit_finished` events are queued on the engine and drained on next `tick`/`update_screen`.
+/// Returns `1` on success, `0` on failure / invalid control / NULL handle.
+///
+/// # Safety
+/// `handle`, `screen_id`, and `path` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn mcui_set_select_control(
+    handle: *mut c_void,
+    screen_id: *const c_char,
+    path: *const c_char,
+    enable: i32,
+) -> i32 {
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        let (Some(sid), Some(p)) = (cstr_to_str(screen_id), cstr_to_str(path)) else {
+            return 0;
+        };
+        let engine = &mut *(handle as *mut UiEngine);
+        i32::from(engine.fast_set_select_control(sid, p, enable != 0))
+    }));
+    res.unwrap_or(0)
+}
+
 /// Enable or disable cold-texture 1-frame blank audit mode (`SpriteComponent::render 0x6f489d0`).
 ///
 /// Returns `1` on success, `0` on NULL handle or caught panic.
@@ -2795,6 +2823,45 @@ mod tests {
 
             mcui_engine_free(handle);
             let _ = std::fs::remove_dir_all(&tmp_root);
+        }
+    }
+
+    #[test]
+    fn test_c_abi_set_select_control() {
+        unsafe {
+            let cfg = CString::new(r#"{"phys_width":320,"phys_height":180,"gui_scale":2.0}"#).unwrap();
+            let handle = mcui_engine_new(cfg.as_ptr());
+            assert!(!handle.is_null());
+
+            let reg = CString::new(
+                r#"{"op":"register_ui_animations","json_str":"{\"namespace\":\"sel\",\"scr\":{\"type\":\"screen\",\"controls\":[{\"ed_ok\":{\"type\":\"edit_box\",\"focus_enabled\":true,\"size\":[80,20]}},{\"ed_no\":{\"type\":\"edit_box\",\"focus_enabled\":false,\"size\":[80,20]}}]}}","overwrite":true}"#,
+            )
+            .unwrap();
+            mcui_free_string(mcui_engine_call(handle, reg.as_ptr()));
+            let create = CString::new(
+                r#"{"op":"create_screen","screen_id":"s0","screen_def":"sel.scr","is_hud":false,"push":true}"#,
+            )
+            .unwrap();
+            mcui_free_string(mcui_engine_call(handle, create.as_ptr()));
+
+            let sid = CString::new("s0").unwrap();
+            let ed_ok = CString::new("/ed_ok").unwrap();
+            let ed_no = CString::new("/ed_no").unwrap();
+
+            assert_eq!(mcui_set_select_control(std::ptr::null_mut(), sid.as_ptr(), ed_ok.as_ptr(), 1), 0);
+            assert_eq!(mcui_set_select_control(handle, sid.as_ptr(), ed_no.as_ptr(), 1), 0);
+            assert_eq!(mcui_set_select_control(handle, sid.as_ptr(), ed_ok.as_ptr(), 1), 1);
+            assert_eq!(mcui_set_select_control(handle, sid.as_ptr(), ed_ok.as_ptr(), 0), 1);
+
+            // Draining via tick returns the queued edit_finished event!
+            let tick_req = CString::new(r#"{"op":"tick","dt":0.016}"#).unwrap();
+            let p = mcui_engine_call(handle, tick_req.as_ptr());
+            let resp: serde_json::Value = serde_json::from_str(CStr::from_ptr(p).to_str().unwrap()).unwrap();
+            mcui_free_string(p);
+            assert_eq!(resp["data"]["events"][0]["kind"], serde_json::json!("edit_finished"));
+            assert_eq!(resp["data"]["events"][0]["control_path"], serde_json::json!("/ed_ok"));
+
+            mcui_engine_free(handle);
         }
     }
 }

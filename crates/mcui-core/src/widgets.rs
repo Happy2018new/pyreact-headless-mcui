@@ -593,6 +593,82 @@ pub fn passes_clipping_ancestor(tree: &mut VisualTree, id: ControlId, pos: [f32;
     true
 }
 
+/// Collect ALL interactive/input controls in descending cumulative `(effective_layer, dfs_order)`
+/// matching Bedrock `ScreenView+104` (`0x74aba6c`).
+///
+/// Unlike [`collect_hit_order`], hidden subtrees are STILL traversed so controls with
+/// `hover_enabled == false` (even inside hidden `OrePageCache` tabs or offscreen) still run
+/// `InputComponent::handlePointerLocation` (`0x6fd7b20` else branch -> `consumed = false`)!
+/// Returns `(ControlId, is_effectively_visible)`.
+pub fn collect_hover_order(tree: &VisualTree) -> Vec<(ControlId, bool)> {
+    let mut entries: Vec<(i32, usize, ControlId, bool, bool, bool, bool)> = Vec::new();
+    let mut stack: Vec<(ControlId, i32, bool)> = vec![(tree.root, 0, true)];
+    let mut dfs_idx = 0usize;
+
+    while let Some((id, parent_layer, parent_visible)) = stack.pop() {
+        let Some(c) = tree.get(id) else { continue };
+        let eff_visible = parent_visible && c.visible_self;
+        let eff_layer = parent_layer.saturating_add(c.layer);
+        let is_modal = eff_visible && c.input.as_ref().is_some_and(|ic| ic.modal);
+        let is_priority = c
+            .input
+            .as_ref()
+            .is_some_and(|ic| ic.always_listen_to_input);
+        let is_interactive = c.button.is_some()
+            || c.toggle.is_some()
+            || c.slider.is_some()
+            || c.slider_box.is_some()
+            || c.text_edit.is_some()
+            || c.input.is_some();
+        entries.push((
+            eff_layer,
+            dfs_idx,
+            id,
+            eff_visible,
+            is_modal,
+            is_priority,
+            is_interactive,
+        ));
+        dfs_idx += 1;
+        for &ch in c.children.iter().rev() {
+            stack.push((ch, eff_layer, eff_visible));
+        }
+    }
+
+    // Active visible modal (`0x7500d48`: strictly highest cumulative layer; ties keep earlier winner)
+    let mut active_modal: Option<(i32, ControlId)> = None;
+    for &(layer, _, id, _, is_modal, _, _) in &entries {
+        if is_modal && active_modal.is_none_or(|(best_l, _)| layer > best_l) {
+            active_modal = Some((layer, id));
+        }
+    }
+
+    let mut filtered: Vec<(i32, usize, ControlId, bool)> = entries
+        .into_iter()
+        .filter(|&(_, _, id, _, _, is_priority, is_interactive)| {
+            if !is_interactive {
+                return false;
+            }
+            if is_priority {
+                return true;
+            }
+            if let Some((_, modal_id)) = active_modal {
+                tree.is_descendant_or_self(id, modal_id)
+                    || tree
+                        .get(id)
+                        .and_then(|c| c.input.as_ref())
+                        .is_some_and(|ic| ic.inline_modal)
+            } else {
+                true
+            }
+        })
+        .map(|(l, idx, id, vis, _, _, _)| (l, idx, id, vis))
+        .collect();
+
+    filtered.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+    filtered.into_iter().map(|(_, _, id, vis)| (id, vis)).collect()
+}
+
 /// Collect visible interactive controls ordered descending by cumulative `(effective_layer, dfs_order)`
 /// (`0x74b0890` tie-break: later DFS wins on same layer), filtered by active `modal` (`0x74af014`).
 pub fn collect_hit_order(tree: &VisualTree) -> Vec<ControlId> {
@@ -1231,6 +1307,102 @@ pub fn set_text_edit_selected(tree: &mut VisualTree, id: ControlId, selected: bo
     tree.bindings_dirty = true;
 }
 
+/// Deselect a currently selected `TextEditComponent` and emit `edit_finished` (`BF_EditFinished`)
+/// if it actually transitioned from selected -> unselected.
+pub fn deselect_text_edit_and_emit(
+    tree: &mut VisualTree,
+    id: ControlId,
+    screen_id: &str,
+    events: &mut Vec<EngineEvent>,
+) -> bool {
+    let Some((was_selected, cur_text, tb_name)) = tree.get(id).and_then(|c| {
+        let te = c.text_edit.as_ref()?;
+        Some((c.selected || te.selected, te.text.clone(), te.text_box_name.clone()))
+    }) else {
+        return false;
+    };
+    set_text_edit_selected(tree, id, false);
+    let now_selected = tree
+        .get(id)
+        .is_some_and(|c| c.selected || c.text_edit.as_ref().is_some_and(|te| te.selected));
+    if was_selected && !now_selected {
+        let path = tree.get_path(id);
+        events.push(EngineEvent {
+            kind: "edit_finished".to_string(),
+            screen_id: screen_id.to_string(),
+            control_path: path,
+            payload: json!({
+                "text": cur_text,
+                "Text": cur_text,
+                "Finish": false,
+                "Mode": "Cancel",
+                "CollectionIndex": 0,
+                "binding_name": tb_name,
+            }),
+        });
+        return true;
+    }
+    false
+}
+
+/// Official NetEase ModSDK `ScreenNode.SetSelectControl(component_path, enable)` implementation.
+///
+/// - `enable == true`: requires target `TextEditComponent` to exist, be effectively enabled, and
+///   have `focus_enabled == true`. Deselects any different currently-selected `TextEditComponent`
+///   (emitting `edit_finished`), selects target (`mSelected = true`, `#text_edit_selected = true`),
+///   and updates `input_state.selected_text_edit`.
+/// - `enable == false`: if target is currently selected, deselects it, clears
+///   `input_state.selected_text_edit`, and emits `edit_finished` (`BF_EditFinished`).
+pub fn set_select_control(
+    tree: &mut VisualTree,
+    input_state: &mut ScreenInputState,
+    screen_id: &str,
+    id: ControlId,
+    enable: bool,
+    events: &mut Vec<EngineEvent>,
+) -> bool {
+    let Some((has_edit, enabled, focus_enabled)) = tree.get(id).map(|c| {
+        (
+            c.text_edit.is_some(),
+            c.enabled_self && c.enabled_tree,
+            c.focus.as_ref().is_some_and(|f| f.focus_enabled),
+        )
+    }) else {
+        return false;
+    };
+    if !has_edit {
+        return false;
+    }
+
+    if enable {
+        if !enabled || !focus_enabled {
+            return false;
+        }
+        if let Some(old_id) = input_state.selected_text_edit {
+            if old_id != id {
+                deselect_text_edit_and_emit(tree, old_id, screen_id, events);
+            }
+        }
+        set_text_edit_selected(tree, id, true);
+        input_state.selected_text_edit = Some(id);
+        true
+    } else {
+        let is_selected = input_state.selected_text_edit == Some(id)
+            || tree
+                .get(id)
+                .is_some_and(|c| c.selected || c.text_edit.as_ref().is_some_and(|te| te.selected));
+        if is_selected {
+            deselect_text_edit_and_emit(tree, id, screen_id, events);
+            if tree.get(id).is_none_or(|c| !c.selected)
+                && input_state.selected_text_edit == Some(id)
+            {
+                input_state.selected_text_edit = None;
+            }
+        }
+        true
+    }
+}
+
 /// Process a character typed into a `TextEditComponent` (`_processChar`, `0x6f53414`).
 pub fn process_text_edit_char(
     tree: &mut VisualTree,
@@ -1275,6 +1447,7 @@ pub fn process_text_edit_char(
                     "Text": cur_text,
                     "Finish": true,
                     "Mode": "Finished",
+                    "CollectionIndex": 0,
                     "binding_name": tb_name,
                 }),
             });
@@ -1334,6 +1507,8 @@ pub fn process_text_edit_char(
             "text": next_text,
             "Text": next_text,
             "Finish": false,
+            "Mode": "Changed",
+            "CollectionIndex": 0,
             "binding_name": tb_name,
         }),
     });
@@ -1870,34 +2045,43 @@ pub fn handle_pointer_move(
     }
 
     // 4. Hover update (Mouse mode ONLY unless pressed; Touch has no passive hover!)
+    //    Exact 1:1 NetEase 3.11 / Bedrock C++ parity (`0x74aba6c` + `0x6fd7b20`):
+    //    - `ScreenView::handlePointerLocation` (`0x74aba6c`) walks ALL input controls in
+    //      `ScreenView+104` (including hidden/offscreen/clipped controls!) descending by
+    //      cumulative `mZOrder = sum(layer)` with a running `consumed` flag (`v28`) and
+    //      NEVER breaks early.
+    //    - `InputComponent::handlePointerLocation` (`0x6fd7b20`):
+    //      if `hover_enabled == false`, unconditionally wipes `consumed = false` BEFORE
+    //      checking visibility, clipping, or point containment!
     if input_mode == InputMode::Mouse {
-        let hit_order = collect_hit_order(tree);
+        let hover_order = collect_hover_order(tree);
         let mut new_hovered = Vec::new();
-        for id in hit_order {
-            let (is_interactive, hover_enabled, consume_hover, enabled) = match tree.get(id) {
+        let mut consumed = false;
+        for (id, eff_visible) in hover_order {
+            let (hover_enabled, consume_hover, enabled, focus_enabled) = match tree.get(id) {
                 Some(c) => {
-                    let inter = c.button.is_some()
-                        || c.toggle.is_some()
-                        || c.slider.is_some()
-                        || c.text_edit.is_some()
-                        || c.input.is_some();
                     let he = c.input.as_ref().is_none_or(|ic| ic.hover_enabled);
                     let ch = c.input.as_ref().is_none_or(|ic| ic.consume_hover_events);
-                    (inter, he, ch, c.enabled_self && c.enabled_tree)
+                    let fe = c.focus.as_ref().is_some_and(|f| f.focus_enabled);
+                    (he, ch, c.enabled_self && c.enabled_tree, fe)
                 }
                 None => continue,
             };
-            if !is_interactive || !hover_enabled {
+            if !hover_enabled {
+                consumed = false;
                 continue;
             }
-            if point_in_control(tree, id, logical_pos)
+            if eff_visible
+                && point_in_control(tree, id, logical_pos)
                 && passes_clipping_ancestor(tree, id, logical_pos)
             {
-                if enabled || tree.get(id).and_then(|c| c.focus.as_ref()).is_some_and(|f| f.focus_enabled) {
-                    new_hovered.push(id);
-                }
-                if consume_hover {
-                    break;
+                if !consumed {
+                    if enabled || focus_enabled {
+                        new_hovered.push(id);
+                    }
+                    if consume_hover {
+                        consumed = true;
+                    }
                 }
             }
         }
@@ -2195,7 +2379,7 @@ pub fn handle_pointer_down(
             hit_same_edit = prev_edit == Some(id);
             if let Some(old) = prev_edit {
                 if old != id {
-                    set_text_edit_selected(tree, old, false);
+                    deselect_text_edit_and_emit(tree, old, screen_id, events);
                 }
             }
             set_text_edit_selected(tree, id, true);
@@ -2296,7 +2480,7 @@ pub fn handle_pointer_down(
 
     if let Some(old_edit) = prev_edit {
         if !hit_same_edit && input_state.selected_text_edit == Some(old_edit) {
-            set_text_edit_selected(tree, old_edit, false);
+            deselect_text_edit_and_emit(tree, old_edit, screen_id, events);
             if tree.get(old_edit).is_none_or(|c| !c.selected) {
                 input_state.selected_text_edit = None;
             }
@@ -2685,35 +2869,53 @@ pub fn handle_key(
     }
 
     if let Some(eid) = edit_id {
-        if let Some(t) = text {
-            for ch in t.chars() {
+        if let Some(t) = text.filter(|s| !s.is_empty()) {
+            let is_multi_char = t.chars().nth(1).is_some();
+            let enabled_newline = tree
+                .get(eid)
+                .and_then(|c| c.text_edit.as_ref())
+                .is_some_and(|te| te.enabled_newline);
+            let mut chars = t.chars().peekable();
+            while let Some(ch) = chars.next() {
+                if ch == '\r' && chars.peek() == Some(&'\n') {
+                    let _ = chars.next();
+                }
+                // Multi-char paste into a single-line box skips embedded newlines instead of
+                // deselecting mid-paste; single `"\r"` / `"\n"` submits & emits `edit_finished`.
+                if is_multi_char && !enabled_newline && (ch == '\r' || ch == '\n') {
+                    continue;
+                }
                 process_text_edit_char(tree, eid, ch, screen_id, font_engine, events);
+                if tree.get(eid).is_none_or(|c| !c.selected) {
+                    input_state.selected_text_edit = None;
+                    break;
+                }
             }
             return;
         }
         match key_code {
             8 => {
-                // Backspace
+                // Backspace: pop 1 full UTF-8 char
                 process_text_edit_char(tree, eid, '\x08', screen_id, font_engine, events);
                 return;
             }
             13 => {
-                // Enter
+                // Enter: append '\n' if enabled_newline else deselect + edit_finished
                 process_text_edit_char(tree, eid, '\n', screen_id, font_engine, events);
-                if tree.get(eid).is_some_and(|c| !c.selected) {
+                if tree.get(eid).is_none_or(|c| !c.selected) {
                     input_state.selected_text_edit = None;
                 }
                 return;
             }
             27 => {
-                // Escape -> deselect edit box
-                set_text_edit_selected(tree, eid, false);
-                if tree.get(eid).is_some_and(|c| !c.selected) {
+                // Escape: deselect edit box + emit edit_finished (`BF_EditFinished`)
+                deselect_text_edit_and_emit(tree, eid, screen_id, events);
+                if tree.get(eid).is_none_or(|c| !c.selected) {
                     input_state.selected_text_edit = None;
                 }
                 return;
             }
-            _ => {}
+            _ => return,
         }
     }
 

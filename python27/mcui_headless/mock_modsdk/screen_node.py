@@ -462,6 +462,27 @@ class ScreenNode(object):
             )
         )
 
+    def SetSelectControl(self, componentPath, enable):
+        """Official NetEase ModSDK ``ScreenNode.SetSelectControl(componentPath, enable)``.
+
+        Selects or deselects a ``TextEditBox`` control (requiring ``focus_enabled: true``
+        when enabling) and synchronously dispatches any resulting ``BF_EditFinished``
+        events on deselection.
+        """
+        if self._bridge is None:
+            return False
+        norm = normalize_control_path(componentPath)
+        res = self._bridge.set_select_control(
+            self._screen_id, norm, bool(enable)
+        )
+        self._vis_cache.clear()
+        if isinstance(res, dict):
+            evts = res.get("events")
+            if evts and self._context is not None:
+                self._context.dispatch_native_events(evts)
+            return bool(res.get("selected", False))
+        return bool(res)
+
     # ---- Dynamic ViewBinder registration (PyreactMC host.py contract) ----
 
     def _process_default(self, boundMethod, screenName=None):
@@ -579,6 +600,8 @@ class ScreenNode(object):
 
     def _matching_binders(self, flag_bit, binding_name=None):
         bname = to_utf8_str(binding_name) if binding_name is not None else None
+        if bname == "":
+            bname = None
         matched = []
         for entry in list(self._view_binders):
             if (entry["flags"] & flag_bit) == 0:
@@ -655,6 +678,8 @@ class ScreenNode(object):
             args.setdefault("controlPath", control_path)
             if "text" in args and args["text"] is not None:
                 args["text"] = to_utf8_str(args["text"])
+            if "Text" in args and args["Text"] is not None:
+                args["Text"] = to_utf8_str(args["Text"])
             bname = payload.get("binding_name")
             binders = self._matching_binders(flag_bit, bname)
             for binder_fn in binders:

@@ -588,6 +588,52 @@ class InMemoryMockTransport(object):
         if op == "set_edit_max_length":
             ctrl["edit_max_len"] = int(req["max_length"])
             return {"ok": True, "data": True}
+        if op == "set_select_control":
+            if ctrl["type"] != "edit_box":
+                return {"ok": True, "data": {"selected": False, "events": []}}
+            enable = bool(req.get("enable", False))
+            events = []
+            prev_path = scr.get("selected_text_edit")
+            if enable:
+                if not ctrl.get("focus_enabled", True):
+                    return {"ok": True, "data": {"selected": False, "events": []}}
+                if prev_path and prev_path != path and prev_path in ctrls:
+                    old_c = ctrls[prev_path]
+                    old_c["selected"] = False
+                    events.append(
+                        {
+                            "kind": "edit_finished",
+                            "screen_id": sid,
+                            "control_path": prev_path,
+                            "payload": {
+                                "text": old_c.get("edit_text", ""),
+                                "Text": old_c.get("edit_text", ""),
+                                "Finish": False,
+                                "Mode": "Cancel",
+                            },
+                        }
+                    )
+                ctrl["selected"] = True
+                scr["selected_text_edit"] = path
+                return {"ok": True, "data": {"selected": True, "events": events}}
+            if prev_path == path or ctrl.get("selected"):
+                ctrl["selected"] = False
+                if prev_path == path:
+                    scr["selected_text_edit"] = None
+                events.append(
+                    {
+                        "kind": "edit_finished",
+                        "screen_id": sid,
+                        "control_path": path,
+                        "payload": {
+                            "text": ctrl.get("edit_text", ""),
+                            "Text": ctrl.get("edit_text", ""),
+                            "Finish": False,
+                            "Mode": "Cancel",
+                        },
+                    }
+                )
+            return {"ok": True, "data": {"selected": True, "events": events}}
         if op == "set_scroll_pos":
             ctrl["scroll_pos"] = float(req["pos"])
             return {"ok": True, "data": True}
@@ -2550,6 +2596,7 @@ class TestMockModSDKLifecycle(unittest.TestCase):
             ActorMotionComponent,
             BaseUIControl,
             ButtonUIControl,
+            GameComponent,
             GridUIControl,
             ImageUIControl,
             InputPanelUIControl,
@@ -2649,8 +2696,12 @@ class TestMockModSDKLifecycle(unittest.TestCase):
                 "Clone", "Create", "Destroy", "GetAllChildrenPath",
                 "GetBaseUIControl", "GetChildrenName", "OnActive", "OnDeactive",
                 "RemoveChildControl", "SetIgnoreButtonHoverStyle", "SetRemove",
-                "SetScreenVisible", "SetStackGridCount", "Update",
-                "UpdateScreen",
+                "SetScreenVisible", "SetSelectControl", "SetStackGridCount",
+                "Update", "UpdateScreen",
+            )),
+            GameComponent: frozenset((
+                "GetClipboardContent", "GetFps", "GetScreenSize",
+                "GetScreenViewInfo", "SetClipboardContent",
             )),
             ActorMotionComponent: frozenset((
                 "BeginSprinting", "Destroy", "EndSprinting", "GetEntityId",
@@ -2720,6 +2771,170 @@ class TestMockModSDKLifecycle(unittest.TestCase):
         self.assertEqual([h[0] for h in hits], ["hover_in", "up"])
         self.assertEqual(hits[0][1]["AddHoverEventParams"], {"p": 2})
         self.assertEqual(hits[1][1]["AddTouchEventParams"], {"isSwallow": True})
+
+    def test_stage13_r3_hover_penetration_and_r4_input_apis_on_real_dll(self):
+        """End-to-end Python 2.7 + real DLL tests for Stage 13 R3 & R4."""
+        cfg = {"phys_width": 640, "phys_height": 360, "gui_scale": 2.0}
+        with HeadlessSession(config=cfg, auto_install=True) as rsess:
+            import mod.client.extraClientApi as api
+
+            ScreenNodeCls = api.GetScreenNodeCls()
+            ViewBinder = api.GetViewBinderCls()
+
+            # 1. Shared session & GameComponent clipboard (Py2.7 UTF-8 str + unicode CJK/emoji)
+            game = api.GetEngineCompFactory().CreateGame(api.GetLevelId())
+            self.assertEqual(rsess.get_clipboard(), "")
+            self.assertEqual(game.GetClipboardContent(), "")
+            self.assertTrue(rsess.set_clipboard("中文剪贴板\xf0\x9f\x98\x80"))
+            clip_game = game.GetClipboardContent()
+            self.assertIsInstance(clip_game, str)
+            self.assertEqual(clip_game, "中文剪贴板\xf0\x9f\x98\x80")
+            self.assertTrue(game.SetClipboardContent(u"回写\u200b\ufdd0内容"))
+            clip_sess = rsess.get_clipboard()
+            self.assertIsInstance(clip_sess, str)
+            self.assertEqual(clip_sess, u"回写\u200b\ufdd0内容".encode("utf-8"))
+
+            # 2. SetSelectControl + OnKeyPressInGame + UTF-8 U+FDD0/\u200b/CJK/emoji + Backspace + BF_EditFinished
+            ui_r4 = (
+                '{"namespace":"s13r4","scr":{"type":"screen","controls":['
+                '{"ed_nofocus":{"type":"edit_box","focus_enabled":false,"text_box_name":"%s13.nf","size":[80,20],"controls":[{"display_text":{"type":"label","size":["100%","100%"]}}]}},'
+                '{"ed_a":{"type":"edit_box","focus_enabled":true,"max_length":32,"text_box_name":"%s13.box","offset":[-10000,-10000],"size":[1,1],"controls":[{"display_text":{"type":"label","size":["100%","100%"]}}]}},'
+                '{"ed_b":{"type":"edit_box","focus_enabled":true,"enabled_newline":true,"text_box_name":"%s13.box","offset":[-10000,-10000],"size":[1,1],"controls":[{"display_text":{"type":"label","size":["100%","100%"]}}]}}'
+                ']}}'
+            )
+            rsess.bridge.call("register_ui_animations", json_str=ui_r4, overwrite=True)
+
+            edit_changed = []
+            edit_finished = []
+            key_events = []
+
+            class R4Screen(ScreenNodeCls):
+                @ViewBinder.binding(ViewBinder.BF_EditChanged, "%s13.box")
+                def on_changed(self, args):
+                    edit_changed.append(dict(args))
+
+                @ViewBinder.binding(ViewBinder.BF_EditFinished, "%s13.box")
+                def on_finished(self, args):
+                    edit_finished.append(dict(args))
+
+            rsess.client_system.ListenForEvent(
+                api.GetEngineNamespace(),
+                api.GetEngineSystemName(),
+                "OnKeyPressInGame",
+                self,
+                key_events.append,
+            )
+            api.RegisterUI("S13Ns", "r4_scr", R4Screen, "s13r4.scr")
+            scr = api.PushScreen("S13Ns", "r4_scr", {})
+
+            # focus_enabled=false rejected!
+            self.assertFalse(scr.SetSelectControl("/ed_nofocus", True))
+
+            # focus_enabled=true offscreen box selected!
+            self.assertTrue(scr.SetSelectControl("/ed_a", True))
+            self.assertEqual(
+                scr.GetBaseUIControl("/ed_a/display_text").GetPropertyBag().get("#text_edit_selected"),
+                True,
+            )
+
+            # UTF-8 U+FDD0 + \u200b + CJK + emoji roundtrip & Backspace pops 1 full UTF-8 char
+            ed_a = scr.GetBaseUIControl("/ed_a").asTextEditBox()
+            guard = (u"\ufdd0\u200b").encode("utf-8")
+            self.assertTrue(ed_a.SetEditText(guard))
+            self.assertEqual(ed_a.GetEditText(), guard)
+
+            rsess.key_press(0, True, text=u"中文\U0001f600")
+            self.assertEqual(ed_a.GetEditText(), guard + "中文\xf0\x9f\x98\x80")
+            self.assertEqual(len(edit_changed), 3)
+            self.assertIsInstance(edit_changed[-1]["text"], str)
+            self.assertFalse(edit_changed[-1]["Finish"])
+            self.assertEqual(len(key_events), 1)
+            self.assertEqual(key_events[0]["screenName"], "scr")
+            self.assertEqual(key_events[0]["key"], "0")
+            self.assertEqual(key_events[0]["isDown"], "1")
+
+            # Backspace pops 4-byte emoji -> leaves guard + "中文"
+            rsess.key_press(8, True)
+            self.assertEqual(ed_a.GetEditText(), guard + "中文")
+            self.assertEqual(key_events[-1]["key"], "8")
+            self.assertEqual(key_events[-1]["isDown"], "1")
+            # "\b" pops 3-byte CJK '文' -> leaves guard + "中"
+            rsess.key_press(8, True, text="\b")
+            self.assertEqual(ed_a.GetEditText(), guard + "中")
+
+            # Switching selection to /ed_b fires BF_EditFinished (Finish=False, Mode="Cancel") for /ed_a!
+            self.assertEqual(len(edit_finished), 0)
+            self.assertTrue(scr.SetSelectControl("/ed_b", True))
+            self.assertEqual(len(edit_finished), 1)
+            self.assertEqual(edit_finished[0]["controlPath"], "/ed_a")
+            self.assertFalse(edit_finished[0]["Finish"])
+            self.assertEqual(edit_finished[0]["Mode"], "Cancel")
+
+            # /ed_b has enabled_newline=true -> Enter appends "\n" and does NOT finish
+            rsess.key_press(13, True)
+            self.assertEqual(scr.GetBaseUIControl("/ed_b").asTextEditBox().GetEditText(), "\n")
+            self.assertEqual(len(edit_finished), 1)
+
+            # SetSelectControl(False) deselects /ed_b & fires BF_EditFinished (Finish=False)!
+            self.assertTrue(scr.SetSelectControl("/ed_b", False))
+            self.assertEqual(len(edit_finished), 2)
+            self.assertEqual(edit_finished[1]["controlPath"], "/ed_b")
+            self.assertFalse(edit_finished[1]["Finish"])
+            self.assertEqual(edit_finished[1]["Mode"], "Cancel")
+
+            # Re-select /ed_a and press Escape (27) -> deselects & fires BF_EditFinished (Finish=False)!
+            self.assertTrue(scr.SetSelectControl("/ed_a", True))
+            rsess.key_press(27, True)
+            self.assertEqual(len(edit_finished), 3)
+            self.assertEqual(edit_finished[2]["controlPath"], "/ed_a")
+            self.assertFalse(edit_finished[2]["Finish"])
+            self.assertEqual(edit_finished[2]["Mode"], "Cancel")
+
+            # Re-select single-line /ed_a and press Enter (13) -> submits with Finish=True, Mode="Finished"!
+            self.assertTrue(scr.SetSelectControl("/ed_a", True))
+            rsess.key_press(13, True)
+            self.assertEqual(len(edit_finished), 4)
+            self.assertEqual(edit_finished[3]["controlPath"], "/ed_a")
+            self.assertTrue(edit_finished[3]["Finish"])
+            self.assertEqual(edit_finished[3]["Mode"], "Finished")
+
+            # 3. C++ 0x6fd7b20 hover penetration parity on real DLL
+            def _make_r3_ui(ns, box_hover_enabled):
+                he = "true" if box_hover_enabled else "false"
+                return (
+                    '{"namespace":"%s","scr":{"type":"screen","controls":['
+                    '{"bg_btn":{"type":"button","anchor_from":"top_left","anchor_to":"top_left","offset":[10,10],"size":[120,40],"layer":10}},'
+                    '{"hidden_tab":{"type":"panel","visible":false,"anchor_from":"top_left","anchor_to":"top_left","offset":[-500,-500],"size":[100,20],"layer":12,"controls":['
+                    '{"slider_box":{"type":"slider_box","size":[16,16],"layer":4,"hover_enabled":%s,"consume_hover_events":false}}'
+                    ']}},'
+                    '{"modal_btn":{"type":"button","anchor_from":"top_left","anchor_to":"top_left","offset":[10,10],"size":[120,40],"layer":1308}}'
+                    ']}}'
+                ) % (ns, he)
+
+            # 3a. hover_enabled=false on hidden offscreen slider_box reproduces penetration bug!
+            rsess.bridge.call("register_ui_animations", json_str=_make_r3_ui("s13r3_bug", False), overwrite=True)
+            api.RegisterUI("S13Ns", "r3_bug", ScreenNodeCls, "s13r3_bug.scr")
+            scr_bug = api.PushScreen("S13Ns", "r3_bug", {})
+            bug_hovers = []
+            for p in ("/modal_btn", "/bg_btn"):
+                b = scr_bug.GetBaseUIControl(p).asButton()
+                b.AddHoverEventParams()
+                b.SetButtonHoverInCallback(lambda a, _l=bug_hovers: _l.append(a["ButtonPath"]))
+            rsess.move_mouse(60.0, 50.0)
+            self.assertIn("/modal_btn", bug_hovers)
+            self.assertIn("/bg_btn", bug_hovers)
+
+            # 3b. hover_enabled=true + consume_hover_events=false fixes penetration!
+            rsess.bridge.call("register_ui_animations", json_str=_make_r3_ui("s13r3_fix", True), overwrite=True)
+            api.RegisterUI("S13Ns", "r3_fix", ScreenNodeCls, "s13r3_fix.scr")
+            scr_fix = api.PushScreen("S13Ns", "r3_fix", {})
+            fix_hovers = []
+            for p in ("/modal_btn", "/bg_btn"):
+                b = scr_fix.GetBaseUIControl(p).asButton()
+                b.AddHoverEventParams()
+                b.SetButtonHoverInCallback(lambda a, _l=fix_hovers: _l.append(a["ButtonPath"]))
+            rsess.move_mouse(60.0, 50.0)
+            self.assertEqual(fix_hovers, ["/modal_btn"])
 
 
 if __name__ == "__main__":

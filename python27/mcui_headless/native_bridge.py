@@ -210,6 +210,7 @@ class NativeBridge(object):
         self._fn_set_text_font = None
         self._fn_add_touch_event_params = None
         self._fn_set_handle_button_move_event = None
+        self._fn_set_select_control = None
         self._fn_set_cold_texture_audit = None
         self._fn_reset_warm_textures = None
         self._fn_set_slider_value = None
@@ -589,6 +590,12 @@ class NativeBridge(object):
         self._fn_set_handle_button_move_event = _bind_optional(
             dll,
             "mcui_set_handle_button_move_event",
+            [c_void_p, c_char_p, c_char_p, c_int32],
+            c_int32,
+        )
+        self._fn_set_select_control = _bind_optional(
+            dll,
+            "mcui_set_select_control",
             [c_void_p, c_char_p, c_char_p, c_int32],
             c_int32,
         )
@@ -1804,6 +1811,25 @@ class NativeBridge(object):
                 enabled=en,
             )
         )
+
+    def set_select_control(self, screen_id, path, enable):
+        """Select/deselect a TextEditComponent via JSON-RPC so emitted ``edit_finished``
+        events are returned synchronously for immediate ``BF_EditFinished`` dispatch."""
+        sid = to_utf8_str(screen_id)
+        p = to_utf8_str(path)
+        en = bool(enable)
+        res = self.call(
+            "set_select_control",
+            screen_id=sid,
+            path=p,
+            enable=en,
+        )
+        if isinstance(res, dict):
+            return {
+                "selected": bool(res.get("selected", False)),
+                "events": list(res.get("events") or []),
+            }
+        return {"selected": bool(res), "events": []}
 
     def set_cold_texture_audit(self, enabled):
         en = bool(enabled)

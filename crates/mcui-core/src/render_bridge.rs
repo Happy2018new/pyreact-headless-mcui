@@ -14,7 +14,7 @@ use mcui_render::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::control::{CachedTextLayout, ControlId, TextComponent, VisualTree};
+use crate::control::{CachedTextLayout, ControlId, SpriteComponent, TextComponent, VisualTree};
 
 /// Cached resolved texture lookup result.
 #[derive(Debug, Clone)]
@@ -142,6 +142,32 @@ fn intersect_rect(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
     let x1 = (a[0] + a[2]).min(b[0] + b[2]);
     let y1 = (a[1] + a[3]).min(b[1] + b[3]);
     [x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0)]
+}
+
+/// Compute effective sprite alpha matching NetEase Bedrock 3.11 (`ScreenRenderBatch::_addSprite`
+/// `0x14163e3aa` + `SpriteComponent::render` `0x1471a8aff`, `0x1471a8b91`, `0x14b9bccaa`):
+/// - Culled if `ctrl_alpha * parent_prop_alpha < f32::EPSILON` (`1.1920929e-7`).
+/// - NetEase `is_new_nine_slice` (`oldNineSlice`) fast-path (when `clip_direction == None` or
+///   `clip_ratio == 0.0`) calls `sub_14B9BC330` and flushes directly with `ctrl_alpha`
+///   (`owner->mAlpha`), ignoring `parent_prop_alpha` even when `ctrl_alpha == 1.0`.
+///   (Note: in real NetEase 3.11, `sub_14B9BC330` also calls `flushImages` mid-batch, which can
+///   overwrite alpha of earlier sprites sharing the exact same `(layer, texture, color, alpha, clip)`
+///   batch; callers should keep `oldNineSlice` on a distinct layer/texture from regular sprites.)
+/// - Standard sprites (and clipped `is_new_nine_slice` sprites) use `ctrl_alpha * parent_prop_alpha`.
+#[inline]
+fn sprite_effective_alpha(sp: &SpriteComponent, ctrl_alpha: f32, parent_prop_alpha: f32) -> f32 {
+    let propagated_a = ctrl_alpha * parent_prop_alpha;
+    if propagated_a < f32::EPSILON {
+        return 0.0;
+    }
+    let base_a = if sp.is_new_nine_slice
+        && (sp.clip_direction == ClipDirection::None || sp.clip_ratio == 0.0_f32)
+    {
+        ctrl_alpha
+    } else {
+        propagated_a
+    };
+    (sp.color[3] * base_a).clamp(0.0, 1.0)
 }
 
 /// Exact Bedrock control-level clip culling (`sub_749B2D0`, `0x749b2d0`).
@@ -426,15 +452,7 @@ pub fn build_display_list(
                 .get(item.control_id)
                 .and_then(|c| c.sprite.clone().map(|sp| (sp, c.alpha)));
             if let Some((sp, ctrl_alpha)) = sprite_opt {
-                // Standard sprites multiply `ctrl_alpha * parent_prop_alpha` (verified on NetEase 3.11
-                // `atomic_09` `prop_alpha_parent/prop_child`); NetEase `is_new_nine_slice` (`oldNineSlice`)
-                // uses its own explicit `ctrl_alpha` directly (verified on `fuzz_seed_1` `pnl_002/img_005`).
-                let base_a = if sp.is_new_nine_slice && (ctrl_alpha - 1.0_f32).abs() > 1e-6 {
-                    ctrl_alpha
-                } else {
-                    ctrl_alpha * item.parent_prop_alpha
-                };
-                let eff_alpha = (sp.color[3] * base_a).clamp(0.0, 1.0);
+                let eff_alpha = sprite_effective_alpha(&sp, ctrl_alpha, item.parent_prop_alpha);
                 if eff_alpha > 0.0 && item.size[0] > 0.0 && item.size[1] > 0.0 {
                     let cached = texture_cache
                         .resolve_and_load(&sp.texture, packs, textures)
@@ -792,12 +810,7 @@ pub fn collect_rendered_rects(
                 .get(item.control_id)
                 .and_then(|c| c.sprite.clone().map(|sp| (sp, c.alpha)));
             if let Some((sp, ctrl_alpha)) = sprite_opt {
-                let base_a = if sp.is_new_nine_slice && (ctrl_alpha - 1.0_f32).abs() > 1e-6 {
-                    ctrl_alpha
-                } else {
-                    ctrl_alpha * item.parent_prop_alpha
-                };
-                let eff_alpha = (sp.color[3] * base_a).clamp(0.0, 1.0);
+                let eff_alpha = sprite_effective_alpha(&sp, ctrl_alpha, item.parent_prop_alpha);
                 let clipped_out =
                     sp.clip_direction != ClipDirection::None && sp.clip_ratio >= 1.0_f32;
                 if !clipped_out
@@ -1049,13 +1062,7 @@ pub fn export_screens_to_mudl(
             let mut loaded_dims_update: Option<[u32; 2]> = None;
             if let Some(c) = tree.get(item.control_id) {
                 if let Some(sp) = c.sprite.as_ref() {
-                    let ctrl_alpha = c.alpha;
-                    let base_a = if sp.is_new_nine_slice && (ctrl_alpha - 1.0_f32).abs() > 1e-6 {
-                        ctrl_alpha
-                    } else {
-                        ctrl_alpha * item.parent_prop_alpha
-                    };
-                    let eff_alpha = (sp.color[3] * base_a).clamp(0.0, 1.0);
+                    let eff_alpha = sprite_effective_alpha(sp, c.alpha, item.parent_prop_alpha);
                     if eff_alpha > 0.0 && item.size[0] > 0.0 && item.size[1] > 0.0 {
                         let cached = texture_cache.resolve_and_load(&sp.texture, packs, textures);
                         if let Some(entry) = cached {
@@ -1276,4 +1283,126 @@ pub fn export_screens_to_mudl(
         out_buf,
     );
     count
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::control::{SpriteComponent, VisualTree};
+    use mcui_json::ResourcePackStack;
+    use mcui_render::{ClipDirection, TextureStore};
+
+    fn approx(a: f32, b: f32) -> bool {
+        (a - b).abs() < 1e-5
+    }
+
+    #[test]
+    fn sprite_effective_alpha_matches_netease_311_rules() {
+        let mut reg = SpriteComponent::default();
+        reg.color = [1.0, 1.0, 1.0, 1.0];
+        assert!(approx(sprite_effective_alpha(&reg, 1.0, 1.0), 1.0));
+        assert!(approx(sprite_effective_alpha(&reg, 1.0, 0.35), 0.35));
+        assert!(approx(sprite_effective_alpha(&reg, 0.8, 0.35), 0.28));
+        assert!(approx(sprite_effective_alpha(&reg, 0.35, 1.0), 0.35));
+        assert!(approx(sprite_effective_alpha(&reg, 1.0, 0.0), 0.0));
+
+        // NetEase oldNineSlice (`is_new_nine_slice`) ignores `parent_prop_alpha` when unclipped,
+        // EVEN when `ctrl_alpha == 1.0`, unless `ctrl_alpha * parent_prop_alpha < f32::EPSILON`.
+        let mut old9 = SpriteComponent::default();
+        old9.color = [1.0, 1.0, 1.0, 1.0];
+        old9.is_new_nine_slice = true;
+        assert!(approx(sprite_effective_alpha(&old9, 1.0, 0.35), 1.0));
+        assert!(approx(sprite_effective_alpha(&old9, 0.8, 0.35), 0.8));
+        assert!(approx(sprite_effective_alpha(&old9, 0.35, 1.0), 0.35));
+        assert!(approx(sprite_effective_alpha(&old9, 1.0, 0.0), 0.0));
+
+        // When sprite clip ratio is active, `SpriteComponent::render` falls through to vanilla
+        // nine-slice path (`0x1471a8c96`), which respects `parent_prop_alpha`.
+        old9.clip_direction = ClipDirection::Left;
+        old9.clip_ratio = 0.25;
+        assert!(approx(sprite_effective_alpha(&old9, 1.0, 0.35), 0.35));
+        assert!(approx(sprite_effective_alpha(&old9, 0.8, 0.35), 0.28));
+    }
+
+    #[test]
+    fn visual_tree_property_propagation_collect_rendered_rects() {
+        let mut tree = VisualTree::new_empty("test_screen", [640.0, 360.0]);
+        let root = tree.root;
+        let proto = tree.get(root).unwrap().clone();
+
+        let add_panel = |tree: &mut VisualTree,
+                         parent: ControlId,
+                         name: &str,
+                         prop_alpha: bool,
+                         alpha: f32,
+                         visible: bool|
+         -> ControlId {
+            let mut c = proto.clone();
+            c.name = name.to_string();
+            c.control_type = "panel".to_string();
+            c.parent = Some(parent);
+            c.children.clear();
+            c.propagate_alpha = prop_alpha;
+            c.alpha = alpha;
+            c.visible_self = visible;
+            c.size = [100.0, 40.0];
+            c.cached_global_pos = [0.0, 0.0];
+            let id = tree.alloc_node(c);
+            tree.get_mut(parent).unwrap().children.push(id);
+            id
+        };
+        let add_img = |tree: &mut VisualTree,
+                       parent: ControlId,
+                       name: &str,
+                       alpha: f32,
+                       old9: bool|
+         -> ControlId {
+            let mut c = proto.clone();
+            c.name = name.to_string();
+            c.control_type = "image".to_string();
+            c.parent = Some(parent);
+            c.children.clear();
+            c.alpha = alpha;
+            c.size = [20.0, 20.0];
+            c.cached_global_pos = [0.0, 0.0];
+            let mut sp = SpriteComponent::default();
+            sp.texture = "textures/ui/white_bg".to_string();
+            sp.is_new_nine_slice = old9;
+            c.sprite = Some(sp);
+            let id = tree.alloc_node(c);
+            tree.get_mut(parent).unwrap().children.push(id);
+            id
+        };
+
+        // P1: propagate_alpha=false panel (alpha=0.35) -> child img stays 1.0
+        let p1 = add_panel(&mut tree, root, "p1", false, 0.35, true);
+        add_img(&mut tree, p1, "p1_img", 1.0, false);
+
+        // P2: propagate_alpha=true panel (alpha=0.35) -> regular img (0.35), old9 (1.0),
+        //     grandchild inside propagate_alpha=false intermediate panel (still 0.35!)
+        let p2 = add_panel(&mut tree, root, "p2", true, 0.35, true);
+        add_img(&mut tree, p2, "p2_img", 1.0, false);
+        add_img(&mut tree, p2, "p2_old9", 1.0, true);
+        let p2_mid = add_panel(&mut tree, p2, "p2_mid", false, 1.0, true);
+        add_img(&mut tree, p2_mid, "p2_grand", 0.8, false);
+
+        // P4: invisible panel hides child
+        let p4 = add_panel(&mut tree, root, "p4", false, 1.0, false);
+        add_img(&mut tree, p4, "p4_img", 1.0, false);
+
+        let packs = ResourcePackStack::new(Vec::new());
+        let mut tex_cache = TextureCache::new();
+        let mut tex_store = TextureStore::new();
+        let rects = collect_rendered_rects(&mut [&mut tree], &packs, &mut tex_cache, &mut tex_store);
+        let by_path: HashMap<&str, f32> = rects
+            .iter()
+            .map(|r| (r.path.as_str(), r.alpha))
+            .collect();
+
+        assert!(approx(by_path["/p1/p1_img"], 1.0));
+        assert!(approx(by_path["/p2/p2_img"], 0.35));
+        assert!(approx(by_path["/p2/p2_old9"], 1.0));
+        assert!(approx(by_path["/p2/p2_mid/p2_grand"], 0.28));
+        assert!(!by_path.contains_key("/p4/p4_img"));
+    }
 }
